@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from desktop_widgets.theme import PRESETS, TYPE, R_PANEL, mix
 import desktop_widgets.config as config
 from desktop_widgets.version import VERSION
+from desktop_widgets.ui import motion
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
@@ -782,8 +783,6 @@ class SettingsScreen:
         except: pass
         try: self.win.grab_release()
         except: pass
-        try: self.bg.destroy()
-        except: pass
-        try: self.win.destroy()
-        except: pass
+        motion.vanish(self.bg)
+        motion.vanish(self.win)
         self.mgr.settings_screen = None

@@ -10,6 +10,8 @@ from desktop_widgets.services.screens import select_area, clamp, reserve_taskbar
 from desktop_widgets.services.release_notes import load_notes
 from desktop_widgets.utils import magnetic_snap, reflow_push_down
 from desktop_widgets import config
+import os
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 
 class ScreenTests(unittest.TestCase):

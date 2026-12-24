@@ -11,6 +11,7 @@ from desktop_widgets.ui.drawing import rounded_rect
 from desktop_widgets.theme import CHROMA, TYPE, R_TILE, R_CTRL
 from desktop_widgets import theme as th
 from desktop_widgets import config
+from desktop_widgets.ui import motion
 
 try:
     from tkinterdnd2 import DND_FILES
@@ -184,7 +185,7 @@ class AppPicker:
                 self.root.after_cancel(self._icon_job)
             except tk.TclError:
                 pass
-        self.win.destroy()
+        motion.vanish(self.win)
 
     # ── Data ───────────────────────────────────────────────
 

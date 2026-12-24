@@ -9,6 +9,7 @@ from desktop_widgets.widgets.base_widget import _rounded_rect
 from desktop_widgets.ui.drawing import widget_icon, recolor_shape, glyph
 from desktop_widgets.ui.tiles import _mix
 from PIL import Image, ImageDraw, ImageTk
+from desktop_widgets.ui import motion
 
 
 def _hex(rgb):
@@ -96,4 +97,4 @@ class AddWidgetScreen:
         command()
 
     def close(self):
-        self.win.destroy()
+        motion.vanish(self.win)

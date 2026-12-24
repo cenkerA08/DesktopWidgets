@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
 import build
+import os
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 
 class ReleaseDraftTests(unittest.TestCase):

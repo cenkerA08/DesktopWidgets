@@ -11,6 +11,7 @@ from desktop_widgets.services import organize
 from desktop_widgets.services.screens import area_for
 from desktop_widgets.ui.components import paint_shell, RoundedButton, thin_scrollbar
 from desktop_widgets.ui.drawing import rounded_rect
+from desktop_widgets.ui import motion
 
 ROW_H, HEAD_H = 46, 40
 
@@ -236,5 +237,4 @@ class OrganizeScreen:
         self.mgr.undo_organize()
 
     def close(self):
-        try: self.win.destroy()
-        except tk.TclError: pass
+        motion.vanish(self.win)

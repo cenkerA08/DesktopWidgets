@@ -7,6 +7,7 @@ from desktop_widgets.theme import Theme
 from desktop_widgets.ui.components import RoundedButton, release_notes_view
 from desktop_widgets.services.screens import area_for
 from desktop_widgets.services import updater
+from desktop_widgets.ui import motion
 
 
 class UpdateScreen:
@@ -57,7 +58,7 @@ class UpdateScreen:
                 self.root.after_cancel(self._poll_id)
                 self._poll_id = None
             self.win.grab_release()
-            self.win.destroy()
+            motion.vanish(self.win)
 
     def start(self):
         if self.busy: return

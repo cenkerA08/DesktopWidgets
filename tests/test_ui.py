@@ -11,6 +11,8 @@ from desktop_widgets.ui.add_widget_screen import AddWidgetScreen
 from desktop_widgets.ui.components import RoundedButton, NavItem
 from desktop_widgets.ui.settings_screen import SettingsScreen
 from desktop_widgets.ui.drawing import rounded_image
+import os
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 
 class WidgetUiTests(unittest.TestCase):

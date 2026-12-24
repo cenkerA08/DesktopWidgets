@@ -3,6 +3,8 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 from desktop_widgets.services import telemetry
+import os
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 
 class FeedbackScheduleTests(unittest.TestCase):

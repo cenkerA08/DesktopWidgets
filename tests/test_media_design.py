@@ -8,6 +8,8 @@ from PIL import Image
 from desktop_widgets import config
 from desktop_widgets.theme import PRESETS, HDR_H
 from desktop_widgets.widgets.media_widget import MediaWidget, _MediaPoller, _Track, _render_media, _layout, FIXED_H, W_FIXED
+import os
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 
 class MediaDesignTests(unittest.TestCase):

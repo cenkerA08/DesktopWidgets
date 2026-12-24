@@ -6,6 +6,8 @@ from unittest.mock import patch
 from desktop_widgets import config
 from desktop_widgets.services import arrange
 import desktop_widgets.manager as manager_mod
+import os
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 AREA = (0, 0, 2560, 1392)
 M, G = arrange.MARGIN, arrange.GAP

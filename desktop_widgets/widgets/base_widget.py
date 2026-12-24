@@ -18,6 +18,7 @@ import desktop_widgets.config as config
 from desktop_widgets.services.screens import area_for, clamp
 
 
+from desktop_widgets.ui import motion
 from desktop_widgets.ui.drawing import rounded_rect as _rounded_rect, glyph, card
 
 
@@ -99,6 +100,7 @@ class BaseWidget:
         self.win.geometry(f"{self.W}x{self.H}+{x}+{y}")
         self.cv.config(width=self.W, height=self.H)
         self.redraw()
+        motion.appear(self.win, rise=8)          # first placement only
 
     def redraw(self) -> None:
         """Full redraw. Calls subclass _draw()."""
@@ -139,10 +141,12 @@ class BaseWidget:
             glyph(self.cv, x2 - size / 2, y1 + size / 2, "add", t.txt, 12, tags="add_btn")
             right = x2 - size - 10
         meta_w = 0
+        self._meta_left = None
         if meta and not self._collapsed:
             item = self.cv.create_text(right, HDR_H // 2, text=meta, font=TYPE["meta"],
                                        fill=t.txt2, anchor="e")
             x1, _, x2, _ = self.cv.bbox(item)
+            self._meta_left = x1
             meta_w = x2 - x1 + 10
             if meta_on:      # a small live dot before the status
                 cy = HDR_H // 2 + 1
@@ -250,8 +254,7 @@ class BaseWidget:
 
     def destroy(self) -> None:
         self._hide_prev()
-        try: self.win.withdraw(); self.win.after(50, self.win.destroy)
-        except: pass
+        motion.vanish(self.win)
 
     # ── Subclass stubs ─────────────────────────────────────
 
@@ -302,21 +305,32 @@ class BaseWidget:
     # ── Collapse ───────────────────────────────────────────
 
     def toggle_collapse(self) -> None:
+        if getattr(self, "_resizing_motion", False):
+            return                                # still animating the last toggle
         self._collapsed = not self._collapsed
+        old_h = self.H
+        def finish():
+            self._resizing_motion = False
+            self.redraw()
+            self._notify_collapse_change()
+            self.mgr.reflow_after_collapse(self)
+        self._resizing_motion = True
         if self._collapsed:
+            # Shrink the full drawing down to the header, then draw the header.
             self._full_h = self.H
             self.H = HDR_H
+            motion.resize_height(self.win, self.cv, old_h, self.H, done=finish)
         else:
             self.H = self._full_h
             nx, ny = self._win_x(), self._win_y()
             nx, ny = clamp(nx, ny, self.W, self.H,
                            area_for(self.win, nx, ny, self.W, HDR_H))
             self.win.geometry(f"+{nx}+{ny}")
-        self.win.geometry(f"{self.W}x{self.H}")
-        self.cv.config(height=self.H)
-        self.redraw()
-        self._notify_collapse_change()
-        self.mgr.reflow_after_collapse(self)
+            # Draw the expanded widget first, then let the window grow over it.
+            self.cv.config(height=self.H)
+            self.redraw()
+            self.win.geometry(f"{self.W}x{old_h}")
+            motion.resize_height(self.win, self.cv, old_h, self.H, done=finish)
 
     # ── Edge detection ─────────────────────────────────────
 

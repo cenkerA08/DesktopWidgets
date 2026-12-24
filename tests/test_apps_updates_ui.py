@@ -15,6 +15,8 @@ from desktop_widgets.ui.update_screen import UpdateScreen
 from desktop_widgets.ui.settings_screen import SettingsScreen
 from desktop_widgets.ui.tray_bar import TrayBar
 from desktop_widgets.widgets.group_widget import GroupWidget
+import os
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 
 class AppTests(unittest.TestCase):

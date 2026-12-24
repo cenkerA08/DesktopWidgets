@@ -7,6 +7,7 @@ from desktop_widgets.theme import CHROMA, TYPE, R_CTRL, on_color
 from desktop_widgets.services.screens import area_for
 from desktop_widgets.ui.components import paint_shell, RoundedButton, thin_scrollbar
 from desktop_widgets.ui.drawing import rounded_rect
+from desktop_widgets.ui import motion
 
 ROW_H = 48
 
@@ -135,4 +136,4 @@ class StackDialog:
         self.mgr.create_stack(name, list(self.chosen))
 
     def close(self):
-        self.win.destroy()
+        motion.vanish(self.win)

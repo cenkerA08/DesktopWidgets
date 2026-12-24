@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 from desktop_widgets import config
 import desktop_widgets.manager as manager_mod
+import os
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 SMALL = ((0, 0, 1024, 728),)                         # display not ready yet
 REAL = ((0, 0, 2560, 1392), (2560, 0, 4480, 1040))   # both monitors up

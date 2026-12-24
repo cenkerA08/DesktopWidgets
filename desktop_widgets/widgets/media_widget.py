@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import tkinter as tk
 from desktop_widgets.theme import HDR_H
 from desktop_widgets.widgets.base_widget import BaseWidget
+from desktop_widgets.ui import motion
 from desktop_widgets.ui.tiles import _mix
 import desktop_widgets.config as config
 
@@ -601,9 +602,11 @@ class MediaWidget(BaseWidget):
         self._prog_hitbox = (0,0,0,0)
         with self._lock:
             tr = self._track
+        playing = bool(tr.playing and tr.title)
         self.paint_header('Now playing',
-                          meta='Playing' if tr.playing and tr.title else 'Paused' if tr.title else 'Ready',
-                          meta_on=tr.playing)
+                          meta='Playing' if playing else 'Paused' if tr.title else 'Ready')
+        if playing and not self._collapsed and self._meta_left:
+            self._paint_equalizer(t)
         if self._collapsed:
             self._pending_cmd = None
             return
@@ -612,8 +615,8 @@ class MediaWidget(BaseWidget):
             return
         body_img = _render_media(self.W, self.H-HDR_H, tr, t,
                                  config.get_corner_radius(self.mgr.data), self._hover_control, WINSDK_OK)
-        self._body_photo = ImageTk.PhotoImage(body_img, master=self.cv)
-        self.cv.create_image(0, HDR_H, image=self._body_photo, anchor='nw')
+        body_item = self.cv.create_image(0, HDR_H, anchor='nw')
+        self._show_body(body_item, body_img, (tr.title, tr.artist, id(tr.art_img)))
         layout = _layout(self.W)
         if tr.title and WINSDK_OK:
             if tr.duration > 0:
@@ -625,6 +628,49 @@ class MediaWidget(BaseWidget):
         else:
             self._pending_cmd = None
         self._draw_progress_only(tr.position)
+
+    # ── Motion ─────────────────────────────────────────────
+
+    def _show_body(self, item, image, song) -> None:
+        """Cross-fade the artwork card when the song changes; otherwise swap instantly."""
+        previous, previous_song = getattr(self, '_body_image', None), getattr(self, '_body_song', None)
+        self._body_image, self._body_song = image, song
+        fade = (motion.enabled() and previous is not None and previous_song != song
+                and previous.size == image.size and song[0])
+        if not fade:
+            self._body_photo = ImageTk.PhotoImage(image, master=self.cv)
+            self.cv.itemconfigure(item, image=self._body_photo)
+            return
+        start = previous.convert('RGBA')
+        end = image.convert('RGBA')
+        def step(t, e):
+            if not self.cv.type(item):           # redrawn meanwhile: that draw wins
+                return
+            self._body_photo = ImageTk.PhotoImage(Image.blend(start, end, e), master=self.cv)
+            self.cv.itemconfigure(item, image=self._body_photo)
+        step(0, 0)
+        motion.animate(self.cv, 220, step)
+
+    def _paint_equalizer(self, t) -> None:
+        """Three bouncing bars before "Playing", like a music app's live indicator."""
+        right = self._meta_left - 6
+        base = HDR_H // 2 + 6
+        bars = [self.cv.create_rectangle(right - 14 + i * 5, base - 4, right - 11 + i * 5, base,
+                                                  fill=t.accent, outline='', tags='eq')
+                         for i in range(3)]
+        if not motion.enabled():
+            return
+        import math
+        def bounce(frame=0):
+            # Each loop only drives the bars it drew; a redraw deletes them and its loop ends.
+            if not self.cv.winfo_exists() or not self.cv.type(bars[0]):
+                return
+            for i, bar in enumerate(bars):
+                height = 3 + 8 * abs(math.sin(frame * 0.35 + i * 1.7))
+                x1, _, x2, _ = self.cv.coords(bar)
+                self.cv.coords(bar, x1, base - height, x2, base)
+            self.cv.after(70, lambda: bounce(frame + 1))
+        bounce()
 
     # ── Input ──────────────────────────────────────────────
     def _on_press_extra(self, e) -> None:

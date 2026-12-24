@@ -8,6 +8,8 @@ from pathlib import Path
 
 from desktop_widgets.services.safe_io import atomic_write_json, parse_sha256_text, safe_extract_zip, sha256_file, verify_sha256
 from desktop_widgets.version import bump_semver, compare_versions
+import os
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 
 class VersionTests(unittest.TestCase):

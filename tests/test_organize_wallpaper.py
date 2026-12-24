@@ -10,6 +10,7 @@ from PIL import Image
 from desktop_widgets import config
 from desktop_widgets.services import organize, wallpaper
 import desktop_widgets.manager as manager_mod
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 STEAM = {"244210": {"genres": ["Racing", "Simulation"], "categories": []},
          "1174180": {"genres": ["Action", "Adventure"], "categories": []}}

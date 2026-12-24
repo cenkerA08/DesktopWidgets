@@ -20,6 +20,7 @@ from desktop_widgets.theme import CHROMA, TYPE, mix, on_color
 from desktop_widgets.services import search
 from desktop_widgets.services.screens import area_for
 from desktop_widgets.ui.drawing import rounded_rect
+from desktop_widgets.ui import motion
 
 W = 640
 SEARCH_H = 60
@@ -125,8 +126,7 @@ class Launcher:
         if self._closing:
             return
         self._closing = True
-        try: self.win.destroy()
-        except tk.TclError: pass
+        motion.vanish(self.win)
         if getattr(self.mgr, "launcher", None) is self:
             self.mgr.launcher = None
 
