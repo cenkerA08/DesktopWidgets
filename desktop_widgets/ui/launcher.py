@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import threading
 import time
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 
 from PIL import ImageTk
 
@@ -18,7 +18,7 @@ from desktop_widgets import config
 from desktop_widgets import theme as th
 from desktop_widgets.theme import CHROMA, TYPE, mix, on_color
 from desktop_widgets.services import search
-from desktop_widgets.services.screens import area_for
+from desktop_widgets.services.screens import area_for, area_scale
 from desktop_widgets.ui.drawing import rounded_rect
 from desktop_widgets.ui import motion
 
@@ -58,11 +58,12 @@ class Launcher:
         self.items = search.collect(mgr.data, _installed["apps"])
 
         x, y = mgr.root.winfo_pointerx(), mgr.root.winfo_pointery()
-        left, top, right, bottom = area_for(mgr.root, x, y)
-        self.x = left + (right - left - W) // 2
+        left, top, right, bottom = area = area_for(mgr.root, x, y)
+        k = area_scale(area)
+        self.x = left + (right - left - tk.px(W * k)) // 2
         self.y = top + int((bottom - top) * 0.2)
 
-        self.win = tk.Toplevel(mgr.root)
+        self.win = tk.Toplevel(mgr.root, scale=k)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.configure(bg=CHROMA)
@@ -167,7 +168,8 @@ class Launcher:
             if item["kind"] in ("app", "file", "installed"):
                 try:
                     from desktop_widgets.ui.tiles import icon_image
-                    image = icon_image(item["app"], 64, self.t.accent).resize((32, 32))
+                    image = icon_image(item["app"], 96, self.t.accent).resize(
+                        (tk.px(32 * tk.scale_of(self.cv)),) * 2)
                     photo = ImageTk.PhotoImage(image, master=self.cv)
                 except Exception:
                     photo = None

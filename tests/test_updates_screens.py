@@ -12,6 +12,7 @@ from desktop_widgets.utils import magnetic_snap
 from desktop_widgets import config
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
+os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')            # sizes in the tests are for 1080p
 
 
 class ScreenTests(unittest.TestCase):

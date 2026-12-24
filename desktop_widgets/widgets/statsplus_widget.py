@@ -6,7 +6,7 @@ large with its history, and the others you picked in small cards below it.
 Drawn with PIL at 3x and scaled down, so arcs and lines are crisp.
 """
 from __future__ import annotations
-import os, subprocess, threading, time
+import math, os, subprocess, threading, time
 from collections import deque
 from typing import TYPE_CHECKING
 
@@ -105,10 +105,11 @@ def _area_chart(img, d, box, values, color, base_bg, S, line_w=2, dot=True):
         d.ellipse((x - r, y - r, x + r, y + r), fill=_hex_rgba(color))
 
 
-def _render_stats(w, h, hero, cards, t):
-    """The Graphs type as one antialiased, see-through image (w x h, no margins)."""
+def _render_stats(w, h, hero, cards, t, k=1.0):
+    """The Graphs type as one antialiased, see-through image (no margins). w and h
+    are in design units, the image is k times as large."""
     from desktop_widgets.theme import PIL_FONT, PIL_SEMI
-    S = SCALE
+    S = SCALE if k <= 1.5 else 2 * math.ceil(k)
     img = Image.new("RGBA", (w * S, h * S), _hex_rgba(t.txt, 0))
     d = ImageDraw.Draw(img)
     card_w = (w - GAP) // 2
@@ -132,8 +133,8 @@ def _render_stats(w, h, hero, cards, t):
             text(w - 14, 15, hero["sub"], 11, t.txt2, anchor="rt")
         chart = (14 * S, 74 * S, (w - 18) * S, (HERO_H - 14) * S)
         guide = Image.new("RGBA", img.size, _hex_rgba(t.txt, 0))
-        for k in (0.0, 0.5, 1.0):
-            gy = chart[1] + (chart[3] - chart[1]) * k
+        for part in (0.0, 0.5, 1.0):
+            gy = chart[1] + (chart[3] - chart[1]) * part
             ImageDraw.Draw(guide).line((14 * S, gy, (w - 14) * S, gy), fill=line, width=S)
         img.alpha_composite(guide)
         _area_chart(img, d, chart, hero["history"], hero["color"], base, S, line_w=2)
@@ -157,16 +158,16 @@ def _render_stats(w, h, hero, cards, t):
         elif c["kind"] == "spark":
             _area_chart(img, d, ((x1 + 12) * S, (y2 - 24) * S, (x2 - 12) * S, (y2 - 10) * S),
                         c["history"], c["color"], base, S, line_w=1, dot=False)
-    return img.resize((w, h), Image.LANCZOS)
+    return img.resize((round(w * k), round(h * k)), Image.LANCZOS)
 
 
 RING_COLORS = {False: ("#4cc2ff", "#a78bfa", "#4ade80"), True: ("#0b78c8", "#7250d6", "#1d8a47")}
 
 
-def _render_rings(w, h, rings, t):
+def _render_rings(w, h, rings, t, k=1.0):
     """The Rings type: [(label, 0..1, colour)] next to each other (RGBA)."""
     from desktop_widgets.theme import PIL_FONT, PIL_SEMI
-    S = SCALE
+    S = SCALE if k <= 1.5 else 2 * math.ceil(k)
     img = Image.new("RGBA", (w * S, h * S), _hex_rgba(t.txt, 0))
     d = ImageDraw.Draw(img)
     r, thick, cy = 31, 6, 40
@@ -177,14 +178,13 @@ def _render_rings(w, h, rings, t):
         value = max(0.0, min(1.0, value))
         if value > 0.005:
             d.arc(box, -90, -90 + 360 * value, fill=color, width=thick * S)
-            import math                                 # round ends
-            for angle in (-90, -90 + 360 * value):
+            for angle in (-90, -90 + 360 * value):            # round ends
                 ex = cx + (r - thick / 2) * math.cos(math.radians(angle))
                 ey = cy + (r - thick / 2) * math.sin(math.radians(angle))
                 d.ellipse([v * S for v in (ex - thick / 2, ey - thick / 2, ex + thick / 2, ey + thick / 2)], fill=color)
         d.text((cx * S, cy * S), f"{value:.0%}", fill=t.txt, font=_font(PIL_SEMI, 14 * S), anchor="mm")
         d.text((cx * S, (cy + 48) * S), label, fill=t.txt2, font=_font(PIL_FONT, 12 * S), anchor="mm")
-    return img.resize((w, h), Image.LANCZOS)
+    return img.resize((round(w * k), round(h * k)), Image.LANCZOS)
 
 
 class _Sample:
@@ -426,9 +426,9 @@ class StatsPlusWidget(BaseWidget):
             third = ("GPU", s.gpu_pct) if s.has_gpu else ("Disk", s.disk_pct)
             rings = [("CPU", s.cpu_pct), ("Memory", s.ram_pct), third]
             colors = RING_COLORS[is_light(t)]
-            return _render_rings(w, 104, [(n, v / 100, c) for (n, v), c in zip(rings, colors)], t)
+            return _render_rings(w, 104, [(n, v / 100, c) for (n, v), c in zip(rings, colors)], t, self.k)
         items = self._metric_items(s, history, t)
-        return _render_stats(w, self.H - 2 * PAD, items[0] if items else None, items[1:], t)
+        return _render_stats(w, self.H - 2 * PAD, items[0] if items else None, items[1:], t, self.k)
 
     def _metric_items(self, s, history, t) -> list[dict]:
         # key: (raw value, scale max or None to auto-scale, display, sub)

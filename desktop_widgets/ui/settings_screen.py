@@ -1,423 +1,327 @@
 """
 settings_screen.py — Settings: the few things that are about the whole app.
+One page: a live picture of the desktop with the look next to it, the rest below.
 Everything about one widget is in its own Edit widget panel (edit_widget.py).
 """
 from __future__ import annotations
-import tkinter as tk
+
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
-from desktop_widgets.theme import TYPE, R_PANEL, mix
+
+from PIL import Image, ImageDraw, ImageTk
+
 import desktop_widgets.config as config
+from desktop_widgets import theme as th
+from desktop_widgets.services.screens import CORNERS
+from desktop_widgets.theme import R_PANEL, TYPE
+from desktop_widgets.ui import glass, motion, scaled as tk, snapshot
+from desktop_widgets.ui.components import RoundedButton, ToggleSwitch, close_button, open_window
+from desktop_widgets.ui.drawing import rounded_rect
+from desktop_widgets.ui.edit_widget import segments
 from desktop_widgets.version import VERSION
-from desktop_widgets.ui import motion
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
-NAV_W = 196
-PAGE_PAD = 24
-
-
-def _btn(parent, text, command, t, accent=False, danger=False, **kw):
-    """Standard (or accent) Windows 11 button."""
-    from desktop_widgets.ui.components import RoundedButton
-    if danger:
-        kw['fg'] = t.danger
-    return RoundedButton(parent, text, command, t, accent=accent, **kw)
+W, H, SIDE = 840, 610, 28
+TOP = 76                        # upper edge of the picture
+PIC_W, PIC_H = 480, 270
+COL_X = SIDE + PIC_W + 28       # the choices next to it
+COL_W = W - SIDE - COL_X
+CARD_Y, ROW_H = TOP + PIC_H + 50, 54
+MODES = [("auto", "Auto"), ("light", "Light"), ("dark", "Dark")]
+WIDGET_SIZES = [(0.85, "Small"), (1.0, "Normal"), (1.2, "Large")]
+ICON_SIZES = [(36, "Small"), (48, "Medium"), (64, "Large")]
 
 
 class SettingsScreen:
-    TABS = [
-        ("Look",    "appearance", "palette"),
-        ("Desktop", "widgets",    "desktop"),
-        ("System",  "system",     "settings"),
-    ]
-
-    def __init__(self, mgr: "Manager", initial_tab: str = "appearance") -> None:
+    def __init__(self, mgr: "Manager") -> None:
         self.mgr = mgr
-        self._tab = initial_tab
-        self._scroll_pos = 0.0
-        t = config.get_theme(mgr.data)
-        from desktop_widgets.services.screens import area_for
-        left, top, right, bottom = area_for(mgr.root, mgr.root.winfo_pointerx(), mgr.root.winfo_pointery())
-        sw, sh = right-left, bottom-top
-        margin = min(48, max(16, min(sw, sh) // 12))
-        PW, PH = min(820, sw - 2 * margin), min(620, sh - 2 * margin)
-        px, py = left+(sw - PW) // 2, top+(sh - PH) // 2
-
-        self.bg = tk.Toplevel(mgr.root)
-        self.bg.overrideredirect(True)
-        self.bg.attributes("-topmost", True)
-        self.bg.attributes("-alpha", 0.0)
-        self.bg.configure(bg="#000000")
-        self.bg.geometry(f"{sw}x{sh}+{left}+{top}")
-        self.bg.bind("<Button-1>", self._bg_click)
-        self._fade(0.0)
-
-        self.win = tk.Toplevel(mgr.root)
-        self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True)
-        self.win.configure(bg=t.bg)
-        self.win.geometry(f"{PW}x{PH}+{px}+{py}")
-        self.win.minsize(min(640, PW), min(520, PH))
+        self.closed = False
+        self.autostart = None           # None: still asking Windows
+        self.note = ""
+        self._hover = None
+        self.t = config.get_theme(mgr.data)
+        self.win, self.cv = open_window(mgr, W, H, self.t)
+        self.k = tk.scale_of(self.win)
+        self.screen = self._screen()
         self.win.bind("<Escape>", lambda e: self.close())
-        self.PW, self.PH = PW, PH
-
-        self.bg.update_idletasks()
-        self.win.lift(self.bg)
+        self.cv.bind("<ButtonPress-1>", self._grab, add="+")
+        self.cv.bind("<B1-Motion>", self._drag, add="+")
+        self.build()
         self.win.focus_force()
-        self.win.grab_set()
+        self._run(self._task_exists, self._show_autostart)
+        self._live()
 
-        self._build(t)
+    def _screen(self) -> tuple:
+        """The monitor this window is on, taskbar included."""
+        from desktop_widgets.services.screens import area_for
+        area = area_for(self.win, *self._centre())
+        x, y = (area[0] + area[2]) / 2, (area[1] + area[3]) / 2
+        return next((r for r in glass.monitors() if r[0] <= x < r[2] and r[1] <= y < r[3]), area)
 
-    def _fade(self, cur=0.0):
-        cur = round(min(0.5, cur + 0.05), 3)
-        try: self.bg.attributes("-alpha", cur)
-        except: return
-        if cur < 0.5: self.bg.after(14, lambda: self._fade(cur))
+    def _centre(self):
+        x, y = motion._position(self.win)
+        w, h = tk.size_of(self.win)
+        return x + max(w, 2) // 2, y + max(h, 2) // 2
 
-    def _bg_click(self, e):
-        try:
-            wx = self.win.winfo_x(); wy = self.win.winfo_y()
-            ww = self.win.winfo_width(); wh = self.win.winfo_height()
-            if not (wx <= e.x_root <= wx+ww and wy <= e.y_root <= wy+wh):
-                self.close()
-        except:
-            self.close()
+    # ── Page ───────────────────────────────────────────────
 
-    def _build(self, t):
-        for w in self.win.winfo_children():
-            w.destroy()
+    def build(self) -> None:
+        t, cv, mgr = self.t, self.cv, self.mgr
+        for child in cv.winfo_children():
+            child.destroy()
+        cv.delete("all")
+        rounded_rect(cv, 0, 0, W, H, th.R_WIN, fill=t.bg, outline=t.border, hard=True)
+        cv.create_text(SIDE, 42, text="Settings", anchor="w", font=TYPE["display"], fill=t.txt)
+        close_button(cv, W - 44, 12, t, self.close)
 
-        from desktop_widgets.theme import CHROMA
-        from desktop_widgets.ui.components import paint_shell, NavItem
-        self.win.configure(bg=CHROMA)
-        self.win.attributes('-transparentcolor', CHROMA)
-        shell = tk.Canvas(self.win, bg=CHROMA, highlightthickness=0)
-        shell.pack(fill='both', expand=True)
-        paint_shell(shell, self.PW, self.PH, t, 'Settings', self.close)
-        self._drag_window(shell)
-        body = tk.Frame(self.win, bg=t.bg)
-        body.place(x=12, y=72, width=self.PW-20, height=self.PH-80)
-        sidebar = tk.Frame(body, bg=t.bg, width=NAV_W)
-        sidebar.pack(side='left', fill='y')
-        sidebar.pack_propagate(False)
-        self._nav = {}
-        self._pages = {}
-        for label, key, icon in self.TABS:
-            item = NavItem(sidebar, label, icon, lambda k=key: self._switch(k), t,
-                           selected=key == self._tab, width=NAV_W - 16)
-            item.pack(anchor='w', padx=(4, 0), pady=(0, 4))
-            self._nav[key] = item
+        # The desktop, in small
+        left, top, right, bottom = self.screen
+        f = min(PIC_W / (right - left), PIC_H / (bottom - top))
+        self.pw, self.ph = round((right - left) * f), round((bottom - top) * f)
+        self.px, self.py = SIDE + (PIC_W - self.pw) // 2, TOP + (PIC_H - self.ph) // 2
+        self._picture = cv.create_image(self.px, self.py, anchor="nw", tags="picture")
+        cv.tag_bind("picture", "<Motion>", self._over)
+        cv.tag_bind("picture", "<Leave>", lambda e: self._over(None))
+        cv.tag_bind("picture", "<ButtonRelease-1>", self._pick_corner)
+        self._note = cv.create_text(SIDE, TOP + PIC_H + 22, anchor="w", font=TYPE["caption"], fill=t.txt2,
+                                    text=self.note or "Click a corner to move the small bar there")
+        self._shot = None
+        self.refresh()
 
-        content = tk.Frame(body, bg=t.bg)
-        content.pack(side="left", fill="both", expand=True)
-        self._canvas = tk.Canvas(content, bg=t.bg, highlightthickness=0)
-        self._canvas.pack(side="left", fill="both", expand=True)
-        from desktop_widgets.ui.components import thin_scrollbar
-        self._sb_canvas, self._sb_update = thin_scrollbar(content, self._canvas, t, bg=t.bg)
-        self._sb_canvas.pack(side="right", fill="y", pady=(0, 12))
-        self._scroll_inner = tk.Frame(self._canvas, bg=t.bg)
-        self._win_id = self._canvas.create_window((0, 0), window=self._scroll_inner, anchor="nw")
-        self._scroll_inner.bind("<Configure>", self._on_inner_configure)
-        self._canvas.bind("<Configure>",       self._on_canvas_configure)
-        self.win.bind("<MouseWheel>", self._on_mousewheel)
-        self._render_tab(t)
-        self._pages[self._tab] = (self._scroll_inner, 0.0)
+        # The look, next to it
+        data, y = mgr.data, TOP
+        for title, options, value, choose in (
+                ("Colours", MODES, data.get("mode", "auto"), self._set_mode),
+                ("Widget size", WIDGET_SIZES, data.get("widget_size", 1.0), self._set_widget_size),
+                ("Icon size", ICON_SIZES, data.get("icon_size", 48), self._set_icon_size)):
+            cv.create_text(COL_X, y + 7, text=title, anchor="w", font=TYPE["strong"], fill=t.txt)
+            cv.create_window(COL_X, y + 22, anchor="nw",
+                             window=segments(cv, t, options, value, choose, COL_W))
+            y += 74
+        bottom, half = TOP + PIC_H, (COL_W - 8) // 2
+        cv.create_window(COL_X, bottom, anchor="sw", window=RoundedButton(
+            cv, "Add widget", lambda: self._leave(mgr.show_add_picker), t, accent=True, icon="add",
+            width=half, height=36))
+        cv.create_window(COL_X + half + 8, bottom, anchor="sw", window=RoundedButton(
+            cv, "Auto arrange", lambda: self._leave(mgr.open_arranger), t, width=half, height=36))
+        if data.get("arrange_undo"):
+            cv.create_window(W - SIDE, bottom + 22, anchor="e", window=RoundedButton(
+                cv, "Undo last arrange", self._undo_arrange, t, font=TYPE["label"], padx=10, height=26))
 
-    def _drag_window(self, cv):
-        """The window has no title bar; drag it by its title area."""
-        def press(e):
-            self._drag = ((e.x_root - self.win.winfo_x(), e.y_root - self.win.winfo_y())
-                          if e.y < 64 and e.x < self.PW - 60 else None)
-        def move(e):
-            if getattr(self, '_drag', None):
-                dx, dy = self._drag
-                self.win.geometry(f'+{e.x_root-dx}+{e.y_root-dy}')
-        cv.bind('<ButtonPress-1>', press, add='+')
-        cv.bind('<B1-Motion>', move, add='+')
+        # Everything else
+        card = t.btn
+        rounded_rect(cv, SIDE, CARD_Y, W - SIDE, CARD_Y + 3 * ROW_H, R_PANEL, fill=card, outline=t.border)
+        rows = (("Quick launcher", self._launcher_text(), self._launcher_picker),
+                ("Start with Windows", self._autostart_text(), self._autostart_switch),
+                ("Your data", "Widgets and settings are saved on this PC", self._data_button))
+        for i, (title, detail, control) in enumerate(rows):
+            y = CARD_Y + i * ROW_H
+            if i:
+                cv.create_line(SIDE + 1, y, W - SIDE - 1, y, fill=t.border)
+            cv.create_text(SIDE + 18, y + 18, text=title, anchor="w", font=TYPE["body"], fill=t.txt)
+            line = cv.create_text(SIDE + 18, y + 37, text=detail, anchor="w", font=TYPE["caption"], fill=t.txt2)
+            if control == self._autostart_switch:
+                self._autostart_line = line
+            holder = tk.Frame(cv, bg=card)
+            made = control(holder)
+            if made is not None:
+                made.pack()
+                cv.create_window(W - SIDE - 16, y + ROW_H // 2, window=holder, anchor="e")
+        cv.create_text(SIDE, H - 26, anchor="w", font=TYPE["caption"], fill=t.txt2,
+                       text=f"DesktopWidget {VERSION}  ·  Updates are checked at startup, you choose when to install")
 
-    def _on_inner_configure(self, e):
-        self._canvas.configure(scrollregion=self._canvas.bbox("all"))
-        self._update_scrollbar()
+    def _grab(self, e) -> None:
+        x, y = motion._position(self.win)
+        self._from = (e.x_root - x, e.y_root - y) if e.y < TOP - 8 and e.x < W - 50 else None
 
-    def _on_canvas_configure(self, e):
-        self._canvas.itemconfig(self._win_id, width=e.width)
-        self._update_scrollbar()
+    def _drag(self, e) -> None:
+        if getattr(self, "_from", None):
+            self.win.geometry(f"+{e.x_root - self._from[0]}+{e.y_root - self._from[1]}")
 
-    def _on_mousewheel(self, e):
-        top, bottom = self._canvas.yview()
-        if bottom - top < 1.0:
-            self._canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
-        self._update_scrollbar()
+    # ── Live picture ───────────────────────────────────────
 
-    def _update_scrollbar(self):
-        try: self._sb_update()
-        except Exception: pass
-
-    def _switch(self, key):
-        if key == self._tab:
+    def refresh(self, again=()) -> None:
+        """Take the picture again; and once more after `again` milliseconds,
+        while widgets are still sliding to their place."""
+        if self.closed:
             return
-        self._pages[self._tab] = (self._scroll_inner, self._canvas.yview()[0])
-        self._tab = key
-        t = config.get_theme(self.mgr.data)
-        for name, item in self._nav.items():
-            item.set_selected(name == key)
-        if key in self._pages:
-            self._scroll_inner, self._scroll_pos = self._pages[key]
-        else:
-            self._scroll_inner = tk.Frame(self._canvas, bg=t.bg)
-            self._scroll_inner.bind('<Configure>', self._on_inner_configure)
-            self._scroll_pos = 0.0
-            self._render_tab(t)
-            self._pages[key] = (self._scroll_inner, 0.0)
-        self._canvas.itemconfigure(self._win_id, window=self._scroll_inner)
-        self._canvas.configure(scrollregion=(0, 0, self._canvas.winfo_width(),
-                                            self._scroll_inner.winfo_reqheight()))
-        self.win.after_idle(self._restore_scroll)
+        for ms in again:
+            self.win.after(ms, self.refresh)
+        size = tk.px(self.pw * self.k), tk.px(self.ph * self.k)
+        self._shot = snapshot.desktop(self.mgr, self.screen, *size, self.t)
+        self._show_picture()
 
-    def _rebuild(self):
-        self.win.unbind("<MouseWheel>")
-        try:    self._scroll_pos = self._canvas.yview()[0]
-        except: self._scroll_pos = 0.0
-        self._build(config.get_theme(self.mgr.data))
-        self.win.after(30, self._restore_scroll)
-        self.win.after(80, self._restore_scroll)
+    def _live(self) -> None:
+        if not self.closed:
+            self.refresh()
+            self.win.after(2000, self._live)
 
-    def _restore_scroll(self):
-        try:
-            self._canvas.update_idletasks()
-            self._canvas.yview_moveto(self._scroll_pos)
-            self._update_scrollbar()
-        except: pass
+    def _corner_box(self, corner) -> tuple:
+        """Where the small bar would be in the picture, in picture units."""
+        w, h, gap = 52, 18, 8
+        x = gap if corner.endswith("left") else self.pw - gap - w
+        y = gap if corner.startswith("top") else self.ph - gap - h
+        return x, y, x + w, y + h
 
-    @staticmethod
-    def _card_theme(t):
-        """Theme for controls that sit on a card: the card is the surface,
-        buttons are one step lighter (darker on light themes)."""
-        from desktop_widgets.theme import is_light
-        tc = t.copy()
-        tc.page = t.bg
-        tc.bg = t.btn
-        step = '#000000' if is_light(t) else '#ffffff'
-        tc.btn = mix(t.btn, step, 0.04)
-        tc.btn_h = mix(t.btn, step, 0.08)
-        tc.hov = mix(t.btn, step, 0.06)
-        return tc
+    def _show_picture(self) -> None:
+        image, k = self._shot.convert("RGBA"), self.k
+        if self._hover and self._hover != self.mgr.data.get("tray_corner", "bottom_right"):
+            mark = Image.new("RGBA", image.size)
+            ImageDraw.Draw(mark).rounded_rectangle([v * k for v in self._corner_box(self._hover)], radius=6 * k,
+                                                   fill=self.t.accent + "88",
+                                                   outline="#ffffff", width=max(1, round(k)))
+            image.alpha_composite(mark)
+        big = Image.new("L", (image.width * 3, image.height * 3))
+        ImageDraw.Draw(big).rounded_rectangle((0, 0, big.width - 1, big.height - 1), radius=R_PANEL * k * 3, fill=255)
+        out = Image.new("RGB", image.size, self.t.bg)
+        out.paste(image.convert("RGB"), (0, 0), big.reduce(3))
+        self._photo = ImageTk.PhotoImage(out, master=self.cv)
+        self.cv.itemconfigure(self._picture, image=self._photo)
 
-    def _render_tab(self, t):
-        title = next(name for name, key, _icon in self.TABS if key == self._tab)
-        tk.Label(self._scroll_inner, text=title, font=TYPE['title'], bg=t.bg, fg=t.txt
-                 ).pack(anchor='w', padx=(2, 0), pady=(2, 10))
-        t = self._card_theme(t)
-        if self._tab == "appearance": self._tab_appearance(t)
-        elif self._tab == "widgets":  self._tab_widgets(t)
-        elif self._tab == "system":   self._tab_system(t)
+    def _corner_at(self, e):
+        x, y = e.x - self.px, e.y - self.py
+        if self.pw / 3 < x < self.pw * 2 / 3 or self.ph / 3 < y < self.ph * 2 / 3:
+            return None
+        return ("top" if y < self.ph / 2 else "bottom") + ("_left" if x < self.pw / 2 else "_right")
+
+    def _over(self, e) -> None:
+        corner = self._corner_at(e) if e is not None else None
+        if corner != self._hover:
+            self._hover = corner
+            self.cv.configure(cursor="hand2" if corner else "")
+            self._show_picture()
+
+    def _pick_corner(self, e) -> None:
+        corner = self._corner_at(e)
+        if corner in CORNERS:
+            self.mgr.data["tray_corner"] = corner
+            config.save(self.mgr.data)
+            self.mgr.tray_bar.reposition()
+            self.refresh((80, 300))
 
     # ── Look ───────────────────────────────────────────────
 
-    def _choices(self, parent, t, options, selected, choose, width, cols=3):
-        """A row of cards to pick one from: [(label, detail, value)]."""
-        from desktop_widgets.ui.components import OptionButton
-        frame = tk.Frame(parent, bg=t.bg)
-        frame.pack(fill="x", padx=16, pady=(9, 3))
-        for i, (label, detail, value) in enumerate(options):
-            OptionButton(frame, label, detail, lambda v=value: choose(v), t, selected=selected == value,
-                         width=width, height=56 if detail else 40
-                         ).grid(row=i // cols, column=i % cols, padx=(0, 8), pady=(0, 8), sticky="w")
-
-    def _tab_appearance(self, t):
-        page, data = self._scroll_inner, self.mgr.data
-        p = self._section(page, t, "Colours")
-        self._choices(p, t, [("Match Windows", "Follows your PC", "auto"), ("Light", "Always light", "light"),
-                             ("Dark", "Always dark", "dark")], data.get("mode", "auto"), self._set_mode, 172)
-        p = self._section(page, t, "Icon size")
-        self._choices(p, t, [("Small", "", 36), ("Medium", "", 48), ("Large", "", 64)],
-                      data.get("icon_size", 48), self._set_icon_size, 172)
-
-    # ── Desktop ────────────────────────────────────────────
-
-    def _tab_widgets(self, t):
-        from desktop_widgets.services.screens import CORNERS
-        page, mgr = self._scroll_inner, self.mgr
-        p = self._section(page, t, "Widgets")
-        self._setting_row(p, t, "Add a widget", "To change one, right-click it on your desktop",
-                          lambda parent: _btn(parent, "Add widget", lambda: (self.close(), mgr.show_add_picker()),
-                                              t, accent=True, icon="add"))
-        self._divider(p, t)
-        def arrange_controls(parent):
-            frame = tk.Frame(parent, bg=t.bg)
-            if mgr.data.get("arrange_undo"):
-                _btn(frame, "Undo", lambda: (mgr.undo_auto_arrange(), self._rebuild()), t
-                     ).pack(side="left", padx=(0, 8))
-            _btn(frame, "Auto arrange", lambda: (self.close(), mgr.open_arranger()), t, icon="sparkle"
-                 ).pack(side="left")
-            return frame
-        self._setting_row(p, t, "Auto arrange", "Tidy up your desktop, or try another arrangement",
-                          arrange_controls)
-        self._launcher_section(page, t)
-        p = self._section(page, t, "Corner bar")
-        def choose_corner(value):
-            mgr.data["tray_corner"] = value
-            config.save(mgr.data)
-            mgr.tray_bar.reposition()
-            self._rebuild()
-        self._choices(p, t, [(CORNERS[k], "", k) for k in ("top_left", "top_right", "bottom_left", "bottom_right")],
-                      mgr.data.get("tray_corner", "bottom_right"), choose_corner, 129, cols=4)
-
-    def _launcher_section(self, page, t):
-        from desktop_widgets.services.hotkey import SHORTCUTS
-        p = self._section(page, t, "Quick launcher")
-        current = self.mgr.data.get("launcher_hotkey", "Ctrl+Alt+Space")
-        hotkey = getattr(self.mgr, "hotkey", None)
-        if current == "Off":
-            detail = "Turned off. Pick a shortcut to search and open anything from anywhere."
-        elif hotkey is not None and not hotkey.ok:
-            detail = f"{current} is in use by another app. Pick a different shortcut."
-        else:
-            detail = f"Press {current} anywhere, type a few letters and press Enter."
-        self._setting_row(p, t, "Shortcut", detail, None)
-        chips = tk.Frame(p, bg=t.bg)
-        chips.pack(fill="x", padx=16, pady=(0, 14))
-        def choose(label):
-            self.mgr.set_launcher_hotkey(label)
-            self._rebuild()
-        for label in list(SHORTCUTS) + ["Off"]:
-            _btn(chips, label, lambda l=label: choose(l), t, accent=label == current,
-                 font=TYPE["label"], padx=12, pady=5, pill=True).pack(side="left", padx=(0, 6))
-
-    # ── System ─────────────────────────────────────────────
-
-    def _tab_system(self, t):
-        from desktop_widgets.utils import task_exists, create_task, remove_task
-        import sys, os
-        page = self._scroll_inner
-
-        p = self._section(page, t, "Startup")
-        holder = [None]
-        status_text = tk.StringVar(value="Checking…")
-        def control(parent):
-            frame = tk.Frame(parent, bg=t.bg)
-            tk.Label(frame, textvariable=status_text, font=TYPE['caption'], bg=t.bg,
-                     fg=t.txt2).pack(side='left', padx=(0, 12))
-            holder[0] = tk.Frame(frame, bg=t.bg)
-            holder[0].pack(side='left')
-            return frame
-        self._setting_row(p, t, "Start with Windows", "Open your widgets automatically when you sign in",
-                          control)
-        state = [False]
-        from concurrent.futures import ThreadPoolExecutor
-        def run_job(job, complete):
-            pool = ThreadPoolExecutor(max_workers=1)
-            future = pool.submit(job)
-            pool.shutdown(wait=False)
-            def poll():
-                if not holder[0].winfo_exists(): return
-                if not future.done():
-                    self.mgr.root.after(100, poll)
-                    return
-                try: complete(future.result())
-                except Exception:
-                    status_text.set('Could not change this. Try again.')
-            self.mgr.root.after(100, poll)
-        def show_state(enabled):
-            state[0] = enabled
-            status_text.set('')
-            for child in holder[0].winfo_children(): child.destroy()
-            self._switch_control(holder[0], t, enabled, lambda on: toggle()).pack()
-        def toggle():
-            status_text.set('Updating…')
-            exe = sys.executable if getattr(sys, 'frozen', False) else f'"{sys.executable}" "{os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "main.py"))}"'
-            def complete(ok):
-                show_state(not state[0] if ok else state[0])
-                if not ok: status_text.set('Windows could not change this.')
-            run_job(remove_task if state[0] else lambda: create_task(exe), complete)
-        run_job(task_exists, show_state)
-
-        p = self._section(page, t, "Data")
-        self._setting_row(p, t, "Your widgets and settings", config.DATA_FILE,
-                          lambda parent: _btn(parent, "Open folder",
-                                                      lambda: os.startfile(config.DATA_DIR), t))
-
-        p = self._section(page, t, "About")
-        self._setting_row(p, t, f"DesktopWidget {VERSION}",
-                          "Updates are checked at startup. You choose when to install them.",
-                          None)
-
-    # ── Helpers ────────────────────────────────────────────
-
-    def _section(self, page, t, title):
-        """A heading on the page and a rounded card under it.
-        Returns the frame the section's rows go into."""
-        from desktop_widgets.ui.drawing import rounded_rect
-        page_bg = page.cget("bg")
-        tk.Label(page, text=title, font=TYPE["strong"], bg=page_bg, fg=t.txt
-                 ).pack(anchor="w", padx=(2, 0), pady=(10, 6))
-        cv = tk.Canvas(page, bg=page_bg, highlightthickness=0, height=40)
-        cv.pack(fill="x", padx=(0, 12), pady=(0, 8))
-        inner = tk.Frame(cv, bg=t.bg)
-        win = cv.create_window(1, 6, window=inner, anchor="nw")
-        size = [0, 0]
-        def layout(_=None):
-            w, h = cv.winfo_width(), inner.winfo_reqheight() + 12
-            if [w, h] == size or w <= 1:
-                return
-            size[:] = [w, h]
-            cv.configure(height=h)
-            cv.itemconfigure(win, width=w - 2)
-            cv.delete("card")
-            item = rounded_rect(cv, 0, 0, w, h, R_PANEL, fill=t.bg, outline=t.border)
-            cv.addtag_withtag("card", item)
-            cv.tag_lower("card")
-        pending = [None]
-        def schedule(_=None):
-            if pending[0] is None:
-                pending[0] = cv.after_idle(lambda: (pending.__setitem__(0, None), layout()))
-        cv.bind("<Configure>", schedule)
-        inner.bind("<Configure>", schedule)
-        return inner
-
-    def _setting_row(self, parent, t, title, detail, control):
-        """Title and description on the left, a control on the right."""
-        row = tk.Frame(parent, bg=t.bg)
-        row.pack(fill="x", padx=16, pady=9)
-        text = tk.Frame(row, bg=t.bg)
-        text.pack(side="left", fill="x", expand=True)
-        tk.Label(text, text=title, font=TYPE["body"], bg=t.bg, fg=t.txt).pack(anchor="w")
-        if detail:
-            tk.Label(text, text=detail, font=TYPE["caption"], bg=t.bg, fg=t.txt2,
-                     wraplength=380, justify="left").pack(anchor="w")
-        if control:
-            control(row).pack(side="right")
-        return row
-
-    def _divider(self, parent, t):
-        tk.Frame(parent, bg=getattr(t, 'page', t.border), height=1).pack(fill="x")
-
-    def _switch_control(self, parent, t, on, command):
-        from desktop_widgets.ui.components import ToggleSwitch
-        return ToggleSwitch(parent, t, on, command)
+    def _changed(self, note="") -> None:
+        self.note = note
+        self.t = config.get_theme(self.mgr.data)
+        self.build()
+        self.refresh((60, 300, 700))
 
     def _set_mode(self, mode: str) -> None:
         self.mgr.data["mode"] = mode
         config.save(self.mgr.data)
         self.mgr.apply_theme()
-        self._rebuild()
+        self._changed()
+
+    def _set_widget_size(self, size: float) -> None:
+        fits = self.mgr.set_widget_size(size)
+        self._changed("" if fits else "There is not enough room on your desktop for larger widgets")
 
     def _set_icon_size(self, size: int) -> None:
-        import desktop_widgets.theme as th
         self.mgr.data["icon_size"] = size
         th.apply_sizes(self.mgr.data)
         config.save(self.mgr.data)
         for widget in self.mgr.all_widgets():
             if widget.KIND in ("apps", "files"):
                 self.mgr._reshape(widget)
-        self._rebuild()
+        self._changed()
 
-    def close(self):
-        try: self.win.unbind("<MouseWheel>")
-        except: pass
-        try: self.win.grab_release()
-        except: pass
-        motion.vanish(self.bg)
-        motion.vanish(self.win)
-        self.mgr.settings_screen = None
+    def _undo_arrange(self) -> None:
+        self.mgr.undo_auto_arrange()
+        self._changed()
+
+    # ── The rest ───────────────────────────────────────────
+
+    def _launcher_text(self) -> str:
+        current = self.mgr.data.get("launcher_hotkey", "Ctrl+Alt+Space")
+        hotkey = getattr(self.mgr, "hotkey", None)
+        if current == "Off":
+            return "Turned off. Pick a shortcut to find and open anything from anywhere"
+        if hotkey is not None and not hotkey.ok:
+            return f"{current} is in use by another app. Pick a different shortcut"
+        return f"Press {current} anywhere to find and open anything"
+
+    def _launcher_picker(self, parent):
+        from desktop_widgets.services.hotkey import SHORTCUTS
+        current = self.mgr.data.get("launcher_hotkey", "Ctrl+Alt+Space")
+        def choose(label):
+            self.mgr.set_launcher_hotkey(label)
+            self.build()
+        def pop():
+            self.mgr.popup([(label, "check" if label == current else None, lambda l=label: choose(l))
+                            for label in [*SHORTCUTS, "Off"]])
+        return RoundedButton(parent, current, pop, self._card_theme(), icon="chevron_down", height=32, padx=12)
+
+    def _data_button(self, parent):
+        return RoundedButton(parent, "Open folder", lambda: os.startfile(config.DATA_DIR), self._card_theme(),
+                             height=32, padx=12)
+
+    def _card_theme(self):
+        """Buttons on the card are one step away from it."""
+        t = self.t.copy()
+        step = "#000000" if th.is_light(t) else "#ffffff"
+        t.bg, t.btn, t.btn_h = self.t.btn, th.mix(self.t.btn, step, 0.05), th.mix(self.t.btn, step, 0.1)
+        return t
+
+    def _autostart_text(self) -> str:
+        return "Checking…" if self.autostart is None else "Your widgets are there when you sign in"
+
+    def _autostart_switch(self, parent):
+        if self.autostart is not None:
+            return ToggleSwitch(parent, self._card_theme(), self.autostart, lambda on: self._toggle_autostart())
+
+    @staticmethod
+    def _task_exists() -> bool:
+        from desktop_widgets.utils import task_exists
+        return task_exists()
+
+    def _show_autostart(self, on) -> None:
+        self.autostart = bool(on)
+        self.build()
+
+    def _toggle_autostart(self) -> None:
+        from desktop_widgets.utils import create_task, remove_task
+        was = self.autostart
+        main = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "main.py"))
+        exe = sys.executable if getattr(sys, "frozen", False) else f'"{sys.executable}" "{main}"'
+        def complete(ok):
+            self._show_autostart(was if not ok else not was)
+            if not ok:
+                self.cv.itemconfigure(self._autostart_line, text="Windows could not change this. Try again")
+        self.cv.itemconfigure(self._autostart_line, text="One moment…")
+        self._run(remove_task if was else lambda: create_task(exe), complete)
+
+    def _run(self, job, complete) -> None:
+        """Do something slow in the background, then complete(result) here."""
+        pool = ThreadPoolExecutor(max_workers=1)
+        future = pool.submit(job)
+        pool.shutdown(wait=False)
+        def poll():
+            if self.closed:
+                return
+            if not future.done():
+                self.win.after(100, poll)
+                return
+            try:
+                result = future.result()
+            except Exception as exc:
+                print(f"[settings] {exc}")
+                result = False
+            complete(result)
+        self.win.after(100, poll)
+
+    # ── Closing ────────────────────────────────────────────
+
+    def _leave(self, then) -> None:
+        self.close()
+        then()
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            motion.vanish(self.win)
+            self.mgr.settings_screen = None

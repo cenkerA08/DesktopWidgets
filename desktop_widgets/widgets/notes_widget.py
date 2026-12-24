@@ -4,7 +4,7 @@ notes_widget.py — A note on the desktop. Saved while you type.
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from PIL import Image, ImageDraw, ImageFilter
 
 import desktop_widgets.theme as _th
@@ -48,13 +48,13 @@ class NotesWidget(BaseWidget):
     def _tone(self, image, t):
         """A text field can't be see-through: calm the glass behind it to one
         colour, fading out around it, so the field itself is invisible."""
-        x1, y1, x2, y2 = self._text_box()
+        x1, y1, x2, y2 = (tk.px(v * self.k) for v in self._text_box())
         area = image.crop((x1, y1, x2, y2)).resize((1, 1), Image.Resampling.BOX)
         self._paper = "#%02x%02x%02x" % area.getpixel((0, 0))
         k = 4
-        mask = Image.new("L", (max(1, self.W // k), max(1, self.H // k)))
+        mask = Image.new("L", (max(1, image.width // k), max(1, image.height // k)))
         ImageDraw.Draw(mask).rectangle((x1 / k - 3, y1 / k - 3, x2 / k + 2, y2 / k + 2), fill=255)
-        mask = mask.filter(ImageFilter.GaussianBlur(1.6)).resize(image.size, Image.Resampling.BILINEAR)
+        mask = mask.filter(ImageFilter.GaussianBlur(1.6 * self.k)).resize(image.size, Image.Resampling.BILINEAR)
         mask.paste(255, (x1, y1, x2, y2))
         image.paste(area.getpixel((0, 0)), (0, 0), mask)
         return image

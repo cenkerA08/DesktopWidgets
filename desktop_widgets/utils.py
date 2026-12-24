@@ -248,7 +248,7 @@ def create_desktop_shortcut(target_path: str, name: str) -> bool:
 def magnetic_snap(x: int, y: int, w: int, h: int,
                   others: list[tuple[int,int,int,int]],
                   threshold: int = 16,
-                  sw: int = 0, sh: int = 0) -> tuple[int, int]:
+                  sw: int = 0, sh: int = 0, gap: int = MARGIN) -> tuple[int, int]:
     """
     Snap x,y to edges and centres of other widgets, and to screen centre.
 
@@ -265,8 +265,8 @@ def magnetic_snap(x: int, y: int, w: int, h: int,
 
     for ox, oy, ow, oh in others:
         h_snaps = [
-            (ox - w - MARGIN,   abs(x - (ox - w - MARGIN))),
-            (ox + ow + MARGIN,  abs(x - (ox + ow + MARGIN))),
+            (ox - w - gap,      abs(x - (ox - w - gap))),
+            (ox + ow + gap,     abs(x - (ox + ow + gap))),
             (ox,                abs(x - ox)),
             (ox + ow - w,       abs(x - (ox + ow - w))),
             (ox + ow//2 - w//2, abs(x - (ox + ow//2 - w//2))),
@@ -276,8 +276,8 @@ def magnetic_snap(x: int, y: int, w: int, h: int,
                 best_dx = dist; sx = snap_x
 
         v_snaps = [
-            (oy - h - MARGIN,   abs(y - (oy - h - MARGIN))),
-            (oy + oh + MARGIN,  abs(y - (oy + oh + MARGIN))),
+            (oy - h - gap,      abs(y - (oy - h - gap))),
+            (oy + oh + gap,     abs(y - (oy + oh + gap))),
             (oy,                abs(y - oy)),
             (oy + oh - h,       abs(y - (oy + oh - h))),
             (oy + oh//2 - h//2, abs(y - (oy + oh//2 - h//2))),
@@ -825,17 +825,18 @@ def remove_task() -> bool:
 def _make_dialog(parent: tk.Misc, t, dw: int, dh: int) -> tk.Toplevel:
     """A centred, borderless, topmost Windows 11 dialog: rounded surface with a
     hairline border. Returns (dialog, content frame, footer frame)."""
+    from desktop_widgets.ui import scaled as tk
     from desktop_widgets.theme import CHROMA, R_WIN
     from desktop_widgets.ui.drawing import rounded_rect
-    dlg = tk.Toplevel(parent)
+    from desktop_widgets.ui.components import centred
+    k, dw, dh, x, y = centred(parent, dw, dh)
+    dlg = tk.Toplevel(parent, scale=k)
     dlg.title("")
     dlg.overrideredirect(True)
     dlg.attributes("-topmost", True)
     dlg.configure(bg=CHROMA)
     dlg.attributes("-transparentcolor", CHROMA)
-    sw = parent.winfo_screenwidth()
-    sh = parent.winfo_screenheight()
-    dlg.geometry(f"{dw}x{dh}+{(sw - dw) // 2}+{(sh - dh) // 2}")
+    dlg.geometry(f"{dw}x{dh}+{x}+{y}")
     cv = tk.Canvas(dlg, width=dw, height=dh, bg=CHROMA, highlightthickness=0)
     cv.pack(fill="both", expand=True)
     footer_h = 72
@@ -854,6 +855,7 @@ def _make_dialog(parent: tk.Misc, t, dw: int, dh: int) -> tk.Toplevel:
 
 def _dialog_header(parent, t, title: str, icon: str = "") -> None:
     """Dialog title in the Windows 11 subtitle style."""
+    from desktop_widgets.ui import scaled as tk
     from desktop_widgets.theme import TYPE
     tk.Label(parent, text=title, font=(TYPE["display"][0], 15),
              bg=t.bg, fg=t.txt, anchor="w", padx=16).pack(fill="x", pady=(16, 0))
@@ -871,6 +873,7 @@ def _dialog_buttons(dlg, t, primary: str, on_primary, on_cancel):
 
 def ask_string(parent: tk.Misc, title: str, prompt: str,
                initial: str = "", theme: Theme | None = None) -> str | None:
+    from desktop_widgets.ui import scaled as tk
     from desktop_widgets.theme import Theme, TYPE, R_CTRL
     from desktop_widgets.ui.drawing import rounded_rect
     t = theme or Theme()
@@ -923,6 +926,7 @@ def ask_string(parent: tk.Misc, title: str, prompt: str,
 
 
 def ask_confirm(parent: tk.Misc, message: str, theme: Theme | None = None) -> bool:
+    from desktop_widgets.ui import scaled as tk
     from desktop_widgets.theme import Theme, TYPE
     t = theme or Theme()
     result = [False]

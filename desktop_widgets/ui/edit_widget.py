@@ -5,15 +5,14 @@ same kind of panel for one app: its name and icon.
 """
 from __future__ import annotations
 
-import tkinter as tk
-import tkinter.font as tkfont
+from desktop_widgets.ui import scaled as tk
 from tkinter import filedialog
 
 from PIL import ImageTk
 
 from desktop_widgets import config
 from desktop_widgets import theme as th
-from desktop_widgets.services.screens import area_for
+from desktop_widgets.services.screens import area_for, area_scale
 from desktop_widgets.theme import ICON, R_CTRL, TYPE, on_color
 from desktop_widgets.ui import motion
 from desktop_widgets.ui.add_widget_screen import KINDS
@@ -110,9 +109,11 @@ class Panel:
         if first:
             x, y, w, _h = self.near()
             area = area_for(self.mgr.root, x, y, w, 40)
-            left = x + w + 14 if x + w + 14 + WIDTH < area[2] else x - 14 - WIDTH
+            k = area_scale(area)
+            wide, gap = tk.px(WIDTH * k), tk.px(14 * k)
+            left = x + w + gap if x + w + gap + wide < area[2] else x - gap - wide
             if left < area[0]:                      # a wide dock: above or below it
-                left = x + (w - WIDTH) // 2
+                left = x + (w - wide) // 2
             self.spot = (left, y)
             self.win, self.cv = open_window(self.mgr, WIDTH, 300, t, left, y)
             self.win.bind("<Escape>", lambda e: self.close())
@@ -131,11 +132,13 @@ class Panel:
         if old is not None:
             old.destroy()
         x, y = self.spot
-        area = area_for(self.mgr.root, x, y, WIDTH, 40)
+        k = tk.scale_of(self.win)
+        wide, tall, gap = tk.px(WIDTH * k), tk.px(height * k), tk.px(14 * k)
+        area = area_for(self.mgr.root, x, y, wide, 40)
         nx, ny, nw, nh = self.near()
-        if first and x < nx + nw and nx < x + WIDTH:                    # over a wide dock
-            y = ny - height - 14 if ny - height - 14 > area[1] else ny + nh + 14
-        y = max(area[1] + 12, min(y, area[3] - 12 - height))
+        if first and x < nx + nw and nx < x + wide:                     # over a wide dock
+            y = ny - tall - gap if ny - tall - gap > area[1] else ny + nh + gap
+        y = max(area[1] + 12, min(y, area[3] - 12 - tall))
         self.spot = (x, y)
         self.win.geometry(f"{WIDTH}x{height}+{x}+{y}")
         if first:
@@ -168,7 +171,7 @@ class Panel:
             def pop():
                 self.mgr.popup([(name, "check" if v == value else None, lambda v=v: choose(v)) for name, v in options])
             name = next((n for n, v in options if v == value), title)
-            measure = tkfont.Font(root=parent, font=TYPE["body"]).measure
+            measure = tk.Font(parent, TYPE["body"]).measure
             while measure(name) > 170:
                 name = name[:-2].rstrip(".… ") + "…"
             return RoundedButton(parent, name, pop, self.t, icon="chevron_down", height=32, padx=12)
@@ -340,7 +343,7 @@ class EditWidget(Panel):
                 active.remove(key)
             self._changed()
         self.label(body, "Shown (the first one is the large graph)")
-        measure = tkfont.Font(root=body, font=TYPE["label"]).measure
+        measure = tk.Font(body, TYPE["label"]).measure
         line, used = None, 0
         for key, name, *_rest in ALL_METRICS:
             width = measure(name) + 24
@@ -368,7 +371,8 @@ class EditApp(Panel):
         t = self.t
         top = tk.Frame(body, bg=t.bg)
         top.pack(anchor="w", pady=(0, 18))
-        self._photo = ImageTk.PhotoImage(icon_image(self.app, 128, t.accent).resize((64, 64)), master=body)
+        self._photo = ImageTk.PhotoImage(icon_image(self.app, 128, t.accent).resize(
+            (tk.px(64 * tk.scale_of(body)),) * 2), master=body)
         tk.Label(top, image=self._photo, bg=t.bg).pack(side="left", padx=(0, 16))
         side = tk.Frame(top, bg=t.bg)
         side.pack(side="left")

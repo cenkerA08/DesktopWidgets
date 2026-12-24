@@ -1,11 +1,10 @@
 """Release notes and responsive update progress; Tk stays on its own thread."""
 import queue
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from concurrent.futures import ThreadPoolExecutor
 
 from desktop_widgets.theme import Theme
-from desktop_widgets.ui.components import RoundedButton, release_notes_view
-from desktop_widgets.services.screens import area_for
+from desktop_widgets.ui.components import RoundedButton, centred, release_notes_view
 from desktop_widgets.services import updater
 from desktop_widgets.ui import motion
 
@@ -17,12 +16,11 @@ class UpdateScreen:
         self.busy = False
         self._poll_id = None
         self.events = queue.SimpleQueue()
-        self.win = tk.Toplevel(root)
+        k, w, h, x, y = centred(root, 620, 620, margin=20)
+        self.win = tk.Toplevel(root, scale=k)
         self.win.title('DesktopWidget update')
         self.win.configure(bg=t.bg)
-        left, top, right, bottom = area_for(root, root.winfo_pointerx(), root.winfo_pointery())
-        w, h = min(620, right-left-40), min(620, bottom-top-40)
-        self.win.geometry(f'{w}x{h}+{left+(right-left-w)//2}+{top+(bottom-top-h)//2}')
+        self.win.geometry(f'{w}x{h}+{x}+{y}')
         self.win.protocol('WM_DELETE_WINDOW', self.close)
         self.win.bind('<Escape>', lambda e: self.close())
         from desktop_widgets.theme import TYPE

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 import time
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from typing import TYPE_CHECKING
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
@@ -79,7 +79,7 @@ class DockWidget(GroupWidget):
             return 174
         x, y = self.group.get("x", 60), self.group.get("y", 60)
         left, _t, right, _b = area_for(self.win, x, y, 60, 60)
-        per = self._per_row(right - left - 40)
+        per = self._per_row(int((right - left) / self.k) - 40)
         return 2 * SIDE + per * self._pitch
 
     @property
@@ -131,17 +131,18 @@ class DockWidget(GroupWidget):
 
     def _sprite(self, app, t):
         """(icon with its soft shadow at full size, that size)."""
-        size = round(self._icon * GROW)
+        k = self.k
+        size = round(self._icon * GROW * k)
         key = (app["path"], app.get("icon_path"), size, t.bg, t.accent)
         if key not in self._sprites:
             if len(self._sprites) > 120:
                 self._sprites.clear()
-            pad = 8
-            icon = icon_image(app, size * 2, t.accent).resize((size, size), Image.Resampling.LANCZOS)
+            pad = round(8 * k)
+            icon = icon_image(app, min(256, size * 2), t.accent).resize((size, size), Image.Resampling.LANCZOS)
             sprite = Image.new("RGBA", (size + 2 * pad,) * 2)
             shade = Image.new("L", sprite.size)
-            shade.paste(icon.getchannel("A").point(lambda a: round(a * (0.22 if is_light(t) else 0.4))), (pad, pad + 3))
-            sprite.putalpha(shade.filter(ImageFilter.GaussianBlur(2.5)))
+            shade.paste(icon.getchannel("A").point(lambda a: round(a * (0.22 if is_light(t) else 0.4))), (pad, pad + round(3 * k)))
+            sprite.putalpha(shade.filter(ImageFilter.GaussianBlur(2.5 * k)))
             sprite.alpha_composite(icon, (pad, pad))
             self._sprites[key] = (sprite, size)
         return self._sprites[key]
@@ -189,7 +190,8 @@ class DockWidget(GroupWidget):
 
     def _compose(self) -> Image.Image:
         t, apps, now = self._theme(), self.group["apps"], time.perf_counter()
-        places, base = self._layout_now(), self._icon
+        s = self.k                              # from here on in real pixels
+        places, base = [(x * s, y * s, size * s) for x, y, size in self._layout_now()], self._icon * s
         out = self._base.copy()
         dot = _rgb(t.txt3)
         order = sorted(range(len(apps)), key=lambda i: places[i][2])         # the biggest on top
@@ -198,16 +200,17 @@ class DockWidget(GroupWidget):
             x, y, size = places[i]
             sprite, full = self._sprite(apps[i], t)
             if running.is_running(apps[i]["path"]):
-                pill = Image.new("L", (16, 16))
-                ImageDraw.Draw(pill).ellipse((0, 0, 15, 15), fill=255)
+                side = round(4 * s) * 4
+                pill = Image.new("L", (side, side))
+                ImageDraw.Draw(pill).ellipse((0, 0, side - 1, side - 1), fill=255)
                 pill = pill.reduce(4)
-                out.paste(dot + (255,), (round(x - 2), y + 5), pill)
+                out.paste(dot + (255,), (round(x - pill.width / 2), round(y + 5 * s)), pill)
             scale = size / full
             side = max(8, round(sprite.width * scale))
             icon = sprite.resize((side, side), Image.Resampling.BICUBIC, reducing_gap=2.0)
             if i == self._drag_idx:
                 icon.putalpha(icon.getchannel("A").point(lambda a: a * 2 // 5))
-            top = y - size - 8 * scale - self._hop(i, now)
+            top = y - size - 8 * s * scale - self._hop(i, now) * s
             at = (round(x - side / 2), round(top))
             if at[0] >= 0 and at[1] >= 0:
                 out.alpha_composite(icon, at)
@@ -217,9 +220,9 @@ class DockWidget(GroupWidget):
                 and self._drag_over < len(places):
             x, y, _s = places[self._drag_over]
             side = -1 if self._drag_over < self._drag_idx else 1
-            x += side * self._pitch / 2
-            d.rounded_rectangle((x - 1.5, y - base, x + 1.5, y), radius=1.5, fill=_rgb(t.accent) + (255,))
-        return glass.cut(out, t)
+            x += side * self._pitch * s / 2
+            d.rounded_rectangle((x - 1.5 * s, y - base, x + 1.5 * s, y), radius=1.5 * s, fill=_rgb(t.accent) + (255,))
+        return glass.cut(out, t, glass.RADIUS * s)
 
     def _paint(self) -> None:
         if self._item is None or not self.cv.type(self._item):
@@ -240,22 +243,23 @@ class DockWidget(GroupWidget):
                 self._bubble = self._bubble_text = None
             return
         t = self._theme()
-        look = (apps[i]["name"], t.bg, t.txt)
+        k = self.k
+        look = (apps[i]["name"], t.bg, t.txt, k)
         if self._bubble is None:
             from desktop_widgets.ui.layered import LayeredWindow
             self._bubble = LayeredWindow(self.mgr.root, 0, 0, 1, 1, click_through=True)
         if self._bubble_text != look:
             self._bubble_text = look
-            self._bubble_image = name_bubble(look[0], t)
-        x, y, size = self._layout_now()[i]
+            self._bubble_image = name_bubble(look[0], t, k)
+        x, y, size = (v * k for v in self._layout_now()[i])
         w, h = self._bubble_image.size
         left, top, right, _b = area_for(self.win, *self.rect())
         wx, wy = self._win_x(), self._win_y()
         bx = max(left + 2, min(right - w - 2, round(wx + x - w / 2)))
         by = round(wy + y - size - h - 2)
-        by = min(by, wy - h + 6)
+        by = min(by, wy - h + round(6 * k))
         if by < top:                                # no room above: hang below the bar
-            by = wy + self.H - 4
+            by = wy + self.size_px[1] - round(4 * k)
         self._bubble.show(self._bubble_image, bx, by, opacity=round(255 * near))
 
     def _hide_name(self) -> None:
@@ -363,7 +367,8 @@ class DockWidget(GroupWidget):
     def _refresh_size(self) -> None:
         """Grow from the middle, so a centred dock stays centred."""
         x, y, w, h = self.rect()
-        self.win.geometry(f"+{x - (self._natural_w - w) // 2}+{y - (self._natural_h - h)}")
+        new_w, new_h = round(self._natural_w * self.k), round(self._natural_h * self.k)
+        self.win.geometry(f"+{x - (new_w - w) // 2}+{y - (new_h - h)}")
         super()._refresh_size()
         self._save_geometry()
 
@@ -372,10 +377,10 @@ class DockWidget(GroupWidget):
         super().destroy()
 
 
-def name_bubble(text: str, t) -> Image.Image:
-    """A small rounded label with a soft shadow (RGBA)."""
+def name_bubble(text: str, t, scale: float = 1.0) -> Image.Image:
+    """A small rounded label with a soft shadow (RGBA), at a screen's scale."""
     from desktop_widgets.widgets.media_widget import _best_font, _truncate
-    k, pad = 3, 8
+    k, pad = 3 if scale <= 1.5 else 4, 8
     font = _best_font(text, _th.PIL_SEMI, 13 * k)
     text = _truncate(text, font, 260 * k)
     w, h = round(font.getlength(text) / k) + 24, 28
@@ -389,4 +394,4 @@ def name_bubble(text: str, t) -> Image.Image:
     fill = _th.mix(t.bg, t.txt, 0.08) if not is_light(t) else "#ffffff"
     d.rounded_rectangle(box, radius=8 * k, fill=fill, outline=_th.mix(t.bg, t.txt, 0.18), width=k)
     d.text(((pad + w / 2) * k, (pad + h / 2) * k), text, fill=t.txt, font=font, anchor="mm")
-    return out.resize((w + 2 * pad, h + 2 * pad), Image.Resampling.LANCZOS)
+    return out.resize((round((w + 2 * pad) * scale), round((h + 2 * pad) * scale)), Image.Resampling.LANCZOS)

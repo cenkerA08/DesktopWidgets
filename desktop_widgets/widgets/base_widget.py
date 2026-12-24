@@ -7,15 +7,20 @@ is always the same: what you can add, Edit widget, Remove.
 
 A subclass gives its saved data (_home_block), its size (_natural_w/_natural_h)
 and draws itself on self.cv in _draw().
+
+W, H and everything drawn are in design units (ui/scaled.py): self.k is how
+much larger that is on this widget's screen. rect(), positions and pictures are
+in real pixels.
 """
 from __future__ import annotations
 
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from typing import TYPE_CHECKING
 
 import desktop_widgets.config as config
 import desktop_widgets.theme as _th
-from desktop_widgets.services.screens import area_for, clamp
+from desktop_widgets.services.screens import area_for, clamp, widget_scale
+from desktop_widgets.ui.scaled import px, scale_of
 from desktop_widgets.theme import CHROMA, HDR_H, MARGIN, PAD, RSZ, TYPE
 from desktop_widgets.ui import glass, motion
 from desktop_widgets.ui.drawing import glyph
@@ -91,12 +96,33 @@ class BaseWidget:
     def _theme(self):
         return config.get_theme(self.mgr.data)
 
+    # ── Scale ──────────────────────────────────────────────
+
+    @property
+    def k(self) -> float:
+        return scale_of(self.win)
+
+    @property
+    def size_px(self) -> tuple[int, int]:
+        """The widget's size on the screen."""
+        return px(self.W * self.k), px(self.H * self.k)
+
+    def _fit_scale(self, area) -> bool:
+        """Take the scale of the screen the widget is on; True when it changed."""
+        k = widget_scale(area, self.mgr.data)
+        if k == self.k:
+            return False
+        tk.set_scale(self.win, k)
+        return True
+
+    def _take_size(self) -> None:
+        self.W, self.H = self._natural_w, self._natural_h
+
     # ── Placing ────────────────────────────────────────────
 
     def place(self, x: int, y: int) -> None:
         """First placement, at the widget's own size."""
-        self.W, self.H = self._natural_w, self._natural_h
-        x, y = clamp(x, y, self.W, self.H, area_for(self.win, x, y, self.W, self.H))
+        x, y = self._settle(x, y)
         self.win.geometry(f"{self.W}x{self.H}+{x}+{y}")
         self.cv.config(width=self.W, height=self.H)
         self.redraw()
@@ -110,6 +136,14 @@ class BaseWidget:
                 print(f"[shadow] {exc}")
                 self._shadow = None
         motion.appear(self.win)
+        self.win.update_idletasks()         # show it (still see-through) now: a move before that can get lost
+
+    def _settle(self, x, y) -> tuple[int, int]:
+        """Take the scale and size for a spot, and keep it on the screen."""
+        area = area_for(self.win, x, y, 40, 40)
+        self._fit_scale(area)
+        self._take_size()
+        return clamp(x, y, *self.size_px, area, margin=px(MARGIN * self.k))
 
     def restore_home(self) -> None:
         """Go back to the saved position and size, fitted to the current screens.
@@ -120,9 +154,7 @@ class BaseWidget:
         blk = self._home_block()
         if self._mode:
             return
-        self.W, self.H = self._natural_w, self._natural_h
-        x, y = int(blk.get("x", self._win_x())), int(blk.get("y", self._win_y()))
-        x, y = clamp(x, y, self.W, self.H, area_for(self.win, x, y, self.W, self.H))
+        x, y = self._settle(int(blk.get("x", self._win_x())), int(blk.get("y", self._win_y())))
         self.win.geometry(f"{self.W}x{self.H}+{x}+{y}")
         self.cv.config(width=self.W, height=self.H)
         self.redraw()
@@ -130,8 +162,8 @@ class BaseWidget:
     def _refresh_size(self) -> None:
         """Take the size the contents need now, and keep neighbours clear of it."""
         old = self.rect()
-        self.W, self.H = self._natural_w, self._natural_h
-        if (self.W, self.H) == old[2:]:
+        self._take_size()
+        if self.size_px == old[2:]:
             return
         self.win.geometry(f"{self.W}x{self.H}")
         self.cv.config(width=self.W, height=self.H)
@@ -141,13 +173,17 @@ class BaseWidget:
     def fit_work_area(self) -> None:
         """Keep content growth and display changes above the taskbar."""
         x, y = self._win_x(), self._win_y()
-        area = area_for(self.win, x, y, self.W, self.H)
+        if getattr(self.win, "_motion_glide", None) is not None:       # judge where it is sliding to
+            x, y = self._home_block()["x"], self._home_block()["y"]
+        area = area_for(self.win, x, y, *self.size_px)
         left, top, right, bottom = area
-        width = min(self.W, max(1, right - left - 2 * MARGIN))
-        height = min(self.H, max(1, bottom - top - 2 * MARGIN))
-        nx, ny = clamp(x, y, width, height, area)
+        k = self.k
+        width = min(self.W, max(1, int((right - left) / k) - 2 * MARGIN))
+        height = min(self.H, max(1, int((bottom - top) / k) - 2 * MARGIN))
+        nx, ny = clamp(x, y, px(width * k), px(height * k), area, margin=px(MARGIN * k))
         if (width, height, nx, ny) != (self.W, self.H, x, y):
             self.W, self.H = width, height
+            self.win._motion_glide = None
             self.win.geometry(f"{width}x{height}+{nx}+{ny}")
             self.cv.configure(width=width, height=height)
 
@@ -159,7 +195,7 @@ class BaseWidget:
         return motion._position(self.win)[1]
 
     def rect(self) -> tuple[int, int, int, int]:
-        return (self._win_x(), self._win_y(), self.W, self.H)
+        return (self._win_x(), self._win_y(), *self.size_px)
 
     def _save_geometry(self) -> None:
         blk = self._home_block()
@@ -173,18 +209,19 @@ class BaseWidget:
     # ── Glass ──────────────────────────────────────────────
 
     def _tone(self, image, t):
-        """Hook: work colour into the glass (a cover's glow, a calm text area)."""
+        """Hook: work colour into the glass (a cover's glow, a calm text area).
+        The image is in real pixels."""
         return image
 
     def _glass_image(self):
         t = self._theme()
-        image = self._tone(glass.surface(self._win_x(), self._win_y(), self.W, self.H, t), t)
-        return glass.finish(image, t)
+        image = self._tone(glass.surface(*self.rect(), t), t)
+        return glass.finish(image, t, glass.RADIUS * self.k)
 
     def _paint_glass(self) -> None:
         """The widget's surface for the spot it is at right now."""
         from PIL import ImageTk
-        key = (self._win_x(), self._win_y(), self.W, self.H, self._theme().bg, glass.version)
+        key = (*self.rect(), self._theme().bg, glass.version)
         self._glass_key = key
         self._glass_photo = ImageTk.PhotoImage(self._glass_image(), master=self.cv)
         if self.cv.find_withtag("glass"):
@@ -372,8 +409,8 @@ class BaseWidget:
             self._mode = "drag"
         if self._mode == "drag":
             self.win._motion_glide = None       # grabbed again: stop any glide
-            nx, ny = clamp(self._win_x() + dx, self._win_y() + dy, self.W, self.H,
-                           area_for(self.win, e.x_root, e.y_root))
+            nx, ny = clamp(self._win_x() + px(dx * self.k), self._win_y() + px(dy * self.k), *self.size_px,
+                           area_for(self.win, e.x_root, e.y_root), margin=px(MARGIN * self.k))
             self.win.geometry(f"+{nx}+{ny}")
             self._show_prev(nx, ny)
         elif self._mode == "resize":
@@ -389,19 +426,19 @@ class BaseWidget:
         blk, edge = self._home_block(), self._rsz_edge
         width = e.x_root - x0 if "e" in edge else x0 + w0 - e.x_root if "w" in edge else w0
         height = e.y_root - y0 if "s" in edge else h0
-        blk["units"] = max(self.MIN_UNITS, min(self.MAX_UNITS, _th.units_for(width)))
+        blk["units"] = max(self.MIN_UNITS, min(self.MAX_UNITS, _th.units_for(width / self.k)))
         if "s" in edge:
-            self._set_height(height)
+            self._set_height(height / self.k)
         size = (self._natural_w, self._natural_h)
         if size == (self.W, self.H):
             return
         self.W, self.H = size
-        x = x0 + w0 - self.W if "w" in edge else x0
+        x = x0 + w0 - self.size_px[0] if "w" in edge else x0
         self.win.geometry(f"{self.W}x{self.H}+{x}+{y0}")
         self.cv.config(width=self.W, height=self.H)
         self.redraw()
 
-    def _set_height(self, height: int) -> None:
+    def _set_height(self, height: float) -> None:
         """Hook: remember a dragged height (RESIZE_H)."""
 
     def _on_release(self, e: tk.Event) -> None:
@@ -412,10 +449,15 @@ class BaseWidget:
             return
         if self._mode == "drag" and self._moved:
             area = area_for(self.win, *self.rect())
+            if self._fit_scale(area):           # another monitor: take its size
+                self._take_size()
+                self.win.geometry(f"{self.W}x{self.H}")
+                self.cv.config(width=self.W, height=self.H)
+                self.redraw()
             nx, ny = self._snapped(self._win_x(), self._win_y(), area)
             self._home_block()["x"], self._home_block()["y"] = nx, ny
             motion.glide(self.win, nx, ny, ms=160, done=self._save_geometry)
-            self.mgr.make_room(self, (nx, ny, self.W, self.H))
+            self.mgr.make_room(self, (nx, ny, *self.size_px))
         elif self._mode == "resize" and self._moved:
             self.fit_work_area()
             self._save_geometry()
@@ -445,34 +487,37 @@ class BaseWidget:
     def _snapped(self, x, y, area):
         left, top, right, bottom = area
         others = [(ox - left, oy - top, w, h) for ox, oy, w, h in self._monitor_rects(area)]
-        sx, sy = magnetic_snap(x - left, y - top, self.W, self.H, others, sw=right - left, sh=bottom - top)
-        return clamp(sx + left, sy + top, self.W, self.H, area)
+        gap = px(MARGIN * self.k)
+        sx, sy = magnetic_snap(x - left, y - top, *self.size_px, others, threshold=px(16 * self.k),
+                               sw=right - left, sh=bottom - top, gap=gap)
+        return clamp(sx + left, sy + top, *self.size_px, area, margin=gap)
 
     def _monitor_rects(self, area):
         return [r for r in self.mgr.all_rects(exclude=self) if area_for(self.win, *r) == area]
 
     def _show_prev(self, nx: int, ny: int) -> None:
-        area = area_for(self.win, nx, ny, self.W, self.H)
+        w, h = self.size_px
+        area = area_for(self.win, nx, ny, w, h)
         sx, sy = self._snapped(nx, ny, area)
         if self._prev is None:
             self._prev = tk.Toplevel(self.mgr.root)
             self._prev.overrideredirect(True)
             self._prev.attributes("-alpha", 0.14)
             self._prev.configure(bg=self._theme().accent)
-        self._prev.geometry(f"{self.W}x{self.H}+{sx}+{sy}")
+        self._prev.geometry(f"{w}x{h}+{sx}+{sy}")
         self._update_guides(sx, sy, area)
 
     def _update_guides(self, sx: int, sy: int, area) -> None:
         """Dashed lines along the edges the widget lines up with."""
         left, top, right, bottom = area
-        guides = set()
-        if sx == left + (right - left) // 2 - self.W // 2:
+        guides, (w, h), gap = set(), self.size_px, px(MARGIN * self.k)
+        if sx == left + (right - left) // 2 - w // 2:
             guides.add(("v", left + (right - left) // 2))
         for ox, oy, ow, oh in self._monitor_rects(area):
-            for mine, edge in ((sx, ox), (sx + self.W, ox + ow), (sx, ox + ow + MARGIN), (sx + self.W, ox - MARGIN)):
+            for mine, edge in ((sx, ox), (sx + w, ox + ow), (sx, ox + ow + gap), (sx + w, ox - gap)):
                 if mine == edge:
                     guides.add(("v", edge))
-            for mine, edge in ((sy, oy), (sy + self.H, oy + oh), (sy, oy + oh + MARGIN), (sy + self.H, oy - MARGIN)):
+            for mine, edge in ((sy, oy), (sy + h, oy + oh), (sy, oy + oh + gap), (sy + h, oy - gap)):
                 if mine == edge:
                     guides.add(("h", edge))
         if not guides:

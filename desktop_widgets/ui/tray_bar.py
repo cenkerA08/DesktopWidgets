@@ -1,13 +1,13 @@
 """tray_bar.py — The little bar in a corner: search, add a widget, settings."""
 from __future__ import annotations
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from typing import TYPE_CHECKING
 
 from PIL import ImageTk
 
 import desktop_widgets.config as config
 from desktop_widgets import theme as th
-from desktop_widgets.services.screens import area_for, corner_position
+from desktop_widgets.services.screens import area_for, corner_position, widget_scale
 from desktop_widgets.theme import CHROMA, ICON
 from desktop_widgets.ui import glass, motion
 from desktop_widgets.ui.drawing import rounded_rect
@@ -39,12 +39,17 @@ class TrayBar:
         self._desktop_job = self.win.after(500, lambda: push_desktop(self.win.winfo_id()))
 
     def rect(self) -> tuple[int, int, int, int]:
-        return (*motion._position(self.win), self.W, self.H)
+        k = tk.scale_of(self.win)
+        return (*motion._position(self.win), tk.px(self.W * k), tk.px(self.H * k))
 
     def reposition(self) -> None:
         root = self.mgr.root
         area = area_for(root, 0, 0, root.winfo_screenwidth(), root.winfo_screenheight())
-        x, y = corner_position(area, self.W, self.H, self.mgr.data.get("tray_corner", "bottom_right"), margin=24)
+        k = widget_scale(area, self.mgr.data)
+        tk.set_scale(self.win, k)
+        x, y = corner_position(area, tk.px(self.W * k), tk.px(self.H * k),
+                               self.mgr.data.get("tray_corner", "bottom_right"), margin=tk.px(24 * k))
+        self.cv.configure(width=self.W, height=self.H)
         self.win.geometry(f"{self.W}x{self.H}+{x}+{y}")
         self.redraw()
 
@@ -67,7 +72,7 @@ class TrayBar:
         t, cv = config.get_theme(self.mgr.data), self.cv
         cv.delete("all")
         x, y, w, h = self.rect()
-        self._photo = ImageTk.PhotoImage(glass.finish(glass.surface(x, y, w, h, t), t, 16), master=cv)
+        self._photo = ImageTk.PhotoImage(glass.finish(glass.surface(x, y, w, h, t), t, 16 * tk.scale_of(cv)), master=cv)
         cv.create_image(0, 0, image=self._photo, anchor="nw")
         for i, (key, icon) in enumerate(self.BUTTONS):
             x1 = self.PAD + i * self.CELL

@@ -4,6 +4,7 @@ import unittest
 from PIL import Image
 
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')
+os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')            # sizes in the tests are for 1080p
 from desktop_widgets import config, theme
 from desktop_widgets.ui import glass
 from desktop_widgets.ui.shadow import shadow_image, PAD

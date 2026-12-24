@@ -1,7 +1,7 @@
 """Add widget: pick a kind on the left, then what it should look like."""
 from __future__ import annotations
 
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 
 from PIL import Image, ImageDraw, ImageTk
 
@@ -125,7 +125,8 @@ class AddWidgetScreen:
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, image.width - 1, image.height - 1), radius=20, fill=255)
         back = Image.new("RGB", image.size, self.t.btn)
         back.paste(image, (0, 0), mask)
-        return ImageTk.PhotoImage(back.reduce(2), master=self.cv)
+        k = tk.scale_of(self.cv)
+        return ImageTk.PhotoImage(back.resize((tk.px(w * k), tk.px(h * k)), Image.Resampling.LANCZOS), master=self.cv)
 
     # ── Choosing ───────────────────────────────────────────
 

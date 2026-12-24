@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageTk
 from desktop_widgets import theme as th
 from desktop_widgets.theme import is_light
 from desktop_widgets.ui.drawing import root_cache
+from desktop_widgets.ui.scaled import px, scale_of
 from desktop_widgets.ui.tiles import icon_color, icon_image, _rgb
 
 GAP = 8                 # between tiles
@@ -125,8 +126,15 @@ def _rounded_mask(w, h, r, inset=0, width=0):
 class Card:
     """One tile, prepared once so that a hover frame only costs a blend and a resize."""
 
-    def __init__(self, app, t, w, h, kind, running):
-        self.w, self.h, self.kind = w, h, kind
+    def __init__(self, app, t, w, h, kind, running, k=1.0):
+        """w and h in design units; the pictures are k times as large. cx and
+        size stay in design units, for the label next to the icon."""
+        size = round(min(th.ICON_SZ * 1.55, h * 0.46)) if kind == "big" else round(min(th.ICON_SZ * 0.88, h * 0.56))
+        self.size, self.cx = size, 16 + size / 2 if kind == "wide" else w / 2
+        self.icon, self.x = size * k, self.cx * k
+        self.y = (h / 2 - (18 if kind == "big" else 0)) * k
+        w, h = px(w * k), px(h * k)
+        self.w, self.h, self.kind, self.k = w, h, kind, k
         tone = self.tone = app_tone(app, t)
         light = is_light(t)
         base = (255, 255, 255) if light else _blend(_rgb(t.bg), _rgb(t.txt), 0.05)
@@ -137,23 +145,19 @@ class Card:
                                    Image.new("RGB", (w, h), _blend(base, tone, a)), ramp)
         self.foot = _blend(base, tone, bottom + 0.16)       # colour behind a hover label
         self.rest, self.lit = gradient(top, bottom), gradient(top + 0.10, bottom + 0.20)
-        self.mask = _rounded_mask(w, h, RADIUS)
-        self.ring = _rounded_mask(w, h, RADIUS, 0, 2)
+        self.mask = _rounded_mask(w, h, RADIUS * k)
+        self.ring = _rounded_mask(w, h, RADIUS * k, 0, 2 * k)
         self.accent = _rgb(t.accent)
         self.running = running and kind != "big"            # the big tile says it in words
         self.dot = _blend(tone, (255, 255, 255), 0.0 if light else 0.15)
-        size = round(min(th.ICON_SZ * 1.55, h * 0.46)) if kind == "big" else round(min(th.ICON_SZ * 0.88, h * 0.56))
-        self.size = size
-        self.cx = 16 + size / 2 if kind == "wide" else w / 2
-        self.cy = h / 2 - (18 if kind == "big" else 0)
         # Icon and its soft shadow as one sprite, a bit larger than ever needed.
-        pad = self.pad = 8
-        big = round(size * 1.12)
-        icon = icon_image(app, size * 2, t.accent).resize((big, big), Image.Resampling.LANCZOS)
+        pad = self.pad = round(8 * k)
+        big = round(self.icon * 1.12)
+        icon = icon_image(app, round(self.icon) * 2, t.accent).resize((big, big), Image.Resampling.LANCZOS)
         sprite = Image.new("RGBA", (big + 2 * pad,) * 2)
         shade = Image.new("L", sprite.size)
-        shade.paste(icon.getchannel("A").point(lambda a: round(a * (0.22 if light else 0.38))), (pad, pad + 3))
-        sprite.putalpha(shade.filter(ImageFilter.GaussianBlur(2.5)))
+        shade.paste(icon.getchannel("A").point(lambda a: round(a * (0.22 if light else 0.38))), (pad, pad + round(3 * k)))
+        sprite.putalpha(shade.filter(ImageFilter.GaussianBlur(2.5 * k)))
         sprite.alpha_composite(icon, (pad, pad))
         self.sprite, self.big = sprite, big
 
@@ -163,16 +167,16 @@ class Card:
             h = 1.0
         body = self.rest if h < 0.01 else self.lit if h > 0.99 else Image.blend(self.rest, self.lit, h)
         out = body.convert("RGBA")
-        size = self.size * (1 + (0.02 if self.kind == "small" else 0.07) * lift)
+        size = self.icon * (1 + (0.02 if self.kind == "small" else 0.07) * lift)
         full = max(8, round(self.sprite.width * size / self.big))
         icon = self.sprite.resize((full, full), Image.Resampling.BICUBIC, reducing_gap=2.0)
-        rise = (8 if self.kind == "small" else 2) * max(0.0, lift)      # small: room for the name
-        out.alpha_composite(icon, (round(self.cx - full / 2), max(0, round(self.cy - rise - full / 2))))
+        rise = (8 if self.kind == "small" else 2) * max(0.0, lift) * self.k      # small: room for the name
+        out.alpha_composite(icon, (round(self.x - full / 2), max(0, round(self.y - rise - full / 2))))
         if self.running:
-            k = 4
-            dot = Image.new("L", (6 * k, 6 * k))
-            ImageDraw.Draw(dot).ellipse((0, 0, 6 * k - 1, 6 * k - 1), fill=255)
-            out.paste(self.dot + (255,), (self.w - 14, 8), dot.reduce(k))
+            side = round(6 * self.k) * 4
+            dot = Image.new("L", (side, side))
+            ImageDraw.Draw(dot).ellipse((0, 0, side - 1, side - 1), fill=255)
+            out.paste(self.dot + (255,), (self.w - round(14 * self.k), round(8 * self.k)), dot.reduce(4))
         mask = self.mask
         if state == "target":
             out.paste(self.accent + (255,), (0, 0), self.ring)
@@ -188,9 +192,9 @@ _CARDS_MAX = 160
 def card(master, app, t, w, h, kind, running=False) -> Card:
     """The prepared tile, kept with the Tk root so redraws are instant."""
     cache = root_cache(master, "_dw_cards")
-    key = (app.get("path"), app.get("icon_path"), t.bg, t.txt, t.accent, w, h, kind, running, th.ICON_SZ)
+    key = (app.get("path"), app.get("icon_path"), t.bg, t.txt, t.accent, w, h, kind, running, th.ICON_SZ, scale_of(master))
     if key not in cache:
-        cache[key] = Card(app, t, w, h, kind, running)
+        cache[key] = Card(app, t, w, h, kind, running, scale_of(master))
         while len(cache) > _CARDS_MAX:
             cache.popitem(last=False)
     cache.move_to_end(key)

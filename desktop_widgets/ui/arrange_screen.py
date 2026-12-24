@@ -5,7 +5,7 @@ sit in that style. Clicking a card arranges the real
 desktop right away so you can see it; Keep this keeps it, Cancel puts every
 widget back where it was.
 """
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 
 from PIL import Image, ImageDraw, ImageTk
 
@@ -14,7 +14,7 @@ from desktop_widgets import theme as th
 from desktop_widgets.theme import CHROMA, TYPE, mix
 from desktop_widgets.services import arrange
 from desktop_widgets.services.screens import area_for
-from desktop_widgets.ui.components import paint_shell, RoundedButton
+from desktop_widgets.ui.components import RoundedButton, centred, paint_shell
 from desktop_widgets.ui.drawing import rounded_rect
 from desktop_widgets.ui import motion
 
@@ -39,7 +39,7 @@ class ArrangeScreen:
         al, at, ar, ab = self.area
         self.thumb_h = round(THUMB_W * (ab - at) / max(1, ar - al))
         self.scale = THUMB_W / max(1, ar - al)
-        current = {w: {"x": w._win_x(), "y": w._win_y(), "rw": w.W, "rh": w.H} for w in self.widgets}
+        current = {w: {"x": w._win_x(), "y": w._win_y(), "rw": w.size_px[0], "rh": w.size_px[1]} for w in self.widgets}
         self.plans = [("current", "As it is now", "Your current arrangement", current)]
         for key, name, hint in arrange.STYLES:
             spots = mgr.plan_arrangement(key)
@@ -50,13 +50,13 @@ class ArrangeScreen:
         card_h = self.thumb_h + 52
         self.W = W = 2 * SIDE + cols * THUMB_W + (cols - 1) * CARD_GAP
         self.H = H = 92 + rows * card_h + (rows - 1) * CARD_GAP + 84
-        left, top, right, bottom = area_for(mgr.root, mgr.root.winfo_pointerx(), mgr.root.winfo_pointery())
-        self.win = tk.Toplevel(mgr.root)
+        self.k, _w, _h, x, y = centred(mgr.root, W, H, margin=0)
+        self.win = tk.Toplevel(mgr.root, scale=self.k)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-transparentcolor", CHROMA)
         self.win.configure(bg=CHROMA)
-        self.win.geometry(f"{W}x{H}+{left + (right - left - W) // 2}+{top + (bottom - top - H) // 2}")
+        self.win.geometry(f"{W}x{H}+{x}+{y}")
         self.win.bind("<Escape>", lambda e: self.cancel())
         self.cv = cv = tk.Canvas(self.win, bg=CHROMA, highlightthickness=0)
         cv.pack(fill="both", expand=True)
@@ -107,7 +107,7 @@ class ArrangeScreen:
 
     def _preview(self, spots):
         """The monitor in miniature with every widget as it would sit."""
-        S, t = 2, self.t
+        S, t = max(2, round(self.k * 2)), self.t
         k = self.scale * S
         al, at = self.area[0], self.area[1]
         screen = "#d5dde9" if th.is_light(t) else "#2c3a55"         # as in Add widget
@@ -116,12 +116,14 @@ class ArrangeScreen:
         for widget, spot in spots.items():
             x1, y1 = (spot["x"] - al) * k, (spot["y"] - at) * k
             x2, y2 = x1 + spot["rw"] * k, y1 + spot["rh"] * k
-            d.rounded_rectangle((x1, y1, x2, y2), radius=max(3, 18 * k), fill=t.bg,
+            d.rounded_rectangle((x1, y1, x2, y2), radius=max(3, 18 * k * widget.k), fill=t.bg,
                                 outline=mix(t.bg, t.txt, 0.18))
-            self._contents(d, widget, x1, y1, spot["rw"], spot["rh"], k)
-        img = img.resize((THUMB_W, self.thumb_h), Image.Resampling.LANCZOS)
+            own = widget.k                          # contents are laid out in design units
+            self._contents(d, widget, x1, y1, spot["rw"] / own, spot["rh"] / own, k * own)
+        w, h = tk.px(THUMB_W * self.k), tk.px(self.thumb_h * self.k)
+        img = img.resize((w, h), Image.Resampling.LANCZOS)
         mask = Image.new("L", img.size)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, THUMB_W - 1, self.thumb_h - 1), radius=6, fill=255)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=6 * self.k, fill=255)
         out = Image.new("RGBA", img.size, t.bg)
         out.paste(img, (0, 0), mask)
         return out

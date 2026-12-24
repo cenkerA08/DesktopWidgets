@@ -10,6 +10,7 @@ from desktop_widgets.services.safe_io import atomic_write_json, parse_sha256_tex
 from desktop_widgets.version import bump_semver, compare_versions
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
+os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')            # sizes in the tests are for 1080p
 
 
 class VersionTests(unittest.TestCase):

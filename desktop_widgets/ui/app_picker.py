@@ -1,11 +1,11 @@
 """Pick installed apps from an icon grid, browse for shortcuts, or drop them in."""
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from tkinter import filedialog
 from concurrent.futures import ThreadPoolExecutor
 
 from desktop_widgets.services.apps import app_entry, installed_apps
 from desktop_widgets.utils import clip
-from desktop_widgets.ui.components import RoundedButton, paint_shell
+from desktop_widgets.ui.components import RoundedButton, centred, paint_shell
 from desktop_widgets.ui.tiles import tile_photo, icon_image, icon_color, fit_label
 from desktop_widgets.ui.drawing import rounded_rect
 from desktop_widgets.theme import CHROMA, TYPE, R_TILE, R_CTRL
@@ -63,15 +63,10 @@ class AppPicker:
         self._shown = {}              # index -> PhotoImage currently displayed
         self.t = t = config.get_theme(mgr.data)
 
-        from desktop_widgets.services.screens import area_for
-        left, top, right, bottom = area_for(
-            mgr.root, mgr.root.winfo_pointerx(), mgr.root.winfo_pointery())
-        sw, sh = right - left, bottom - top
-        margin = min(48, max(16, min(sw, sh) // 12))
-        self.width, self.height = width, height = min(680, sw - 2*margin), min(660, sh - 2*margin)
-        x, y = left + (sw - width) // 2, top + (sh - height) // 2
+        k, width, height, x, y = centred(mgr.root, 680, 660)
+        self.width, self.height = width, height
 
-        self.win = tk.Toplevel(mgr.root)
+        self.win = tk.Toplevel(mgr.root, scale=k)
         self.win.title('Add apps')
         self.win.overrideredirect(True)
         self.win.attributes('-transparentcolor', CHROMA)

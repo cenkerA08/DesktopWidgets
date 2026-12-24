@@ -1,10 +1,13 @@
 """Monitor work areas in Windows virtual-desktop coordinates."""
 from __future__ import annotations
 
+import math
+import os
 import time
 
 _cached = ()
 _expires = 0.0
+_scales: dict = {}          # work area -> scale of that monitor
 
 
 def work_areas(root):
@@ -17,7 +20,7 @@ def work_areas(root):
                 taskbars = _taskbar_bounds()
             except (ImportError, OSError, AttributeError):
                 taskbars = []
-            areas = []
+            areas, scales = [], {}
             for handle, _, _ in win32api.EnumDisplayMonitors():
                 info = win32api.GetMonitorInfo(handle)
                 area = tuple(info['Work'])
@@ -25,11 +28,54 @@ def work_areas(root):
                     if tuple(info['Monitor']) == monitor:
                         area = reserve_taskbar(area, monitor, edge, thickness)
                 areas.append(area)
+                left, top, right, bottom = info['Monitor']
+                scales[area] = scale_for(right - left, bottom - top, _dpi(handle))
             _cached = tuple(areas)
+            _scales.clear()
+            _scales.update(scales)
         except (ImportError, OSError):
             _cached = ()
         _expires = now + 0.5
     return _cached or ((0, 0, root.winfo_screenwidth(), root.winfo_screenheight()),)
+
+
+def _dpi(monitor) -> int:
+    """Windows' own scaling of a monitor: 96 is 100 %, 144 is 150 %."""
+    import ctypes
+    from ctypes import wintypes as wt
+    try:
+        x, y = wt.UINT(), wt.UINT()
+        ctypes.windll.shcore.GetDpiForMonitor(wt.HMONITOR(int(monitor)), 0, ctypes.byref(x), ctypes.byref(y))
+        return x.value or 96
+    except (AttributeError, OSError):
+        return 96
+
+
+def scale_for(width: int, height: int, dpi: int = 96) -> float:
+    """How much larger everything is drawn on a monitor. Sizes are made for
+    1080p, so a widget takes up the same part of a 1440p (1.33) or 4K (2.0)
+    screen. Someone who set Windows itself to larger gets some of that too.
+    In twelfths, so the gaps between widgets are always whole pixels."""
+    fixed = os.environ.get("DESKTOPWIDGETS_SCALE")
+    if fixed:
+        return float(fixed)
+    fit = min(width, height) / 1080
+    scale = max(fit, min(dpi / 96, fit * 1.25))
+    return max(11, min(36, math.floor(scale * 12 + 0.5))) / 12
+
+
+def area_scale(area) -> float:
+    """The scale of the monitor with this work area."""
+    if area in _scales and not os.environ.get("DESKTOPWIDGETS_SCALE"):
+        return _scales[area]
+    left, top, right, bottom = area
+    return scale_for(right - left, bottom - top)
+
+
+def widget_scale(area, data: dict) -> float:
+    """How large widgets are drawn on a screen: its own scale, times the widget
+    size chosen in Settings."""
+    return max(8, min(48, math.floor(area_scale(area) * data.get("widget_size", 1.0) * 12 + 0.5))) / 12
 
 
 def reserve_taskbar(area, monitor, edge, thickness):

@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageTk
 
 import desktop_widgets.theme as _th
@@ -45,8 +45,8 @@ def _load(path: str, size: tuple) -> Image.Image | None:
         return None
 
 
-def cover_art(game: dict, w: int, h: int, theme) -> Image.Image:
-    """The game's portrait cover at w x h (scale S). Falls back to the wide header
+def cover_art(game: dict, w: int, h: int, theme, k: float = 1.0) -> Image.Image:
+    """The game's portrait cover at w x h pixels (times S; k is the screen's scale). Falls back to the wide header
     on its blurred hero art, then to a plain card with the game's name."""
     key = ("art", game["appid"], w, h, theme.btn)
     if key in _covers:
@@ -64,7 +64,7 @@ def cover_art(game: dict, w: int, h: int, theme) -> Image.Image:
         if header is not None:
             image = ImageOps.fit(back or header, size, method=Image.Resampling.LANCZOS)
             if back is None or "hero_blur" not in found:
-                image = image.filter(ImageFilter.GaussianBlur(10 * S))
+                image = image.filter(ImageFilter.GaussianBlur(10 * S * k))
             banner = ImageOps.contain(header, (size[0], size[1]), method=Image.Resampling.LANCZOS)
             image.paste(banner, (0, (size[1] - banner.height) // 2))
     if image is None:
@@ -72,13 +72,13 @@ def cover_art(game: dict, w: int, h: int, theme) -> Image.Image:
         from PIL import ImageFont
         image = Image.new("RGB", size, theme.btn)
         try:
-            font = ImageFont.truetype(PIL_SEMI, 11 * S)
+            font = ImageFont.truetype(PIL_SEMI, round(11 * S * k))
         except OSError:
             font = ImageFont.load_default()
         words, line, lines = game["name"].split(), "", []
         for word in words:
             test = f"{line} {word}".strip()
-            if font.getlength(test) > size[0] - 16 * S and line:
+            if font.getlength(test) > size[0] - 16 * S * k and line:
                 lines.append(line)
                 line = word
             else:
@@ -86,7 +86,7 @@ def cover_art(game: dict, w: int, h: int, theme) -> Image.Image:
         lines.append(line)
         d = ImageDraw.Draw(image)
         for i, text in enumerate(lines[:4]):
-            d.text((size[0] // 2, size[1] // 2 + (i - len(lines[:4]) / 2 + 0.5) * 15 * S), text,
+            d.text((size[0] // 2, size[1] // 2 + (i - len(lines[:4]) / 2 + 0.5) * 15 * S * k), text,
                    fill=theme.txt, font=font, anchor="mm")
     # Never exactly the window's see-through key colour (#010203): that pixel would be a hole.
     image = image.point(lambda v: v if v > 3 else 4)
@@ -105,7 +105,7 @@ def _quantize(lift: float) -> float:
     return round(max(-1.0, min(1.4, lift)) * 10) / 10
 
 
-def _cover_parts(game: dict, w: int, h: int, theme):
+def _cover_parts(game: dict, w: int, h: int, theme, k: float):
     """Everything about a cover that doesn't change while it animates, made once:
     the rounded art (with a playtime pill) a little larger than needed, and the
     soft shadow at rest and lifted."""
@@ -113,29 +113,30 @@ def _cover_parts(game: dict, w: int, h: int, theme):
     if key in _covers:
         return _covers[key]
     big = 1.08                                          # room for the hover zoom
+    U, pad = S * k, round(PAD_SHADOW * k)               # U: a design unit in the large drawing
     bw, bh = round(w * big * S), round(h * big * S)
-    art = cover_art(game, w, h, theme).resize((bw, bh), Image.Resampling.LANCZOS).convert("RGBA")
+    art = cover_art(game, w, h, theme, k).resize((bw, bh), Image.Resampling.LANCZOS).convert("RGBA")
     mask = Image.new("L", (bw, bh))
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, bw - 1, bh - 1), radius=round(9 * big * S), fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, bw - 1, bh - 1), radius=round(9 * big * U), fill=255)
     art.putalpha(mask)
     d = ImageDraw.Draw(art)
-    d.rounded_rectangle((0, 0, bw - 1, bh - 1), radius=round(9 * big * S), outline=(255, 255, 255, 46), width=S)
+    d.rounded_rectangle((0, 0, bw - 1, bh - 1), radius=round(9 * big * U), outline=(255, 255, 255, 46), width=round(U))
     label = hours_text(game.get("minutes") or 0)
     if label:                                           # playtime pill, bottom left
-        font = _font("segoeuib.ttf", round(9 * big * S))
+        font = _font("segoeuib.ttf", round(9 * big * U))
         tw = font.getlength(label)
-        px, py, ph = round(6 * big * S), bh - round(22 * big * S), round(16 * big * S)
-        d.rounded_rectangle((px, py, px + tw + round(12 * big * S), py + ph), radius=ph // 2, fill=(10, 12, 18, 175))
-        d.text((px + round(6 * big * S), py + ph / 2), label, font=font, fill=(255, 255, 255, 235), anchor="lm")
+        px, py, ph = round(6 * big * U), bh - round(22 * big * U), round(16 * big * U)
+        d.rounded_rectangle((px, py, px + tw + round(12 * big * U), py + ph), radius=ph // 2, fill=(10, 12, 18, 175))
+        d.text((px + round(6 * big * U), py + ph / 2), label, font=font, fill=(255, 255, 255, 235), anchor="lm")
     art = art.resize((round(w * big), round(h * big)), Image.Resampling.LANCZOS)
-    full = (w + 2 * PAD_SHADOW, h + 2 * PAD_SHADOW)
+    full = (w + 2 * pad, h + 2 * pad)
     shadows = []
     for h01 in (0.0, 1.0):
         shadow = Image.new("L", full)
         ImageDraw.Draw(shadow).rounded_rectangle(
-            (PAD_SHADOW + 2, PAD_SHADOW + 3 + 3 * h01, PAD_SHADOW + w - 2, PAD_SHADOW + h + 2 + 3 * h01),
-            radius=8, fill=round(90 + 50 * h01))
-        shadows.append(shadow.filter(ImageFilter.GaussianBlur(3 + 2 * h01)))
+            (pad + 2 * k, pad + (3 + 3 * h01) * k, pad + w - 2 * k, pad + h + (2 + 3 * h01) * k),
+            radius=8 * k, fill=round(90 + 50 * h01))
+        shadows.append(shadow.filter(ImageFilter.GaussianBlur((3 + 2 * h01) * k)))
     _covers[key] = (art, shadows, big)
     return _covers[key]
 
@@ -144,19 +145,20 @@ def cover_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
     """A finished cover tile: rounded, a hairline edge, the playtime, and a soft
     shadow that grows as the cover lifts toward you on hover (lift 0..1; below 0
     pressed in). Frames are cheap: resize the prepared art, blend two shadows."""
-    lift = _quantize(lift)
+    lift, k = _quantize(lift), tk.scale_of(master)
+    w, h, pad = round(w * k), round(h * k), round(PAD_SHADOW * k)
     key = ("tile", id(master._root()), game["appid"], w, h, theme.btn, theme.bg, game.get("minutes"), lift)
     if key in _covers:
         return _covers[key]
-    art, shadows, big = _cover_parts(game, w, h, theme)
+    art, shadows, big = _cover_parts(game, w, h, theme, k)
     scale = 1 + 0.05 * lift
     aw, ah = round(w * scale), round(h * scale)
     art = art.resize((aw, ah), Image.Resampling.BICUBIC)
-    full = (w + 2 * PAD_SHADOW, h + 2 * PAD_SHADOW)
+    full = (w + 2 * pad, h + 2 * pad)
     h01 = max(0.0, min(1.0, lift))
     tile = Image.new("RGBA", full, (0, 0, 0, 255))
     tile.putalpha(Image.blend(shadows[0], shadows[1], h01))
-    tile.alpha_composite(art, ((full[0] - aw) // 2, (full[1] - ah) // 2 - round(3 * max(0.0, lift))))
+    tile.alpha_composite(art, ((full[0] - aw) // 2, (full[1] - ah) // 2 - round(3 * k * max(0.0, lift))))
     photo = ImageTk.PhotoImage(tile, master=master._root())
     if len(_covers) > 900:
         _covers.clear()
@@ -174,7 +176,7 @@ def _font(name, size):
     return ImageFont.load_default()
 
 
-def _hero_parts(game: dict, w: int, h: int, theme):
+def _hero_parts(game: dict, w: int, h: int, theme, k: float):
     """The banner's still parts, made once: the artwork (a little larger, for the
     hover zoom), the fades + logo + text layer, the Play button (normal and
     bright) and the rounded mask with its hairline edge."""
@@ -209,8 +211,9 @@ def _hero_parts(game: dict, w: int, h: int, theme):
     shade.putalpha(side.resize(size))
     layer.alpha_composite(shade)
     d = ImageDraw.Draw(layer)
-    pad = 16 * S
-    logo_bottom = size[1] - 34 * S
+    U = S * k                               # a design unit in the large drawing
+    pad = round(16 * U)
+    logo_bottom = round(size[1] - 34 * U)
     logo = None
     if "logo" in found:
         try:
@@ -224,62 +227,63 @@ def _hero_parts(game: dict, w: int, h: int, theme):
         placed = Image.new("RGBA", size)
         placed.alpha_composite(logo, (pad, logo_bottom - logo.height))
         dark = Image.new("RGBA", size, (0, 0, 0, 255))
-        dark.putalpha(placed.getchannel("A").filter(ImageFilter.GaussianBlur(4 * S)).point(lambda v: v * 0.6))
+        dark.putalpha(placed.getchannel("A").filter(ImageFilter.GaussianBlur(4 * U)).point(lambda v: v * 0.6))
         layer.alpha_composite(dark)
         layer.alpha_composite(placed)
     else:
-        d.text((pad, logo_bottom), game["name"], font=_font("seguisb.ttf", 17 * S), fill=(255, 255, 255, 255),
+        d.text((pad, logo_bottom), game["name"], font=_font("seguisb.ttf", round(17 * U)), fill=(255, 255, 255, 255),
                anchor="ls")
-    d.text((pad, size[1] - 16 * S), steam.played_label(game) or "Ready to play",
-           font=_font("segoeui.ttf", 10 * S), fill=(235, 238, 245, 215), anchor="ls")
+    d.text((pad, size[1] - 16 * U), steam.played_label(game) or "Ready to play",
+           font=_font("segoeui.ttf", round(10 * U)), fill=(235, 238, 245, 215), anchor="ls")
     layer = layer.resize((w, h), Image.Resampling.LANCZOS)
     buttons = []
     for bright in (0.0, 1.0):
-        r, B = 20 * S, 56 * S
+        r, B = 20 * U, round(56 * k) * S
         button = Image.new("RGBA", (B, B))
         bd = ImageDraw.Draw(button)
         c = B // 2
-        bd.ellipse((c - r - 3 * S, c - r + S, c + r + 3 * S, c + r + 5 * S), fill=(0, 0, 0, 70))
+        bd.ellipse((c - r - 3 * U, c - r + U, c + r + 3 * U, c + r + 5 * U), fill=(0, 0, 0, 70))
         bd.ellipse((c - r, c - r, c + r, c + r), fill="#ffffff" if bright else "#eceef2")
-        tri = 7 * S
+        tri = 7 * U
         bd.polygon([(c - tri * 0.7, c - tri), (c - tri * 0.7, c + tri), (c + tri, c)], fill="#111318")
         buttons.append(button.resize((B // S, B // S), Image.Resampling.LANCZOS))
     mask = Image.new("L", size)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=12 * S, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=round(12 * U), fill=255)
     edge = Image.new("RGBA", size)
-    ImageDraw.Draw(edge).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=12 * S,
-                                           outline=(255, 255, 255, 40), width=S)
+    ImageDraw.Draw(edge).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=round(12 * U),
+                                           outline=(255, 255, 255, 40), width=round(U))
     parts = (art, layer, buttons, mask.resize((w, h), Image.Resampling.LANCZOS),
              edge.resize((w, h), Image.Resampling.LANCZOS))
     _covers[key] = parts
     return parts
 
 
-def hero_image(game: dict, w: int, h: int, theme, lift: float = 0.0) -> Image.Image:
+def hero_image(game: dict, w: int, h: int, theme, lift: float = 0.0, k: float = 1.0) -> Image.Image:
     """The banner: the game's wide artwork, its logo, when you played and your
     hours over a soft dark fade, and a round Play button. lift (hover) zooms
-    the art in a touch and brightens the button."""
-    art, layer, buttons, mask, edge = _hero_parts(game, w, h, theme)
+    the art in a touch and brightens the button. w and h in design units."""
+    w, h = round(w * k), round(h * k)
+    art, layer, buttons, mask, edge = _hero_parts(game, w, h, theme, k)
     zoom = 1 + 0.04 * lift
     zw, zh = round(w * zoom), round(h * zoom)
     image = art.resize((zw, zh), Image.Resampling.BICUBIC)
     image = image.crop(((zw - w) // 2, (zh - h) // 2, (zw - w) // 2 + w, (zh - h) // 2 + h)).convert("RGBA")
     image.alpha_composite(layer)
     button = Image.blend(buttons[0], buttons[1], lift) if lift else buttons[0]
-    image.alpha_composite(button, (w - 34 - button.width // 2, h - 32 - button.height // 2))
+    image.alpha_composite(button, (w - round(34 * k) - button.width // 2, h - round(32 * k) - button.height // 2))
     image.putalpha(mask)
     image.alpha_composite(edge)
     return image
 
 
 def hero_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
-    lift = max(0.0, min(1.0, _quantize(lift)))
-    key = ("hero", id(master._root()), game["appid"], w, h, theme.accent, theme.bg,
+    lift, k = max(0.0, min(1.0, _quantize(lift))), tk.scale_of(master)
+    key = ("hero", id(master._root()), game["appid"], w, h, k, theme.accent, theme.bg,
            game.get("minutes"), game.get("last_played"), lift)
     if key not in _covers:
         if len(_covers) > 900:
             _covers.clear()
-        _covers[key] = ImageTk.PhotoImage(hero_image(game, w, h, theme, lift), master=master._root())
+        _covers[key] = ImageTk.PhotoImage(hero_image(game, w, h, theme, lift, k), master=master._root())
     return _covers[key]
 
 

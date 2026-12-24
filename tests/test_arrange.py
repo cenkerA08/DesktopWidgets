@@ -8,6 +8,7 @@ from desktop_widgets.services import arrange
 import desktop_widgets.manager as manager_mod
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
+os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')            # sizes in the tests are for 1080p
 
 AREA = (0, 0, 2560, 1392)
 M, G = arrange.MARGIN, arrange.GAP

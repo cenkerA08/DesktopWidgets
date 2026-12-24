@@ -10,7 +10,7 @@ import tkinter as tk
 import desktop_widgets.config as config
 import desktop_widgets.theme as th
 from desktop_widgets.services import arrange
-from desktop_widgets.services.screens import area_for, clamp, work_areas
+from desktop_widgets.services.screens import area_for, clamp, widget_scale, work_areas
 from desktop_widgets.theme import MARGIN
 from desktop_widgets.utils import ask_string, ask_confirm, launch_app, create_desktop_shortcut
 from desktop_widgets.widgets.group_widget import GroupWidget
@@ -64,6 +64,7 @@ class Manager:
         self.media_win:     MediaWidget | None     = None
         self.steam_win:     SteamWidget | None     = None
         self.settings_screen: SettingsScreen | None = None
+        self._size_spots: dict = {}             # the arrangement at each widget size tried
         self.tray = None
         self.tray_bar: TrayBar | None = None
         self._add_picker: tk.Toplevel | None = None
@@ -94,6 +95,7 @@ class Manager:
                     print(f"[manager] {key} error: {exc}")
 
         self.tray_bar = TrayBar(self)
+        self.root.update_idletasks()            # windows exist now, still invisible
         self._tidy_after_update()
 
         # System tray icon
@@ -111,6 +113,62 @@ class Manager:
         self.root.after(LOOK_MS, self._check_look)
 
     # ── Screens, wallpaper and theme ───────────────────────
+
+    def widget_scale(self, area) -> float:
+        return widget_scale(area, self.data)
+
+    def set_widget_size(self, size: float) -> bool:
+        """All widgets smaller or larger; their arrangement grows along. False
+        (and nothing changes) when larger ones don't fit on the desktop."""
+        def spots():
+            return {w: (w._home_block().get("x"), w._home_block().get("y")) for w in self.all_widgets()}
+        def put_back(known):
+            for w, (x, y) in known.items():
+                w._home_block().update(x=x, y=y)
+            self._go_home()
+        old, start = self.data.get("widget_size", 1.0), spots()
+        if start != self._size_spots.get("last"):       # something moved since: start over
+            self._size_spots = {}
+        self._size_spots[old] = start
+        areas = set(self.widgets_by_area())
+        was_full = any(arrange.crowded(self._plan_on(a, "refit")) for a in areas)
+        before = {a: self.widget_scale(a) for a in areas}
+        self.data["widget_size"] = size
+        if size in self._size_spots:                    # back to a size: exactly as it was
+            put_back(self._size_spots[size])
+        else:
+            self._regrow({a: self.widget_scale(a) / before[a] for a in areas if self.widget_scale(a) != before[a]})
+        fits = size <= old or was_full or not any(arrange.crowded(self._plan_on(a, "refit")) for a in areas)
+        if not fits:
+            self.data["widget_size"] = old
+            put_back(start)
+        self._size_spots["last"] = spots()
+        config.save(self.data)
+        if self.tray_bar:
+            self.tray_bar.reposition()
+        return fits
+
+    def _regrow(self, ratios: dict) -> None:
+        """Widgets on these screens became `ratio` times as large: move them
+        apart by as much, then line them up again."""
+        for area, ratio in ratios.items():
+            boxes, before = self._boxes(area), self.widget_scale(area) / ratio
+            for b in boxes:                         # as they were saved: they may be redrawn already
+                widget, blk = b["key"], b["key"]._home_block()
+                b.update(x=blk["x"], y=blk["y"], w=widget.W * before, h=widget.H * before)
+            for b in arrange.grow(boxes, area, ratio):
+                blk = b["key"]._home_block()
+                blk["x"], blk["y"] = round(b["x"]), round(b["y"])
+        self._go_home()
+        for area in ratios:
+            for widget, spot in self._plan_on(area, "refit").items():
+                widget._home_block().update(x=spot["x"], y=spot["y"])
+        self._go_home()
+
+    def _go_home(self) -> None:
+        for widget in self.all_widgets():
+            widget.win._motion_glide = None
+            widget.restore_home()
 
     def _check_screens(self) -> None:
         """Recover widgets after a display is removed or its work area changes."""
@@ -133,14 +191,22 @@ class Manager:
         """An update changed the widgets' sizes: line them up again, once. Not
         while a widget's screen is missing (common right after sign-in), or
         the squeezed positions would be kept."""
-        if not self.data.get("tidy_once"):
+        if not (self.data.get("tidy_once") or self.data.get("grow_once")):
             return
         areas = work_areas(self.root)
         homes = [w._home_block() for w in self.all_widgets()]
         if all(any(a[0] - 40 <= b["x"] < a[2] and a[1] - 40 <= b["y"] < a[3] for a in areas) for b in homes):
-            del self.data["tidy_once"]
-            self.auto_arrange("refit")
-            self.data.pop("arrange_undo", None)
+            tidy = self.data.pop("tidy_once", False)
+            grown = {}
+            if self.data.pop("grow_once", False):   # widgets used to be 1:1 on every screen
+                grown = {a: self.widget_scale(a) for a in areas if self.widget_scale(a) != 1}
+            if grown:
+                self._regrow(grown)
+                if any(arrange.crowded(self._plan_on(a, "refit")) for a in grown):
+                    self.set_widget_size(0.85)      # a full desktop: as much larger as fits
+            elif tidy:
+                self.auto_arrange("refit")
+                self.data.pop("arrange_undo", None)
             config.save(self.data)
 
     @staticmethod
@@ -272,7 +338,9 @@ class Manager:
     def _place_free(self, widget) -> None:
         """A new widget starts on the first free spot of the screen in use."""
         area = area_for(self.root, self.root.winfo_pointerx(), self.root.winfo_pointery())
-        x, y = arrange.free_spot(widget.W, widget.H, self._boxes(area, widget) + self._bar(), area)
+        k = self.widget_scale(area)
+        w, h = round(widget.W * k), round(widget.H * k)
+        x, y = arrange.free_spot(w, h, self._boxes(area, widget) + self._bar(), area, k)
         blk = widget._home_block()
         blk["x"], blk["y"] = x, y
         widget.restore_home()
@@ -349,10 +417,11 @@ class Manager:
             new = self._create_group(group)
         if look == "dock" or widget.__class__ is DockWidget:
             # A dock and a card differ a lot in shape: keep the middle in place.
-            x = old[0] + (old[2] - new.W) // 2
-            y = old[1] + old[3] - new.H if old[1] > area_for(self.root, *old)[3] / 2 else old[1]
+            w, h = new.size_px
+            x = old[0] + (old[2] - w) // 2
+            y = old[1] + old[3] - h if old[1] > area_for(self.root, *old)[3] / 2 else old[1]
             blk = new._home_block()
-            blk["x"], blk["y"] = clamp(x, y, new.W, new.H, area_for(self.root, *old))
+            blk["x"], blk["y"] = clamp(x, y, w, h, area_for(self.root, *old))
             new.restore_home()
         self.make_room(new, new.rect())
         config.save(self.data)
@@ -407,26 +476,27 @@ class Manager:
         """`widget` now covers `rect`: whatever it lies on moves aside."""
         x, y, w, h = rect
         area = area_for(self.root, x, y, w, h)
-        self._move(arrange.make_room({"x": x, "y": y, "w": w, "h": h}, self._boxes(area, widget), area))
+        self._move(arrange.make_room({"x": x, "y": y, "w": w, "h": h}, self._boxes(area, widget), area,
+                                     k=self.widget_scale(area)))
 
     def after_resize(self, widget, old) -> None:
         """A widget became taller or shorter: the ones touching it from below
         move along with its lower edge, and nothing ends up overlapping."""
         x, y, w, h = self._rest(widget)
         area = area_for(self.root, x, y, w, h)
-        boxes = self._boxes(area, widget)
+        boxes, gap = self._boxes(area, widget), round(MARGIN * widget_scale(area, self.data))
         sliding = widget.rect()[1] != y
         bottom = (y if sliding else old[1]) + old[3]         # its lower edge before
         delta = y + h - bottom
         if delta:
             chain, edge = [], bottom
             for b in sorted(boxes, key=lambda b: b["y"]):
-                if b["x"] < x + w and b["x"] + b["w"] > x and edge <= b["y"] <= edge + MARGIN + 4:
+                if b["x"] < x + w and b["x"] + b["w"] > x and edge <= b["y"] <= edge + gap + 4:
                     chain.append(b)
                     edge = max(edge, b["y"] + b["h"])
             moved = [dict(b, y=b["y"] + delta) for b in chain]
             rest = [b for b in boxes if b not in chain]
-            fits = all(b["y"] + b["h"] <= area[3] - MARGIN and not any(arrange._overlap(b, o) for o in rest)
+            fits = all(b["y"] + b["h"] <= area[3] - gap and not any(arrange._overlap(b, o) for o in rest)
                        for b in moved)
             if moved and fits:
                 self._move({b["key"]: (b["x"], b["y"]) for b in moved})
@@ -492,8 +562,9 @@ class Manager:
         widget = self._create_group(group)
         x, y, w, h = sw.rect()
         area = area_for(self.root, x, y, w, h)
-        spot = arrange.nearest_free({"x": x + w + MARGIN, "y": y, "w": widget.W, "h": widget.H},
-                                    self._boxes(area, widget) + self._bar(), area)
+        k = self.widget_scale(area)
+        spot = arrange.nearest_free({"x": x + w + round(MARGIN * k), "y": y, "w": round(widget.W * k),
+                                     "h": round(widget.H * k)}, self._boxes(area, widget) + self._bar(), area, k=k)
         group["x"], group["y"] = spot
         widget.restore_home()
         config.save(self.data)
@@ -635,15 +706,19 @@ class Manager:
         """{widget: placement} for every widget, monitor by monitor. Sizes are kept."""
         spots = {}
         for area in self.widgets_by_area():
-            plan = arrange.plan_style(style, area, self._boxes(area))
-            boxes = {w: {"x": s["x"], "y": s["y"], "w": s["rw"], "h": s["rh"]} for w, s in plan.items()}
-            for w, box in boxes.items():
-                if any(arrange._overlap(box, bar) for bar in self._bar()):
-                    others = [b for b in boxes.values() if b is not box]
-                    box["x"], box["y"] = arrange.nearest_free(box, others + self._bar(), area)
-                    plan[w].update(x=box["x"], y=box["y"])
-            spots.update(plan)
+            spots.update(self._plan_on(area, style))
         return spots
+
+    def _plan_on(self, area, style: str) -> dict:
+        k = self.widget_scale(area)
+        plan = arrange.plan_style(style, area, self._boxes(area), k)
+        boxes = {w: {"x": s["x"], "y": s["y"], "w": s["rw"], "h": s["rh"]} for w, s in plan.items()}
+        for w, box in boxes.items():
+            if any(arrange._overlap(box, bar) for bar in self._bar()):
+                others = [b for b in boxes.values() if b is not box]
+                box["x"], box["y"] = arrange.nearest_free(box, others + self._bar(), area, k=k)
+                plan[w].update(x=box["x"], y=box["y"])
+        return plan
 
     @staticmethod
     def _key(widget) -> str:
@@ -671,7 +746,7 @@ class Manager:
 
     # ── Screens ────────────────────────────────────────────
 
-    def open_settings(self, tab: str = "appearance") -> None:
+    def open_settings(self) -> None:
         if self.settings_screen:
             try:
                 self.settings_screen.win.lift()
@@ -679,7 +754,7 @@ class Manager:
             except tk.TclError:
                 pass
         try:
-            self.settings_screen = SettingsScreen(self, initial_tab=tab)
+            self.settings_screen = SettingsScreen(self)
         except Exception:
             import traceback
             traceback.print_exc()

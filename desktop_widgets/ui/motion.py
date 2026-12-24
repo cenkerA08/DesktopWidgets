@@ -153,8 +153,16 @@ def glide(win, x: int, y: int, ms: int = 200, done=None) -> None:
 
     def finish():
         if getattr(win, "_motion_glide", None) is token:
-            win._motion_glide = None
             land()
+            win.after(40, check)
+
+    def check():
+        """A window shown for the first time while it slides can be put back
+        by Windows: make sure it really arrived."""
+        if getattr(win, "_motion_glide", None) is token:
+            win._motion_glide = None
+            if _position(win) != (x, y):
+                win.geometry(f"+{x}+{y}")
     animate(win, ms, step, finish, ease=ease_out)
 
 

@@ -1,4 +1,5 @@
-"""Antialiased, cached canvas shapes; geometry stays in native screen pixels."""
+"""Antialiased, cached canvas shapes. rounded_rect takes design units and renders
+for the scale of the window it is on (see scaled.py)."""
 from collections import OrderedDict
 from PIL import Image, ImageColor, ImageDraw, ImageTk
 
@@ -138,7 +139,9 @@ def rounded_rect(canvas, x1, y1, x2, y2, r, fill='', outline='', width=1, corner
         live = set(canvas.find_all())
         for item in [i for i in refs if i not in live]:
             del refs[item]
-    key = (int(x2-x1), int(y2-y1), r, fill, outline, width, corners, hard)
+    from desktop_widgets.ui.scaled import px, scale_of
+    k = scale_of(canvas)
+    key = (int(px(x2*k)-px(x1*k)), int(px(y2*k)-px(y1*k)), r*k, fill, outline, max(1, round(width*k)), corners, hard)
     photo = _shape_photo(canvas, key)
     item = canvas.create_image(x1, y1, image=photo, anchor='nw')
     refs[item] = (photo, key)   # keeps the image alive even if the cache drops it

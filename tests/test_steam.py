@@ -4,6 +4,7 @@ import time
 import unittest
 
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')
+os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')            # sizes in the tests are for 1080p
 from desktop_widgets.services import steam
 
 

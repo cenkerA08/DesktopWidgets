@@ -6,6 +6,7 @@ from unittest.mock import patch, Mock
 import build
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
+os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')            # sizes in the tests are for 1080p
 
 
 class ReleaseDraftTests(unittest.TestCase):

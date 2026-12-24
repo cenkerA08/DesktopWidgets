@@ -1,5 +1,6 @@
 """Small real-Tk checks for rounded cards and focus navigation on Windows."""
 import gc
+import time
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
@@ -8,11 +9,12 @@ from unittest.mock import patch, Mock
 from desktop_widgets import config
 from desktop_widgets.widgets.group_widget import GroupWidget
 from desktop_widgets.ui.add_widget_screen import AddWidgetScreen
-from desktop_widgets.ui.components import RoundedButton, NavItem
+from desktop_widgets.ui.components import RoundedButton
 from desktop_widgets.ui.settings_screen import SettingsScreen
 from desktop_widgets.ui.drawing import rounded_image
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
+os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')            # sizes in the tests are for 1080p
 
 
 class WidgetUiTests(unittest.TestCase):
@@ -22,7 +24,8 @@ class WidgetUiTests(unittest.TestCase):
         self.data = config._default()
         self.mgr = SimpleNamespace(root=self.root, data=self.data, wins={}, focus=None,
                                    all_rects=lambda **kw: [], after_resize=Mock(), make_room=Mock(),
-                                   stack_wins={}, docs_wins={})
+                                   stack_wins={}, docs_wins={}, all_widgets=lambda: [], tray_bar=None,
+                                   apply_theme=Mock(), show_add_picker=Mock(), open_arranger=Mock())
         self.saver = patch('desktop_widgets.config.save')
         self.saver.start()
 
@@ -44,21 +47,22 @@ class WidgetUiTests(unittest.TestCase):
             screen.add(look)
             self.mgr.add_widget.assert_called_with(kind, look)
 
-    def test_settings_navigation_has_uniform_dimensions(self):
-        screen = SettingsScreen(self.mgr)
-        self.root.update_idletasks()
-        def descendants(widget):
-            for child in widget.winfo_children():
-                yield child
-                yield from descendants(child)
-        nav, labels = [], []
-        for widget in descendants(screen.win):
-            if isinstance(widget, NavItem):
-                labels += [widget.itemcget(i, 'text') for i in widget.find_all()
-                           if widget.type(i) == 'text' and widget.itemcget(i, 'text').isalpha()]
-                nav.append((int(widget.cget('width')), int(widget.cget('height'))))
-        self.assertEqual(labels, ['Look', 'Desktop', 'System'])
-        self.assertEqual(len(set(nav)), 1)
+    def test_settings_is_one_page_with_a_live_picture(self):
+        with patch.object(SettingsScreen, '_task_exists', staticmethod(lambda: True)):
+            screen = SettingsScreen(self.mgr)
+            self.assertEqual(screen._shot.size, (screen.pw, screen.ph))
+            end = time.time() + 3
+            while screen.autostart is None and time.time() < end:
+                self.root.update()
+        self.assertIs(screen.autostart, True)
+        self.mgr.tray_bar = Mock(win=self.root, rect=lambda: (0, 0, 140, 44))
+        spot = SimpleNamespace(x=screen.px + 5, y=screen.py + 5)
+        screen._pick_corner(spot)
+        self.assertEqual(self.data['tray_corner'], 'top_left')
+        screen._pick_corner(SimpleNamespace(x=screen.px + screen.pw // 2, y=spot.y))
+        self.assertEqual(self.data['tray_corner'], 'top_left')      # the middle is not a corner
+        screen._set_mode('light')
+        self.assertEqual((self.data['mode'], screen.t.bg), ('light', config.get_theme(self.data).bg))
         screen.close()
 
     def tearDown(self):

@@ -111,8 +111,8 @@ def _tiles(s, data):
     x, y = s.panel(360, round(rows * pitch) - app_cards.GAP + 2 * th.PAD)
     for app, slot in zip(apps, slots):
         bx, by, bw, bh = app_cards.slot_box(slot, x + th.PAD, y + th.PAD, pitch)
-        face = app_cards.Card(app, s.t, bw, bh, slot.kind, False).frame()
-        s.paste(face.resize((bw * K, bh * K), Image.Resampling.LANCZOS), bx, by)
+        face = app_cards.Card(app, s.t, bw, bh, slot.kind, False, K).frame()
+        s.paste(face, bx, by)
         if slot.kind == "big":
             s.text(bx + 14, by + bh - 24, app["name"], 17, semi=True, room=bw - 28)
         elif slot.kind == "wide":
@@ -157,16 +157,15 @@ def _media(look):
         track = mw._Track()
         track.title, track.artist, track.art_img = "Midnight Coastline", "Harbour Lights", _sunset()
         accent = mw._song_accent(track.art_img, s.t)
-        body = mw._body(Image.new("RGB", (w, geo.height), s.t.bg), geo, track, s.t, mw._text_layer(geo, track, s.t))
-        body = body.resize((w * K, geo.height * K), Image.Resampling.LANCZOS)
+        body = mw._body(Image.new("RGB", (w * K, geo.height * K), s.t.bg), geo, track, s.t, mw._text_layer(geo, track, s.t, k=K))
         mask = Image.new("L", body.size)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, body.width - 1, body.height - 1), radius=20 * K, fill=255)
         body.putalpha(mask)
         s.paste(body, x, y)
         ax, ay, size = geo.art
         if geo.vinyl_out:
-            for part in mw._vinyl_sprite(track, True, size - 6):
-                s.paste(part.convert("RGBA").resize(((size - 6) * K,) * 2, Image.Resampling.LANCZOS),
+            for part in mw._vinyl_sprite(track, True, size - 6, k=K):
+                s.paste(part.convert("RGBA"),
                         x + ax + geo.vinyl_out, y + ay + 3)
         s.paste(mw._art_sprite(track, s.t, True, K, geo), x + ax - mw.ART_PAD, y + ay - mw.ART_PAD)
         x1, y1, x2, y2 = geo.progress
@@ -192,15 +191,15 @@ def _steam(look):
         except Exception:
             games = []
         if games:
-            hero = sw.hero_image(games[0], inner, sw.HERO_H, s.t)
-            s.paste(hero.resize((inner * K, sw.HERO_H * K), Image.Resampling.LANCZOS), x + sw.SIDE, y + sw.SIDE)
+            hero = sw.hero_image(games[0], inner, sw.HERO_H, s.t, k=K)
+            s.paste(hero, x + sw.SIDE, y + sw.SIDE)
         else:
             s.rect(x + sw.SIDE, y + sw.SIDE, inner, sw.HERO_H, 12, "#31506f")
         for i in range(rows * sw.LIB_COLS):
             cx = x + sw.SIDE + i % sw.LIB_COLS * (sw.LIB_W + sw.GAP)
             cy = y + sw.SIDE + sw.HERO_H + sw.GAP + 2 + i // sw.LIB_COLS * (sw.LIB_H + sw.GAP)
             if i + 1 < len(games):
-                art = sw.cover_art(games[i + 1], sw.LIB_W, sw.LIB_H, s.t)
+                art = sw.cover_art(games[i + 1], sw.LIB_W * K, sw.LIB_H * K, s.t, K)
                 art = ImageOps.fit(art.convert("RGB"), (sw.LIB_W * K, sw.LIB_H * K), Image.Resampling.LANCZOS)
                 mask = Image.new("L", art.size)
                 ImageDraw.Draw(mask).rounded_rectangle((0, 0, art.width - 1, art.height - 1), radius=9 * K, fill=255)
@@ -215,8 +214,8 @@ def _rings(s, _data):
     from desktop_widgets.widgets import statsplus_widget as st
     x, y = s.panel(360, 124)
     values = zip(("CPU", "Memory", "GPU"), (0.23, 0.61, 0.47), st.RING_COLORS[s.light])
-    rings = st._render_rings(360 - 2 * th.PAD, 104, list(values), s.t)
-    s.paste(rings.resize((rings.width * K, rings.height * K), Image.Resampling.LANCZOS), x + th.PAD, y + 10)
+    rings = st._render_rings(360 - 2 * th.PAD, 104, list(values), s.t, K)
+    s.paste(rings, x + th.PAD, y + 10)
 
 
 def _graphs(s, _data):
@@ -228,8 +227,8 @@ def _graphs(s, _data):
     h = st.HERO_H + st.CARD_H + st.GAP
     x, y = s.panel(360, h + 2 * th.PAD)
     image = st._render_stats(360 - 2 * th.PAD, h, item("CPU", "23%", 0.23),
-                             [item("Memory", "61%", 0.61), item("GPU", "47%", 0.47)], s.t)
-    s.paste(image.resize((image.width * K, image.height * K), Image.Resampling.LANCZOS), x + th.PAD, y + th.PAD)
+                             [item("Memory", "61%", 0.61), item("GPU", "47%", 0.47)], s.t, K)
+    s.paste(image, x + th.PAD, y + th.PAD)
 
 
 # ── Notes, Files ───────────────────────────────────────────

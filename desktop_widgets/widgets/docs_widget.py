@@ -10,7 +10,7 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from tkinter import filedialog
 from desktop_widgets.theme import HDR_H, PAD
 import desktop_widgets.theme as _th

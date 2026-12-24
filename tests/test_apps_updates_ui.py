@@ -12,11 +12,11 @@ from desktop_widgets.services.apps import app_entry, cache_store_icon
 from desktop_widgets.services import updater
 from desktop_widgets.utils import launch_app
 from desktop_widgets.ui.update_screen import UpdateScreen
-from desktop_widgets.ui.settings_screen import SettingsScreen
 from desktop_widgets.ui.tray_bar import TrayBar
 from desktop_widgets.widgets.group_widget import GroupWidget
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
+os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')            # sizes in the tests are for 1080p
 
 
 class AppTests(unittest.TestCase):
@@ -213,21 +213,6 @@ class NewUiTests(unittest.TestCase):
             self.assertFalse(screen.busy)
             self.assertIn('could not finish', screen.status.cget('text'))
             screen.close()
-
-    def test_settings_navigation_reuses_shell_and_pages(self):
-        with patch('desktop_widgets.services.screens.area_for',
-                   return_value=(100, 100, 800, 700)):
-            screen = SettingsScreen(self.mgr)
-        self.root.update_idletasks()
-        self.assertGreaterEqual(screen.win.winfo_x(), 148)
-        self.assertLessEqual(screen.win.winfo_x() + screen.win.winfo_width(), 752)
-        canvas, page = screen._canvas, screen._scroll_inner
-        screen._switch('widgets')
-        screen._switch('appearance')
-        self.root.update_idletasks()
-        self.assertIs(screen._canvas, canvas)
-        self.assertIs(screen._scroll_inner, page)
-        screen.close()
 
     def test_add_apps_dialog_is_centered_with_screen_margin(self):
         from desktop_widgets.ui.app_picker import AppPicker

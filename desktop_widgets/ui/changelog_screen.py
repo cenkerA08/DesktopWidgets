@@ -1,9 +1,9 @@
 """A themed, scrollable summary shown once after an update."""
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from desktop_widgets import config
 from desktop_widgets.theme import CHROMA, TYPE
 from desktop_widgets.services.screens import area_for
-from desktop_widgets.ui.components import paint_shell, RoundedButton, release_notes_view
+from desktop_widgets.ui.components import RoundedButton, centred, paint_shell, release_notes_view
 from desktop_widgets.ui import motion
 
 
@@ -12,17 +12,17 @@ class ChangelogScreen:
         self.mgr = mgr
         t = config.get_theme(mgr.data)
         left, top, right, bottom = area_for(mgr.root, mgr.root.winfo_pointerx(), mgr.root.winfo_pointery())
-        width, height = min(640, right-left-48), min(600, bottom-top-48)
+        k, width, height, x, y = centred(mgr.root, 640, 600)
         self.bg = tk.Toplevel(mgr.root)
         self.bg.overrideredirect(True)
         self.bg.configure(bg='#000000')
         self.bg.attributes('-alpha', 0.5)
         self.bg.geometry(f'{right-left}x{bottom-top}+{left}+{top}')
-        self.win = tk.Toplevel(mgr.root)
+        self.win = tk.Toplevel(mgr.root, scale=k)
         self.win.overrideredirect(True)
         self.win.configure(bg=CHROMA)
         self.win.attributes('-transparentcolor', CHROMA)
-        self.win.geometry(f'{width}x{height}+{left+(right-left-width)//2}+{top+(bottom-top-height)//2}')
+        self.win.geometry(f'{width}x{height}+{x}+{y}')
         self.win.bind('<Escape>', lambda e: self._close())
         shell = tk.Canvas(self.win, bg=CHROMA, highlightthickness=0)
         shell.pack(fill='both', expand=True)

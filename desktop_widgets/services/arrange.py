@@ -13,9 +13,13 @@ Styles
 - bottom:    centred rows along the bottom, like a dock
 
 Pure planning only: no Tk. Input boxes are {key, x, y, w, h} in screen
-pixels; each result is {key: {"x", "y", "rw", "rh"}}.
+pixels; each result is {key: {"x", "y", "rw", "rh"}}. k is the screen's
+scale: the distances below are for a normal screen and grow along with it.
 """
 from __future__ import annotations
+
+import math
+from functools import wraps
 
 GAP = 12          # (theme.MARGIN) space between widgets
 MARGIN = 24       # space to the screen edges
@@ -30,8 +34,30 @@ STYLES = (
 )
 
 
+def _px(value):
+    return math.floor(value + 0.5)
+
+
+def _down(box, k):
+    return dict(box, x=box["x"] / k, y=box["y"] / k, w=box["w"] / k, h=box["h"] / k)
+
+
+def _scaled(plan):
+    """Let a function that works in design units be called with screen pixels."""
+    @wraps(plan)
+    def run(*args, k=1.0, **kw):
+        def down(value):
+            if isinstance(value, dict):
+                return _down(value, k)
+            if isinstance(value, list):
+                return [_down(b, k) for b in value]
+            return tuple(v / k for v in value) if isinstance(value, tuple) else value
+        return plan(*map(down, args), k=k, **kw)
+    return run
+
+
 def _result(boxes):
-    return {b["key"]: {"x": round(b["x"]), "y": round(b["y"]), "rw": b["w"], "rh": b["h"]} for b in boxes}
+    return {b["key"]: {"x": b["x"], "y": b["y"], "rw": b["w"], "rh": b["h"]} for b in boxes}
 
 
 def _overlap(a, b, gap=0):
@@ -168,7 +194,8 @@ def _settle_overlaps(boxes, area):
         placed.append(b)
 
 
-def make_room(fixed: dict, boxes: list[dict], area: tuple) -> dict:
+@_scaled
+def make_room(fixed: dict, boxes: list[dict], area: tuple, k: float = 1.0) -> dict:
     """`fixed` was put down or grew: the widgets it now covers move to the
     nearest free spot. Returns only those: {key: (x, y)}."""
     covered = [dict(b) for b in boxes if _overlap(fixed, b, GAP - 1)]
@@ -178,25 +205,27 @@ def make_room(fixed: dict, boxes: list[dict], area: tuple) -> dict:
         spot = _nearest_free(b, placed, area, GAP)
         if spot:
             b["x"], b["y"] = spot
-            moved[b["key"]] = (round(b["x"]), round(b["y"]))
+            moved[b["key"]] = (_px(b["x"] * k), _px(b["y"] * k))
         placed.append(b)
     return moved
 
 
-def nearest_free(box: dict, boxes: list[dict], area: tuple) -> tuple[int, int]:
+@_scaled
+def nearest_free(box: dict, boxes: list[dict], area: tuple, k: float = 1.0) -> tuple[int, int]:
     """Where `box` can go without covering a widget: its own spot, or the closest free one."""
     box = dict(box)
     _clamp(box, area, GAP)
     if not any(_overlap(box, p, GAP - 1) for p in boxes):
-        return round(box["x"]), round(box["y"])
+        return _px(box["x"] * k), _px(box["y"] * k)
     x, y = _nearest_free(box, boxes, area, GAP) or (box["x"], box["y"])
-    return round(x), round(y)
+    return _px(x * k), _px(y * k)
 
 
-def free_spot(w: int, h: int, boxes: list[dict], area: tuple) -> tuple[int, int]:
+def free_spot(w: int, h: int, boxes: list[dict], area: tuple, k: float = 1.0) -> tuple[int, int]:
     """A first place for a new widget: the first free spot going down the
     columns from the left, or the middle of a full screen."""
-    left, top, right, bottom = area
+    w, h, boxes = w / k, h / k, [_down(b, k) for b in boxes]
+    left, top, right, bottom = (v / k for v in area)
     xs = {left + MARGIN} | {b["x"] + b["w"] + GAP for b in boxes} | {b["x"] for b in boxes}
     ys = {top + MARGIN} | {b["y"] + b["h"] + GAP for b in boxes}
     for x in sorted(xs):
@@ -205,8 +234,8 @@ def free_spot(w: int, h: int, boxes: list[dict], area: tuple) -> tuple[int, int]
                 continue
             spot = {"x": x, "y": y, "w": w, "h": h}
             if not any(_overlap(spot, b, GAP - 1) for b in boxes):
-                return round(x), round(y)
-    return (left + right - w) // 2, (top + bottom - h) // 2
+                return _px(x * k), _px(y * k)
+    return _px((left + right - w) / 2 * k), _px((top + bottom - h) / 2 * k)
 
 
 # ── Column helpers (balanced) ──────────────────────────────
@@ -287,7 +316,7 @@ def _dashboard(boxes, area):
     screen_ratio = usable_w / max(1, usable_h)
     best = None
     widest = max(b["w"] for b in boxes)
-    for target in range(widest, usable_w + 1, 40):
+    for target in range(int(widest), int(usable_w) + 1, 40):
         rows = _rows_for(ordered, target)
         w = max(_row_width(r) for r in rows)
         h = _rows_height(rows)
@@ -329,16 +358,42 @@ def _bottom(boxes, area):
     return _result(boxes)
 
 
-def plan_style(style: str, area: tuple, boxes: list[dict]) -> dict:
+def grow(boxes: list[dict], area: tuple, ratio: float) -> list[dict]:
+    """The same arrangement for widgets that became `ratio` times as large:
+    distances to the nearest side of the screen (or its middle) grow along."""
+    out = []
+    for b in boxes:
+        b = dict(b)
+        for at, size, low, high in (("x", "w", area[0], area[2]), ("y", "h", area[1], area[3])):
+            middle, center = (low + high) / 2, b[at] + b[size] / 2
+            new = b[size] * ratio
+            if abs(center - middle) < (high - low) * 0.06:
+                b[at] = middle + (center - middle) * ratio - new / 2
+            elif center < middle:
+                b[at] = low + (b[at] - low) * ratio
+            else:
+                b[at] = high - (high - b[at] - b[size]) * ratio - new
+            b[size] = new
+        out.append(b)
+    return out
+
+
+def crowded(plan: dict) -> bool:
+    """Whether widgets in a plan still lie on each other: there is no room."""
+    boxes = [{"x": s["x"], "y": s["y"], "w": s["rw"], "h": s["rh"]} for s in plan.values()]
+    return any(_overlap(a, b, -2) for i, a in enumerate(boxes) for b in boxes[i + 1:])
+
+
+def plan_style(style: str, area: tuple, boxes: list[dict], k: float = 1.0) -> dict:
     """Positions for one monitor. boxes: [{key, x, y, w, h}] (widget sizes are kept).
     "refit" is "tidy" for widgets that became smaller: it also closes larger gaps."""
     if not boxes:
         return {}
-    boxes = [dict(b) for b in boxes]
-    if style == "balanced":
-        return _balanced(boxes, area)
-    if style == "dashboard":
-        return _dashboard(boxes, area)
-    if style == "bottom":
-        return _bottom(boxes, area)
-    return _tidy(boxes, area, close=200 if style == "refit" else SNAP)
+    sizes = {b["key"]: (b["w"], b["h"]) for b in boxes}
+    boxes, area = [_down(b, k) for b in boxes], tuple(v / k for v in area)
+    if style in ("balanced", "dashboard", "bottom"):
+        spots = {"balanced": _balanced, "dashboard": _dashboard, "bottom": _bottom}[style](boxes, area)
+    else:
+        spots = _tidy(boxes, area, close=200 if style == "refit" else SNAP)
+    return {key: {"x": _px(s["x"] * k), "y": _px(s["y"] * k), "rw": sizes[key][0], "rh": sizes[key][1]}
+            for key, s in spots.items()}

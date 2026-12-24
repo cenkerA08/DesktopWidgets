@@ -9,8 +9,7 @@ Data: data["stacks"] = [{id, name, groups: [group ids], active, units, x, y}].
 The groups themselves stay in data["groups"].
 """
 from __future__ import annotations
-import tkinter as tk
-import tkinter.font as tkfont
+from desktop_widgets.ui import scaled as tk
 from typing import TYPE_CHECKING
 
 import desktop_widgets.config as config
@@ -112,8 +111,8 @@ class StackWidget(GroupWidget):
         """Strips of glass over the sides, so sliding icons disappear neatly at
         the widget's edges instead of running over its border."""
         from PIL import ImageTk
-        surface, top, side = self._glass_image(), self.body_top - 4, PAD - 4
-        self._mask_photos = [ImageTk.PhotoImage(surface.crop(box), master=self.cv) for box in
+        surface, top, side, k = self._glass_image(), self.body_top - 4, PAD - 4, self.k
+        self._mask_photos = [ImageTk.PhotoImage(surface.crop([tk.px(v * k) for v in box]), master=self.cv) for box in
                              ((0, top, side, self.H), (self.W - side, top, self.W, self.H))]
         return [self.cv.create_image(x, top, image=photo, anchor="nw")
                 for x, photo in zip((0, self.W - side), self._mask_photos)]
@@ -202,7 +201,7 @@ class StackWidget(GroupWidget):
     def _tab_layout(self):
         """[(x1, x2, name)] for every tab in canvas coordinates, after scrolling
         so the active tab is visible; plus whether arrows are needed."""
-        font = tkfont.Font(root=self.cv, font=_th.TYPE["strong"])
+        font = tk.Font(self.cv, _th.TYPE["strong"])
         groups = self._groups()
         names = [font.measure(g["name"]) for g in groups]
         left, right = PAD - 4, self.W - PAD + 4

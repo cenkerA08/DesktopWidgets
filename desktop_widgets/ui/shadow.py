@@ -12,30 +12,33 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageFilter
 
-PAD = 22          # room around the widget for the shadow
+from desktop_widgets.ui.scaled import scale_of, size_of
+
+PAD = 22          # room around the widget for the shadow (all of these times its scale)
 DROP = 6          # the light comes from above
 BLUR = 12
 _slices: dict = {}
 
 
-def _nine_slice(r: int, strength: int) -> Image.Image:
+def _nine_slice(r: float, strength: int, k: float) -> Image.Image:
     """A small blurred card; stretched to any size without blurring again."""
-    key = (r, strength)
+    key = (r, strength, k)
     if key not in _slices:
-        side = 2 * PAD + 2 * r + 8
+        pad, drop = round(PAD * k), round(DROP * k)
+        side = 2 * pad + 2 * round(r) + 8
         mask = Image.new("L", (side, side))
-        ImageDraw.Draw(mask).rounded_rectangle((PAD, PAD + DROP, side - PAD, side - PAD + DROP),
+        ImageDraw.Draw(mask).rounded_rectangle((pad, pad + drop, side - pad, side - pad + drop),
                                                radius=r + 2, fill=strength)
-        mask = mask.filter(ImageFilter.GaussianBlur(BLUR))
+        mask = mask.filter(ImageFilter.GaussianBlur(BLUR * k))
         _slices[key] = mask
     return _slices[key]
 
 
-def shadow_image(w: int, h: int, r: int, strength: int = 70) -> Image.Image:
-    """RGBA shadow for a w x h widget, (w + 2*PAD) x (h + 2*PAD)."""
-    small = _nine_slice(r, strength)
+def shadow_image(w: int, h: int, r: float, strength: int = 70, k: float = 1.0) -> Image.Image:
+    """RGBA shadow for a widget of w x h pixels, with PAD * k around it."""
+    small, pad = _nine_slice(r, strength, k), round(PAD * k)
     side, c = small.width, small.width // 2
-    W, H = w + 2 * PAD, h + 2 * PAD
+    W, H = w + 2 * pad, h + 2 * pad
     mask = Image.new("L", (W, H))
     def part(box, size, at):
         if size[0] > 0 and size[1] > 0:
@@ -76,7 +79,7 @@ class WidgetShadow:
 
     def _geometry(self):
         win = self.widget.win
-        return win.winfo_rootx(), win.winfo_rooty(), win.winfo_width(), win.winfo_height()
+        return win.winfo_rootx(), win.winfo_rooty(), *size_of(win)
 
     def sync(self) -> None:
         """Follow the widget: same place, same size."""
@@ -88,16 +91,18 @@ class WidgetShadow:
             return
         if w < 4 or h < 4:
             return
-        from desktop_widgets.ui.glass import RADIUS as r
+        from desktop_widgets.ui.glass import RADIUS
+        k = scale_of(self.widget.win)
+        r, pad = RADIUS * k, round(PAD * k)
         dark = sum(int(self.widget._theme().bg.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) < 384
-        size = (w, h, r, dark)
+        size = (w, h, r, dark, k)
         if size != self._size:
             self._size = size
-            self._image = shadow_image(w, h, r, 95 if dark else 60)
-            self.window.show(self._image, x - PAD, y - PAD, self._opacity if self._shown else 0)
+            self._image = shadow_image(w, h, r, 95 if dark else 60, k)
+            self.window.show(self._image, x - pad, y - pad, self._opacity if self._shown else 0)
             self.lower()
         else:
-            self.window.move(x - PAD, y - PAD)
+            self.window.move(x - pad, y - pad)
 
     def set_opacity(self, alpha: float) -> None:
         """Fade with the widget (appear / vanish)."""

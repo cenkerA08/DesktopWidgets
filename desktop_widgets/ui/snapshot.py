@@ -1,0 +1,89 @@
+"""snapshot.py — A small, live picture of the desktop with your widgets on it.
+
+Only this app's own windows are read (PrintWindow), never the screen.
+"""
+from __future__ import annotations
+
+import ctypes
+import tkinter as tk
+from ctypes import wintypes
+
+from PIL import Image, ImageDraw
+
+from desktop_widgets.ui import glass
+from desktop_widgets.ui.scaled import scale_of, size_of
+
+PW_RENDERFULLCONTENT = 2
+
+
+class _Header(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("width", wintypes.LONG), ("height", wintypes.LONG),
+                ("planes", wintypes.WORD), ("bits", wintypes.WORD), ("compression", wintypes.DWORD),
+                ("rest", wintypes.DWORD * 5)]
+
+
+def _api():
+    user, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+    handle, integer = ctypes.c_void_p, ctypes.c_int
+    for call, result, arguments in (
+            (user.GetAncestor, handle, [handle, wintypes.UINT]),
+            (user.GetDC, handle, [handle]),
+            (user.ReleaseDC, integer, [handle, handle]),
+            (user.PrintWindow, integer, [handle, handle, wintypes.UINT]),
+            (gdi.CreateCompatibleDC, handle, [handle]),
+            (gdi.CreateDIBSection, handle, [handle, handle, wintypes.UINT, ctypes.POINTER(handle), handle,
+                                            wintypes.DWORD]),
+            (gdi.SelectObject, handle, [handle, handle]),
+            (gdi.DeleteObject, integer, [handle]),
+            (gdi.DeleteDC, integer, [handle])):
+        call.restype, call.argtypes = result, arguments
+    return user, gdi
+
+
+def grab(win) -> Image.Image | None:
+    """What one of our windows shows (RGB, in screen pixels)."""
+    w, h = size_of(win)
+    if w < 2 or h < 2:
+        return None
+    user, gdi = _api()
+    screen = user.GetDC(None)
+    dc = gdi.CreateCompatibleDC(screen)
+    bits = ctypes.c_void_p()
+    bitmap = gdi.CreateDIBSection(dc, ctypes.byref(_Header(40, w, -h, 1, 32)), 0, ctypes.byref(bits), None, 0)
+    try:
+        if not bitmap:
+            return None
+        before = gdi.SelectObject(dc, bitmap)
+        done = user.PrintWindow(user.GetAncestor(win.winfo_id(), 2), dc, PW_RENDERFULLCONTENT)
+        image = Image.frombuffer("RGB", (w, h), ctypes.string_at(bits, w * h * 4), "raw", "BGRX", 0, 1)
+        gdi.SelectObject(dc, before)
+        return image if done else None
+    finally:
+        if bitmap:
+            gdi.DeleteObject(bitmap)
+        gdi.DeleteDC(dc)
+        user.ReleaseDC(None, screen)
+
+
+def desktop(mgr, screen: tuple, width: int, height: int, t) -> Image.Image:
+    """The screen (left, top, right, bottom) with its widgets, at width x height."""
+    left, top, right, bottom = screen
+    f = width / (right - left)
+    picture = glass.wallpaper(screen, (width, height), t)
+    parts = [(w.win, w.rect(), glass.RADIUS) for w in mgr.all_widgets()]
+    if mgr.tray_bar:
+        parts.append((mgr.tray_bar.win, mgr.tray_bar.rect(), 16))
+    for win, (x, y, w, h), radius in parts:
+        if x + w <= left or x >= right or y + h <= top or y >= bottom:
+            continue
+        size = max(1, round(w * f)), max(1, round(h * f))
+        try:
+            shown = grab(win)
+        except (tk.TclError, OSError):
+            shown = None
+        small = shown.resize(size, Image.Resampling.BOX) if shown else Image.new("RGB", size, t.bg)
+        mask = Image.new("L", (size[0] * 4, size[1] * 4))
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] * 4 - 1, size[1] * 4 - 1),
+                                               radius=(radius * scale_of(win) + 1) * f * 4, fill=255)
+        picture.paste(small, (round((x - left) * f), round((y - top) * f)), mask.reduce(4))
+    return picture

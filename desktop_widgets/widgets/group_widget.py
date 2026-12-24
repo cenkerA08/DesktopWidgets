@@ -282,7 +282,7 @@ class GroupWidget(BaseWidget):
         if inside:
             cursor = "fleur"
         else:           # fleur: to another widget; arrow: onto the desktop
-            target = self.mgr.find_group_widget_at(self._win_x() + e.x, self._win_y() + e.y,
+            target = self.mgr.find_group_widget_at(self._win_x() + round(e.x * self.k), self._win_y() + round(e.y * self.k),
                                                    exclude_gid=self.group["id"])
             cursor = "fleur" if target else "arrow"
         self.cv.config(cursor=cursor)
@@ -306,7 +306,7 @@ class GroupWidget(BaseWidget):
                 self._reorder(src, dst)
                 config.save(self.mgr.data)
         else:
-            target = self.mgr.find_group_widget_at(self._win_x() + e.x, self._win_y() + e.y,
+            target = self.mgr.find_group_widget_at(self._win_x() + round(e.x * self.k), self._win_y() + round(e.y * self.k),
                                                    exclude_gid=self.group["id"])
             if target is not None:
                 self.mgr.move_app_to_group(apps[src], self.group["id"], target)

@@ -61,7 +61,7 @@ def _default() -> dict:
             "enabled":  False,
             "x": 140, "y": 140, "rows": 1,
         },
-        "design_revision": 5,
+        "design_revision": 6,
         "tray_corner": "bottom_right",
     }
 
@@ -111,6 +111,9 @@ def _migrate(d: dict) -> dict:
     """Bring old data format up to current version."""
     if d.get("design_revision", 0) < 5:
         _to_design_5(d)
+    if d["design_revision"] < 6:                # widgets now grow with the screen: 1440p, 4K
+        d["grow_once"] = True
+        d["design_revision"] = 6
     # Apps dropped from Explorer were saved with forward slashes, which
     # broke their icons. Normalise them once on load.
     from desktop_widgets.services.apps import normalize_path

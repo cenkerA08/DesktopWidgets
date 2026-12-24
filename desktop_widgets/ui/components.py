@@ -1,7 +1,6 @@
 """Shared Windows 11 style controls for application screens: window shell,
 buttons, option cards, navigation items and scrollbars."""
-import tkinter as tk
-import tkinter.font as tkfont
+from desktop_widgets.ui import scaled as tk
 from desktop_widgets.ui.drawing import rounded_rect as _rounded_rect
 from desktop_widgets.ui.drawing import recolor_shape
 from desktop_widgets import theme as th
@@ -100,13 +99,16 @@ def paint_shell(cv, width, height, theme, title, close, eyebrow='', glows=None, 
 
 def open_window(mgr, width, height, theme, x=None, y=None):
     """A borderless rounded window on the screen in use, in the middle unless a
-    spot is given. Returns (window, canvas); the canvas fills it."""
-    from desktop_widgets.services.screens import area_for, clamp
+    spot (in screen pixels) is given, at that screen's scale. Returns (window,
+    canvas); the canvas fills it."""
+    from desktop_widgets.services.screens import area_for, area_scale, clamp
     area = area_for(mgr.root, *((mgr.root.winfo_pointerx(), mgr.root.winfo_pointery()) if x is None else (x, y)))
+    k = area_scale(area)
+    w, h = tk.px(width*k), tk.px(height*k)
     if x is None:
-        x, y = (area[0]+area[2]-width)//2, (area[1]+area[3]-height)//2
-    x, y = clamp(x, y, width, height, area)
-    win = tk.Toplevel(mgr.root)
+        x, y = (area[0]+area[2]-w)//2, (area[1]+area[3]-h)//2
+    x, y = clamp(x, y, w, h, area)
+    win = tk.Toplevel(mgr.root, scale=k)
     win.overrideredirect(True)
     win.attributes('-topmost', True)
     win.attributes('-transparentcolor', th.CHROMA)
@@ -119,6 +121,17 @@ def open_window(mgr, width, height, theme, x=None, y=None):
     return win, cv
 
 
+def centred(root, width, height, margin=24):
+    """(scale, width, height, x, y) of a window in the middle of the screen in
+    use. The size is in design units and no larger than fits."""
+    from desktop_widgets.services.screens import area_for, area_scale
+    left, top, right, bottom = area = area_for(root, root.winfo_pointerx(), root.winfo_pointery())
+    k = area_scale(area)
+    width = min(width, int((right-left)/k) - 2*margin)
+    height = min(height, int((bottom-top)/k) - 2*margin)
+    return k, width, height, left+(right-left-tk.px(width*k))//2, top+(bottom-top-tk.px(height*k))//2
+
+
 class RoundedButton(tk.Canvas):
     """Windows 11 button. accent=True is the filled primary button; set_selected
     turns a standard button into a toggled (accent) one."""
@@ -128,9 +141,9 @@ class RoundedButton(tk.Canvas):
         icon = kw.pop('icon', None)
         pill = kw.pop('pill', False)
         icon_w = 22 if icon else 0
-        measure = tkfont.Font(root=parent, font=font)
+        measure = tk.Font(parent, font)
         width = kw.pop('width', measure.measure(text)+2*padx+icon_w)
-        height = kw.pop('height', measure.metrics('linespace')+2*pady)
+        height = kw.pop('height', measure.height+2*pady)
         fixed_bg = kw.pop('bg', None)
         fixed_fg = kw.pop('fg', None)
         under = parent.cget('bg')
@@ -220,39 +233,6 @@ class NavItem(tk.Canvas):
         self.bind('<ButtonRelease-1>', lambda e: command())
         self.bind('<Return>', lambda e: command())
         self.set_selected = lambda on: set_state(selected=on)
-
-
-class OptionButton(tk.Canvas):
-    """Radio choice card: a radio circle, a title and a detail line."""
-    def __init__(self, parent, title, detail, command, theme, selected=False,
-                 width=246, height=64):
-        super().__init__(parent, width=width, height=height, bg=parent.cget('bg'),
-                         highlightthickness=0, cursor='hand2', takefocus=True)
-        def draw(hover=False):
-            self.delete('all')
-            _rounded_rect(self, 0, 0, width, height, R_CTRL,
-                          fill=theme.btn_h if hover else theme.btn,
-                          outline=theme.accent if selected else theme.border)
-            cx, cy, r = 24, height/2, 9
-            if selected:
-                self.create_oval(cx-r, cy-r, cx+r, cy+r, fill=theme.accent, outline='')
-                self.create_oval(cx-4, cy-4, cx+4, cy+4, fill=on_color(theme.accent), outline='')
-            else:
-                self.create_oval(cx-r, cy-r, cx+r, cy+r, fill='', outline=theme.txt2, width=1)
-            if detail:
-                self.create_text(44, height/2-9, text=title, anchor='w', fill=theme.txt,
-                                 font=TYPE['body'])
-                self.create_text(44, height/2+10, text=detail, anchor='w', fill=theme.txt2,
-                                 font=TYPE['caption'], width=width-56)
-            else:
-                self.create_text(44, height/2, text=title, anchor='w', fill=theme.txt,
-                                 font=TYPE['body'])
-        draw()
-        self.bind('<Enter>', lambda e: draw(True))
-        self.bind('<Leave>', lambda e: draw())
-        self.bind('<ButtonRelease-1>', lambda e: command())
-        self.bind('<Return>', lambda e: command())
-        self.bind('<space>', lambda e: command())
 
 
 class ToggleSwitch(tk.Canvas):

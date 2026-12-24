@@ -1,10 +1,9 @@
 """context_menu.py — The right-click menu: a small rounded flyout with icons."""
 from __future__ import annotations
-import tkinter as tk
-import tkinter.font as tkfont
+from desktop_widgets.ui import scaled as tk
 
 from desktop_widgets import theme as th
-from desktop_widgets.services.screens import area_for, clamp
+from desktop_widgets.services.screens import area_for, area_scale, clamp
 from desktop_widgets.theme import CHROMA, ICON, TYPE
 from desktop_widgets.ui import motion
 from desktop_widgets.ui.drawing import rounded_rect
@@ -24,7 +23,9 @@ class ContextMenu:
 
     def show(self, x: int, y: int) -> None:
         t = self.t
-        measure = tkfont.Font(root=self.root, font=TYPE["body"]).measure
+        area = area_for(self.root, x, y)
+        k = area_scale(area)
+        measure = tk.Font(self.root, TYPE["body"], k).measure
         self.w = w = max([MIN_W] + [measure(i[0]) + 72 for i in self.items if i])
         self.rows, at = [], PAD                     # (y1, y2, index) of everything clickable
         for n, item in enumerate(self.items):
@@ -32,8 +33,8 @@ class ContextMenu:
                 self.rows.append((at, at + ITEM_H, n))
             at += ITEM_H if item else LINE_H
         h = at + PAD
-        x, y = clamp(x, y, w, h, area_for(self.root, x, y), margin=4)
-        self.win = win = tk.Toplevel(self.root)
+        x, y = clamp(x, y, tk.px(w * k), tk.px(h * k), area, margin=4)
+        self.win = win = tk.Toplevel(self.root, scale=k)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.attributes("-transparentcolor", CHROMA)

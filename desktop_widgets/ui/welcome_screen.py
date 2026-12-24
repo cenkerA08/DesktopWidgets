@@ -3,7 +3,7 @@ welcome_screen.py — First-run onboarding screen.
 Shown once when the user launches the app for the very first time.
 """
 from __future__ import annotations
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from typing import TYPE_CHECKING
 from desktop_widgets.ui import motion
 
@@ -70,7 +70,9 @@ class WelcomeScreen:
         sw = mgr.root.winfo_screenwidth()
         sh = mgr.root.winfo_screenheight()
         PW, PH = 520, 400
-        px, py = (sw - PW) // 2, (sh - PH) // 2
+        from desktop_widgets.services.screens import area_for, area_scale
+        k = area_scale(area_for(mgr.root, 0, 0, sw, sh))
+        px, py = (sw - tk.px(PW * k)) // 2, (sh - tk.px(PH * k)) // 2
 
         # Backdrop
         self.bg = tk.Toplevel(mgr.root)
@@ -83,7 +85,7 @@ class WelcomeScreen:
 
         # Panel: a rounded window keyed out of a transparent background
         from desktop_widgets.theme import CHROMA
-        self.win = tk.Toplevel(mgr.root)
+        self.win = tk.Toplevel(mgr.root, scale=k)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", False)
         self.win.configure(bg=CHROMA)

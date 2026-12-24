@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
 from desktop_widgets.utils import get_icon
 from desktop_widgets.ui.drawing import root_cache
+from desktop_widgets.ui.scaled import Font, px, scale_of
 
 SCALE = 3
 _icon_cache: dict[tuple, Image.Image | None] = {}
@@ -278,8 +279,11 @@ def tile_photo(master, app: dict, theme, width: int, height: int, icon_size: int
     lift = round(max(-1.0, min(1.4, lift)), 2)
     if lift and state == 'hover':
         state = 'idle'                      # the lift draws the hover look
+    k = scale_of(master)
+    width, height, icon_size, icon_y = px(width*k), px(height*k), px(icon_size*k), px(icon_y*k)
+    radius = round(radius*k, 2)
     key = (app.get('path'), app.get('icon_path'), width, height, icon_size, icon_y, state, radius,
-           theme.bg, theme.btn, theme.txt, theme.accent, transparent, lift, running, 'glass-1')
+           theme.bg, theme.btn, theme.txt, theme.accent, transparent, lift, running, round(k, 3), 'glass-2')
     tiles = root_cache(master, '_dw_tiles')
     if key in tiles:
         tiles.move_to_end(key)
@@ -290,6 +294,8 @@ def tile_photo(master, app: dict, theme, width: int, height: int, icon_size: int
         _remember(tiles, key, photo)
         return photo
     S = SCALE
+    U = S*k                                 # one design unit in the large drawing
+    line = max(1, round(k))*S
     W, H = width*S, height*S
     base = theme.btn if transparent else theme.bg
     image = Image.new('RGBA', (W, H), _rgb(base) + (0,) if transparent else _rgb(theme.bg) + (255,))
@@ -310,36 +316,36 @@ def tile_photo(master, app: dict, theme, width: int, height: int, icon_size: int
         ring = selected or state == 'target'
         draw.rounded_rectangle((0, 0, W-1, H-1), radius=radius*S, fill=fill,
                                outline=_rgb(theme.accent) if ring else veil(0.14),
-                               width=2*S if ring else S)
+                               width=round(2*U) if ring else line)
     elif h > 0.02:          # hover fading in
         draw.rounded_rectangle((0, 0, W-1, H-1), radius=radius*S, fill=veil(0.10*h))
     if state == 'target':
-        draw.rounded_rectangle((S*3, S*12, S*6, H-S*12), radius=S*2, fill=_rgb(theme.accent))
+        draw.rounded_rectangle((U*3, U*12, U*6, H-U*12), radius=U*2, fill=_rgb(theme.accent))
 
     size_px = round(icon_size * S * (1 + 0.08 * lift))       # grows on hover, shrinks when pressed
     icon = icon_image(app, icon_size*2, theme.accent).resize((size_px, size_px), Image.Resampling.LANCZOS)
-    cx, cy = W//2, icon_y*S - round(2.5 * max(0.0, lift) * S)   # and rises a little
+    cx, cy = W//2, icon_y*S - round(2.5 * max(0.0, lift) * U)   # and rises a little
     # A soft contact shadow: it widens and fades as the icon lifts.
     shadow = Image.new('RGBA', (W//S, H//S))
     small_icon = icon.getchannel('A').resize((max(1, icon.width//S), max(1, icon.height//S)))
     shade = 0.26 + 0.08 * h
-    shadow.paste((0, 0, 0, 255), (cx//S - small_icon.width//2, icon_y - small_icon.height//2 + 2 + round(h)),
+    shadow.paste((0, 0, 0, 255), (cx//S - small_icon.width//2, icon_y - small_icon.height//2 + round((2 + h)*k)),
                  small_icon.point(lambda a: a*shade))
-    image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(2 + h)).resize((W, H), Image.BILINEAR))
+    image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur((2 + h)*k)).resize((W, H), Image.BILINEAR))
     image.alpha_composite(icon, (cx-icon.width//2, cy-icon.height//2))
     if running:             # open right now: a small pill under the icon, like the taskbar
         draw = ImageDraw.Draw(image)
-        pw = (4 + 6 * h) * S
-        py = (icon_y + icon_size // 2 + 2) * S
-        draw.rounded_rectangle((W//2 - pw/2, py, W//2 + pw/2, py + 4*S), radius=2*S,
+        pw = (4 + 6 * h) * U
+        py = (icon_y + icon_size // 2) * S + 2*U
+        draw.rounded_rectangle((W//2 - pw/2, py, W//2 + pw/2, py + 4*U), radius=2*U,
                                fill=_rgb(theme.txt3))
     if selected:      # check badge in the top-right corner
-        r = 8*S
-        bx, by = W - 12*S, 12*S
+        r = 8*U
+        bx, by = W - 12*U, 12*U
         draw = ImageDraw.Draw(image)
         draw.ellipse((bx-r, by-r, bx+r, by+r), fill=_rgb(theme.accent))
-        draw.line([(bx-4*S, by), (bx-1*S, by+3*S), (bx+4*S, by-3*S)],
-                  fill=(0, 0, 0) if sum(_rgb(theme.accent)) > 450 else (255, 255, 255), width=int(1.6*S), joint='curve')
+        draw.line([(bx-4*U, by), (bx-1*U, by+3*U), (bx+4*U, by-3*U)],
+                  fill=(0, 0, 0) if sum(_rgb(theme.accent)) > 450 else (255, 255, 255), width=int(1.6*U), joint='curve')
 
     # Owned by the Tk root so tiles are reused across windows.
     final = image.reduce(S)
@@ -379,9 +385,8 @@ def _store_tile(app, key, image):
 
 
 def fit_label(widget, text: str, font, max_width: int) -> str:
-    """Trim to the pixel width actually available, not a fixed character count."""
-    import tkinter.font as tkfont
-    measure = tkfont.Font(root=widget, font=font).measure
+    """Trim to the width actually available, not a fixed character count."""
+    measure = Font(widget, font).measure
     if measure(text) <= max_width:
         return text
     while text and measure(text.rstrip() + '…') > max_width:

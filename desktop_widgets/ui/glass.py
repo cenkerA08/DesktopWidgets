@@ -14,12 +14,13 @@ from ctypes import wintypes
 
 from PIL import Image, ImageColor, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
-RADIUS = 20             # corners of every widget
+RADIUS = 20             # corners of every widget, times its scale
 SCALE = 4               # the blurred copy is this much smaller
 BLUR = 10               # in the small copy's pixels
 _MOVING = {"wallpaper32.exe", "wallpaper64.exe", "lively.exe", "livelywpf.exe", "lively.ui.winui.exe"}
 
 _screens: list = []     # [((left, top, right, bottom), {"dark": image, "light": image})]
+_plain: list = []        # the same screens, as they are: [(rect, image)]
 _signature = None
 version = 0             # goes up whenever the wallpaper changes
 
@@ -137,7 +138,7 @@ def _tint(image: Image.Image) -> dict:
 
 def refresh() -> bool:
     """Look at the wallpaper again; True when the glass changed."""
-    global _screens, _signature, version
+    global _screens, _plain, _signature, version
     try:
         position, colour, monitors = _desktop()
         stamps = []
@@ -151,20 +152,21 @@ def refresh() -> bool:
         if signature == _signature:
             return False
         _signature = signature
-        screens = []
+        screens, plain = [], []
         if not moving:
             rects = [m[0] for m in monitors]
             span = (min(r[0] for r in rects), min(r[1] for r in rects),
                     max(r[2] for r in rects), max(r[3] for r in rects)) if rects else (0, 0, 1, 1)
             for rect, path in monitors:
-                small = _place(path, rect, position, colour, span).filter(ImageFilter.GaussianBlur(BLUR))
+                plain.append((rect, _place(path, rect, position, colour, span)))
+                small = plain[-1][1].filter(ImageFilter.GaussianBlur(BLUR))
                 screens.append((rect, _tint(ImageEnhance.Color(small).enhance(1.35))))
-        _screens = screens
+        _screens, _plain = screens, plain
     except Exception as exc:                            # never let the backdrop stop a widget
         print(f"[glass] {exc}")
         if _signature == "failed":
             return False
-        _screens, _signature = [], "failed"
+        _screens, _plain, _signature = [], [], "failed"
     version += 1
     return True
 
@@ -175,6 +177,22 @@ def active() -> bool:
     if _signature is None:
         refresh()
     return bool(_screens)
+
+
+def monitors() -> list:
+    """(left, top, right, bottom) of every screen with a readable wallpaper."""
+    active()
+    return [rect for rect, _image in _plain]
+
+
+def wallpaper(rect, size, t) -> Image.Image:
+    """A small copy of the wallpaper on one screen; a calm colour if it can't be read."""
+    from desktop_widgets.theme import is_light, mix
+    active()
+    image = next((image for r, image in _plain if r == tuple(rect)), None)
+    if image is None:
+        return Image.new("RGB", size, mix(t.bg, "#3a6ea5", 0.22 if is_light(t) else 0.3))
+    return image.resize(size, Image.Resampling.LANCZOS)
 
 
 def surface(x: int, y: int, w: int, h: int, t) -> Image.Image:
@@ -202,7 +220,7 @@ def _frame(w: int, h: int, r: int, light: bool):
     """(shape mask, fine light edge) for a surface of this size."""
     key = (w, h, r, light)
     if key not in _frames:
-        k = 3
+        k, r = 3, round(r, 2)
         mask = Image.new("L", (w * k, h * k))
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * k - 1, h * k - 1), radius=r * k, fill=255)
         ring = Image.new("L", (w * k, h * k))
@@ -216,7 +234,7 @@ def _frame(w: int, h: int, r: int, light: bool):
     return _frames[key]
 
 
-def cut(image: Image.Image, t, r: int = RADIUS) -> Image.Image:
+def cut(image: Image.Image, t, r: float = RADIUS) -> Image.Image:
     """Clear the corners again after something was drawn over them."""
     from desktop_widgets.theme import CHROMA, is_light
     mask, _edge = _frame(image.width, image.height, r, is_light(t))
@@ -224,7 +242,7 @@ def cut(image: Image.Image, t, r: int = RADIUS) -> Image.Image:
     return image
 
 
-def finish(image: Image.Image, t, r: int = RADIUS) -> Image.Image:
+def finish(image: Image.Image, t, r: float = RADIUS) -> Image.Image:
     """Round the corners, add the light edge and make the outside see-through."""
     from desktop_widgets.theme import is_light
     from desktop_widgets.ui.drawing import key_out

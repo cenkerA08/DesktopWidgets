@@ -5,11 +5,11 @@ colours. Two types: Player (with the spinning record) and Compact (one slim row)
 Uses Windows WinRT GlobalSystemMediaTransportControls API (pip install winsdk).
 """
 from __future__ import annotations
-import threading, time, io, os
+import io, math, os, threading, time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 import desktop_widgets.theme as _th
 from desktop_widgets.widgets.base_widget import BaseWidget
 from desktop_widgets.ui import motion
@@ -307,12 +307,14 @@ def _wash(art, size, t):
     return _remember('wash', art, (size, t.bg), make)
 
 
-def _vinyl_sprite(tr, active, size, S=3):
+def _vinyl_sprite(tr, active, size, S=3, k=1.0):
     """(record, gloss): a black vinyl with fine grooves and the album art as its
-    label (record spins), plus the light reflections that stay put on top."""
+    label (record spins), plus the light reflections that stay put on top.
+    size is in design units; the pictures are k times as large."""
     from PIL import ImageOps
     import math
-    D = size * S
+    size = round(size * k)
+    D, S = size * S, round(S * k)           # S: one design unit in the large drawing
     c = D / 2
     disc = Image.new("RGBA", (D, D))
     d = ImageDraw.Draw(disc)
@@ -364,13 +366,13 @@ def _art_sprite(tr, t, active, S, geo=PLAYER):
     from PIL import ImageOps
     from desktop_widgets.ui.drawing import widget_icon
     from desktop_widgets.theme import mix
-    size, pad = geo.art[2]*S, ART_PAD*S
+    size, pad = round(geo.art[2]*S), round(ART_PAD*S)
     real = tr.art_img is not None and active
     if real:
         art = ImageOps.fit(tr.art_img.convert("RGBA"), (size, size), method=Image.Resampling.LANCZOS)
     else:
         art = Image.new("RGBA", (size, size), mix(t.btn, t.txt, 0.06))
-        icon = widget_icon('media', t.txt2, size=round(geo.art[2]*0.3)*S)
+        icon = widget_icon('media', t.txt2, size=round(geo.art[2]*0.3*S))
         art.alpha_composite(icon, ((size-icon.width)//2, (size-icon.height)//2))
     mask = Image.new("L", art.size)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, size-1, size-1), radius=geo.radius*S, fill=255)
@@ -521,10 +523,10 @@ def _render_controls(geo, t, active, morph, hover, press, S=SCALE, accent=None):
     return img
 
 
-def _text_layer(geo, tr: "_Track", t, available=True) -> "Image.Image":
-    """Title, artist, album and player as one antialiased RGBA layer."""
+def _text_layer(geo, tr: "_Track", t, available=True, k=1.0) -> "Image.Image":
+    """Title, artist, album and player as one antialiased RGBA layer, at scale k."""
     from desktop_widgets.theme import PIL_FONT, PIL_SEMI
-    S, w = SCALE, W_FIXED
+    S, w = SCALE if k <= 1.5 else 2*math.ceil(k), W_FIXED
     active = bool(tr.title) and available
     img = Image.new("RGBA", (w*S, geo.height*S), _hex_rgba(t.txt, 0))
     d = ImageDraw.Draw(img)
@@ -562,7 +564,7 @@ def _text_layer(geo, tr: "_Track", t, available=True) -> "Image.Image":
         if value:
             d.text((tx*S, round((y + line/2)*S)), value, fill=color, font=font, anchor='lm')
         y += line
-    return img.resize((w, geo.height), Image.Resampling.LANCZOS)
+    return img.resize((tk.px(w*k), tk.px(geo.height*k)), Image.Resampling.LANCZOS)
 
 
 def _body(base, geo, tr, t, text) -> "Image.Image":
@@ -866,7 +868,7 @@ class MediaWidget(BaseWidget):
         if not items or not self.cv.type(items['track']):
             self.cv.delete('prog_tick')
             # the empty part is a step away from the wash behind it, whatever its colour
-            under = '#%02x%02x%02x' % self._body_base.getpixel((self.W//2, y1 - 4))[:3]
+            under = '#%02x%02x%02x' % self._body_base.getpixel((round(self.W*self.k/2), round((y1 - 4)*self.k)))[:3]
             items = self._prog_items = {
                 'track': rounded_rect(self.cv, x1, y1, x2, y2, 2, fill=mix(under, t.txt, 0.2)),
                 'fill': None, 'fill_w': -1,
@@ -880,7 +882,8 @@ class MediaWidget(BaseWidget):
                     self.cv.itemconfigure(items[side], state='hidden')
             for item in ('track', 'dot', 'left', 'right'):
                 self.cv.addtag_withtag('prog_tick', items[item])
-        fill_w = int((x2-x1)*fraction)
+        k = self.k
+        fill_w = int((x2-x1)*fraction*k)/k          # in whole screen pixels
         if fill_w != items['fill_w']:              # a new fill image only when it grows a pixel
             if items['fill']:
                 self.cv.delete(items['fill'])
@@ -945,9 +948,9 @@ class MediaWidget(BaseWidget):
         """The cover's colours and the text are worked into the glass."""
         with self._lock:
             tr = self._track
-        key = (tr.title, tr.artist, tr.album, tr.source, self.geo.height, t.bg)
+        key = (tr.title, tr.artist, tr.album, tr.source, self.geo.height, t.bg, self.k)
         if key != getattr(self, '_text_key', None):
-            self._text_key, self._text = key, _text_layer(self.geo, tr, t, WINSDK_OK)
+            self._text_key, self._text = key, _text_layer(self.geo, tr, t, WINSDK_OK, self.k)
         if image.size != self._text.size:           # squeezed onto a very small screen
             self._text = self._text.resize(image.size)
         return _body(image, self.geo, tr, t, self._text)
@@ -972,7 +975,8 @@ class MediaWidget(BaseWidget):
             tr = self._track
         active = bool(tr.title) and WINSDK_OK
         self._fx_active = active
-        sprite_key = (id(tr.art_img), active, t.bg, t.btn, t.txt, t.txt2, geo.height)
+        k = self.k
+        sprite_key = (id(tr.art_img), active, t.bg, t.btn, t.txt, t.txt2, k, geo.height)
         song = (tr.title, tr.artist, id(tr.art_img))
         if (motion.enabled() and self._sprite is not None and self._body_song is not None
                 and song != self._body_song and tr.title and sprite_key[-1] == self._sprite_key[-1]):
@@ -980,14 +984,14 @@ class MediaWidget(BaseWidget):
             self._sheen_t0 = None
         if sprite_key != self._sprite_key:
             self._sprite_key = sprite_key
-            full = _art_sprite(tr, t, active, 2, geo)
-            pad, size = ART_PAD*2, geo.art[2]*2
+            full = _art_sprite(tr, t, active, 2*k, geo)
+            pad, size = round(ART_PAD*2*k), round(geo.art[2]*2*k)
             self._cover_mask = Image.new('L', full.size)
             ImageDraw.Draw(self._cover_mask).rounded_rectangle(
-                (pad, pad, pad + size - 1, pad + size - 1), radius=geo.radius*2, fill=255)
-            n = geo.art[2] + 2*ART_PAD
+                (pad, pad, pad + size - 1, pad + size - 1), radius=geo.radius*2*k, fill=255)
+            n = round((geo.art[2] + 2*ART_PAD)*k)
             self._sprite = full                                # 2x, scaled down per frame
-            self._vinyl = _vinyl_sprite(tr, active, geo.art[2] - 6) if geo.vinyl_out else None
+            self._vinyl = _vinyl_sprite(tr, active, geo.art[2] - 6, k=k) if geo.vinyl_out else None
             self._sprite_1x = full.resize((n, n), Image.Resampling.LANCZOS)
         first = self._body_song is None
         self._morph.target = 1.0 if tr.playing and active else 0.0
@@ -1053,23 +1057,24 @@ class MediaWidget(BaseWidget):
     def _art_frame(self, scale, yaw=0.0, pitch=0.0, glare=0.0, sheen=None, sprite=None):
         """The artwork area of the body with the cover drawn at `scale`, turned
         by yaw/pitch degrees, with an optional glare and sheen of light."""
-        geo = self.geo
+        geo, k = self.geo, self.k               # everything here is in real pixels
         art_x, art_y, art_size = geo.art
-        n, disc_d = art_size + 2*ART_PAD, art_size - 6
-        x1, y1 = art_x - ART_PAD, art_y - ART_PAD
-        frame = self._body_base.crop((x1, y1, x1 + n + geo.vinyl_out, y1 + n))
+        n, disc_d = round((art_size + 2*ART_PAD)*k), round((art_size - 6)*k)
+        x1, y1 = tk.px((art_x - ART_PAD)*k), tk.px((art_y - ART_PAD)*k)
+        art_size, art_pad, vinyl_out = art_size*k, ART_PAD*k, geo.vinyl_out*k
+        frame = self._body_base.crop((x1, y1, x1 + n + round(vinyl_out), y1 + n))
         out = max(0.0, min(1.0, self._vinyl_out.value))
         if out > 0.01 and self._vinyl is not None:
             disc, gloss = self._vinyl
             if self._spin:
                 disc = disc.convert('RGBa').rotate(-self._spin, resample=Image.Resampling.BICUBIC).convert('RGBA')
-            cx = ART_PAD + art_size / 2 + out * (art_size / 2 + geo.vinyl_out - disc_d / 2)
-            cy = ART_PAD + art_size / 2
+            cx = art_pad + art_size / 2 + out * (art_size / 2 + vinyl_out - disc_d / 2)
+            cy = art_pad + art_size / 2
             pos = (round(cx - disc_d / 2), round(cy - disc_d / 2))
             shadow = Image.new('RGBA', frame.size)
-            ImageDraw.Draw(shadow).ellipse((pos[0] + 2, pos[1] + 4, pos[0] + disc_d + 2, pos[1] + disc_d + 4),
+            ImageDraw.Draw(shadow).ellipse((pos[0] + 2*k, pos[1] + 4*k, pos[0] + disc_d + 2*k, pos[1] + disc_d + 4*k),
                                            fill=(0, 0, 0, 70))
-            frame.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(4)))
+            frame.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(4*k)))
             frame.alpha_composite(disc, pos)
             frame.alpha_composite(gloss, pos)
         scale = max(0.5, min(1.1, scale))
@@ -1084,8 +1089,8 @@ class MediaWidget(BaseWidget):
                 size = round(sprite.width * 0.95)
                 spot = _glare_image(size).point(lambda v: round(v * 0.32 * glare))
                 gx, gy = self._glare_pos
-                cx = ART_PAD*2 + gx * art_size*2
-                cy = ART_PAD*2 + gy * art_size*2
+                cx = art_pad*2 + gx * art_size*2
+                cy = art_pad*2 + gy * art_size*2
                 light.paste(spot, (round(cx - size / 2), round(cy - size / 2)))
             if sheen is not None:
                 band = _sheen_image(sprite.height)
@@ -1159,14 +1164,16 @@ class MediaWidget(BaseWidget):
         if self._fx_painted.get('strip') != state:
             self._fx_painted['strip'] = state
             t = self._theme()
-            x0, y0, x1, y1 = self.geo.strip
+            k = self.k
+            x0, y0, x1, y1 = (tk.px(v*k) for v in self.geo.strip)
             accent = self._accent(t)
-            look = (state, accent, t.bg, t.txt, self._fx_active, x0)
+            look = (state, accent, t.bg, t.txt, self._fx_active, x0, k)
             if self._strip_look != look:         # while the body fades only the backdrop changes
                 self._strip_look = look
                 self._strip_layer = _render_controls(
                     self.geo, t, self._fx_active, max(0.0, min(1.0, self._morph.value)),
-                    hover, press, accent=accent).resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
+                    hover, press, SCALE if k <= 1.5 else 2*math.ceil(k),
+                    accent).resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
             strip = self._body_base.crop((x0, y0, x1, y1))
             strip.alpha_composite(self._strip_layer)
             strip = strip.convert('RGB')
@@ -1226,7 +1233,7 @@ class MediaWidget(BaseWidget):
         accent = self._accent(t)
         # fades into the wash beside the button, not into the plain card colour
         around = '#%02x%02x%02x' % self._body_base.getpixel(
-            (int(min(self.W - 3, cx + r0 + 8)), int(cy)))[:3]
+            (int(min(self.W - 3, cx + r0 + 8)*self.k), int(cy*self.k)))[:3]
         ring = self.cv.create_oval(cx - r0, cy - r0, cx + r0, cy + r0, outline=accent, width=3)
         def step(p, e):
             r = r0 + 14 * e

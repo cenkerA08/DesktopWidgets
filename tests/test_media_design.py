@@ -10,6 +10,7 @@ from desktop_widgets.theme import for_mode
 from desktop_widgets.widgets.media_widget import MediaWidget, _MediaPoller, _Track, PLAYER, COMPACT, W_FIXED
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
+os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')            # sizes in the tests are for 1080p
 
 THEMES = (for_mode('dark'), for_mode('light'))
 

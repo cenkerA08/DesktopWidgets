@@ -1,10 +1,9 @@
 """Occasional feedback card: a 1–5 rating and an optional comment."""
-import tkinter as tk
+from desktop_widgets.ui import scaled as tk
 from desktop_widgets import config
 from desktop_widgets.theme import CHROMA, TYPE, on_color
 from desktop_widgets.services import telemetry
-from desktop_widgets.services.screens import area_for
-from desktop_widgets.ui.components import paint_shell, RoundedButton
+from desktop_widgets.ui.components import RoundedButton, centred, paint_shell
 from desktop_widgets.ui import motion
 
 RATINGS = ((1, 'Not great'), (2, 'Meh'), (3, 'Okay'), (4, 'Good'), (5, 'Love it'))
@@ -15,16 +14,13 @@ class FeedbackScreen:
         self.mgr, self.version = mgr, version
         self.rating = None
         self.t = t = config.get_theme(mgr.data)
-        left, top, right, bottom = area_for(mgr.root, mgr.root.winfo_pointerx(),
-                                            mgr.root.winfo_pointery())
-        width, height = min(500, right-left-40), min(440, bottom-top-40)
-        self.win = tk.Toplevel(mgr.root)
+        k, width, height, x, y = centred(mgr.root, 500, 440, margin=20)
+        self.win = tk.Toplevel(mgr.root, scale=k)
         self.win.overrideredirect(True)
         self.win.attributes('-transparentcolor', CHROMA)
         self.win.attributes('-topmost', True)
         self.win.configure(bg=CHROMA)
-        self.win.geometry(f'{width}x{height}+{left+(right-left-width)//2}'
-                          f'+{top+(bottom-top-height)//2}')
+        self.win.geometry(f'{width}x{height}+{x}+{y}')
         self.win.bind('<Escape>', lambda e: self.later())
         cv = tk.Canvas(self.win, bg=CHROMA, highlightthickness=0)
         cv.pack(fill='both', expand=True)
