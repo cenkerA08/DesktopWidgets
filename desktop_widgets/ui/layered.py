@@ -13,7 +13,9 @@ import tkinter as tk
 
 from PIL import Image
 
-user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+# Private library handles: setting argtypes/restype on ctypes.windll.user32 would
+# change them for every other module (it broke the drag-and-drop window hook).
+user32, gdi32 = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
 
 GWL_EXSTYLE = -20
 WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80000, 0x20, 0x80, 0x08000000
