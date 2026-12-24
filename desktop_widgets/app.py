@@ -170,6 +170,15 @@ def main() -> None:
                 FeedbackScreen(app, VERSION)
         app.root.after(3 * 60 * 1000, _maybe_ask_feedback)
 
+        # ── New Year fireworks (once per new year; --fireworks previews) ──
+        from desktop_widgets.ui.celebration import maybe_celebrate
+        def _celebrate():
+            if app.root.grab_current() is not None:      # wait for welcome / what's new
+                app.root.after(2000, _celebrate)
+                return
+            maybe_celebrate(app, force="--fireworks" in sys.argv)
+        app.root.after(1500, _celebrate)
+
         from desktop_widgets.services.updater import start_update_check
         start_update_check(app.root, before_install=lambda: config.save(app.data),
                            theme=config.get_theme(app.data))
