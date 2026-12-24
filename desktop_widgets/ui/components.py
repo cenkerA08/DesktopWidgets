@@ -94,10 +94,7 @@ def paint_shell(cv, width, height, theme, title, close, eyebrow='', glows=None, 
         cv.create_text(28, 30, text=eyebrow, anchor='w', fill=theme.txt2, font=TYPE['caption'])
     heading = cv.create_text(28, title_y if eyebrow else title_y - 16, text=title, anchor='w',
                              fill=theme.txt, font=TYPE['display'])
-    if getattr(theme, 'mascot', ''):
-        from desktop_widgets.ui.mascots import paint_mascot
-        box = cv.bbox(heading)
-        paint_mascot(cv, box[2] + 30, (box[1] + box[3]) // 2, theme.mascot, 40)
+
     close_button(cv, width-44, 12, theme, close)
 
 
@@ -263,9 +260,6 @@ def theme_picker(parent, theme, current, on_select, bg=None):
         cv.create_line(22, 38, 52, 38, fill=preset.txt2, width=3, capstyle='round')
         _rounded_rect(cv, 22, 46, 62, 58, 4, fill=preset.accent)
         _rounded_rect(cv, 68, 46, 98, 58, 4, fill=preset.btn_h, outline=preset.border)
-        if getattr(preset, 'mascot', ''):
-            from desktop_widgets.ui.mascots import paint_mascot
-            paint_mascot(cv, W-26, 54, preset.mascot, 30, bob=False)
         if chosen:
             cv.create_oval(W-24, 6, W-6, 24, fill=theme.accent, outline='')
             cv.create_text(W-15, 15, text=th.ICON['check'], fill=on_color(theme.accent),

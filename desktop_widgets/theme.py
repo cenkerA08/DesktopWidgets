@@ -159,7 +159,6 @@ class Theme:
     up_col:   str = "#60cdff"
     dn_col:   str = "#6ccb5f"
     stat_font: str = "Segoe UI"
-    mascot:   str = ""          # character themes: ghost, robot, snowman, rocket
 
     def copy(self) -> "Theme":
         return Theme(**asdict(self))
@@ -212,15 +211,15 @@ PRESETS: dict[str, Theme] = {
     "Mist":     _light("#eef2f6", "#f9fbfd", "#2167d1", txt2="#5a6472"),
     "Sand":     _light("#f4f0ea", "#fcfaf6", "#a35a14", txt2="#6b6158", ok="#4f7a28",
                        dn_col="#4f7a28"),
-    # Character themes: a palette plus a little mascot (see ui/mascots.py).
+    # Playful palettes (pair them with a mascotte in Settings, if you like).
     "Spooky":   _dark("#15111b", "#211a29", "#ff8a2b", txt2="#b0a3bd", txt3="#e2d8ec",
-                      ok="#9be15d", dn_col="#9be15d", up_col="#ff8a2b", mascot="ghost"),
+                      ok="#9be15d", dn_col="#9be15d", up_col="#ff8a2b"),
     "Cyberpunk": _dark("#0d0b14", "#17132a", "#ff2bd6", txt2="#a59bc4", txt3="#e3dcff",
-                       up_col="#00e5ff", dn_col="#00ff9c", ok="#00ff9c", mascot="robot"),
+                       up_col="#00e5ff", dn_col="#00ff9c", ok="#00ff9c"),
     "Winter":   _light("#eaf2fa", "#f8fbff", "#2b6fd6", txt2="#56657a", ok="#1d7f5b",
-                       dn_col="#1d7f5b", mascot="snowman"),
+                       dn_col="#1d7f5b"),
     "Space":    _dark("#0b1020", "#141b33", "#9aa6ff", txt2="#9aa3c7", txt3="#d6dbf5",
-                      up_col="#ffb86b", mascot="rocket"),
+                      up_col="#ffb86b"),
 }
 
 # Themes from earlier versions, mapped to the closest one in the current set.

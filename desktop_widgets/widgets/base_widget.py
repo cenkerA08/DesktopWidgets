@@ -155,16 +155,11 @@ class BaseWidget:
         room = max(24, right - meta_w - (HDR_H + 2))
         item = self.cv.create_text(HDR_H + 2, HDR_H // 2, text=title,
                                    font=TYPE["header"], fill=t.txt, anchor="w")
-        mascot = getattr(t, "mascot", "")
-        if mascot:
-            room -= 30                              # keep space for the character
         # Trim long titles to the space left of the status text.
         while title and self.cv.bbox(item)[2] - self.cv.bbox(item)[0] > room:
             title = title[:-1]
             self.cv.itemconfigure(item, text=title.rstrip() + "…")
-        if mascot and title:
-            from desktop_widgets.ui.mascots import paint_mascot
-            paint_mascot(self.cv, self.cv.bbox(item)[2] + 16, HDR_H // 2, mascot, 22)
+
 
     def paint_panel(self, x1: int, y1: int, x2: int, y2: int, fill: str | None = None,
                     glow: str | None = None):
