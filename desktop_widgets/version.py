@@ -11,7 +11,7 @@ from pathlib import Path
 
 from desktop_widgets.services.safe_io import atomic_write_text
 
-VERSION = "1.1.2"
+VERSION = "1.1.3"
 
 # Your GitHub repo — change this to your actual username/repo
 GITHUB_REPO = "cenkerA08/DesktopWidgets"
