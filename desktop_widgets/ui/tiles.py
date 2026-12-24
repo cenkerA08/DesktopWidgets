@@ -154,7 +154,15 @@ def icon_image(app: dict, size: int, accent: str) -> Image.Image:
         return _icon_cache[key]
     except OSError:
         pass
-    image = None
+    image = _photo_thumbnail(app.get('path', ''), size)
+    if image is not None:
+        _icon_cache[key] = image
+        try:
+            os.makedirs(_disk_folder(), exist_ok=True)
+            image.save(cached, 'PNG')
+        except OSError:
+            pass
+        return image
     try:
         photo = get_icon(app['path'], size, app.get('icon_path'))
         if photo is not None and not getattr(photo, '_letter_tile', False):
@@ -173,6 +181,37 @@ def icon_image(app: dict, size: int, accent: str) -> Image.Image:
         except OSError:
             pass
     return image or letter_icon(app.get('name', '?'), size, accent)
+
+
+PHOTO_TYPES = ('.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.tif', '.tiff')
+
+
+def _photo_thumbnail(path: str, size: int) -> Image.Image | None:
+    """Pictures show themselves: a rounded, cropped preview with a hairline edge."""
+    if not path.lower().endswith(PHOTO_TYPES):
+        return None
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > 60 * 1024 * 1024:
+            return None
+        from PIL import ImageOps
+        with Image.open(path) as source:
+            source.draft('RGB', (size * 4, size * 4))     # fast JPEG decode at a smaller size
+            picture = ImageOps.exif_transpose(source).convert('RGBA')
+    except Exception:
+        return None
+    S = SCALE
+    inner = round(size * 0.86) * S
+    picture = ImageOps.fit(picture, (inner, inner), method=Image.Resampling.LANCZOS)
+    mask = Image.new('L', (inner, inner))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, inner - 1, inner - 1), radius=inner // 7, fill=255)
+    picture.putalpha(mask)
+    edge = Image.new('RGBA', (inner, inner))
+    ImageDraw.Draw(edge).rounded_rectangle((0, 0, inner - 1, inner - 1), radius=inner // 7,
+                                           outline=(255, 255, 255, 70), width=S)
+    picture.alpha_composite(edge)
+    canvas = Image.new('RGBA', (size * S, size * S))
+    canvas.alpha_composite(picture, ((size * S - inner) // 2, (size * S - inner) // 2))
+    return canvas.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def _fill(image: Image.Image, size: int) -> Image.Image:
@@ -228,17 +267,25 @@ def clear_icon(path: str) -> None:
 
 def tile_photo(master, app: dict, theme, width: int, height: int, icon_size: int,
                icon_y: int, state: str = 'idle', radius: int = 12, tint: str | None = None,
-               transparent: bool = False):
+               transparent: bool = False, lift: float = 0.0, running: bool = False):
     """A finished tile as a PhotoImage. state: idle | hover | drag | target.
     tint: unused (kept for callers); tiles are neutral in the Windows 11 look.
-    transparent: the tile has no background of its own outside its fill."""
+    transparent: the tile has no background of its own outside its fill.
+    lift: hover amount for animations (0 rest, 1 hovered; below 0 pressed in,
+    above 1 the overshoot of a bounce): the fill fades in, the icon rises and grows.
+    running: a small pill under the icon, like the taskbar, for open apps."""
+    if state == 'hover' and not lift:
+        lift = 1.0
+    lift = round(max(-1.0, min(1.4, lift)), 2)
+    if lift and state == 'hover':
+        state = 'idle'                      # the lift draws the hover look
     key = (app.get('path'), app.get('icon_path'), width, height, icon_size, icon_y, state, radius,
-           theme.bg, theme.btn, theme.txt, theme.accent, transparent, 'fluent-1')
+           theme.bg, theme.btn, theme.txt, theme.accent, transparent, lift, running, 'fluent-2')
     tiles = root_cache(master, '_dw_tiles')
     if key in tiles:
         tiles.move_to_end(key)
         return tiles[key]
-    stored = _stored_tile(app, key) if state == 'idle' else None
+    stored = _stored_tile(app, key) if state == 'idle' and not lift else None
     if stored is not None:
         photo = ImageTk.PhotoImage(stored, master=master._root())
         _remember(tiles, key, photo)
@@ -253,6 +300,7 @@ def tile_photo(master, app: dict, theme, width: int, height: int, icon_size: int
     hover = state in ('hover', 'drag', 'selected_hover')
     selected = state in ('selected', 'selected_hover')
     fill = None
+    h = max(0.0, min(1.0, lift)) if state == 'idle' else 0.0
     if hover or selected or state == 'target':
         fill = _mix(theme.bg, theme.txt, 0.09 if hover else 0.06)
     if state == 'drag':
@@ -262,19 +310,30 @@ def tile_photo(master, app: dict, theme, width: int, height: int, icon_size: int
         draw.rounded_rectangle((0, 0, W-1, H-1), radius=radius*S, fill=fill,
                                outline=_rgb(theme.accent) if ring else _mix(theme.bg, theme.txt, 0.14),
                                width=2*S if ring else S)
+    elif h > 0.02:          # hover fading in: fill, hairline and a soft top highlight
+        draw.rounded_rectangle((0, 0, W-1, H-1), radius=radius*S, fill=_mix(theme.bg, theme.txt, 0.09*h),
+                               outline=_mix(theme.bg, theme.txt, 0.15*h), width=S)
+        draw.line((radius*S, S, W-radius*S, S), fill=_mix(theme.bg, '#ffffff', 0.10*h), width=S)
     if state == 'target':
         draw.rounded_rectangle((S*3, S*12, S*6, H-S*12), radius=S*2, fill=_rgb(theme.accent))
 
-    size = icon_size
-    icon = icon_image(app, icon_size*2, theme.accent).resize((size*S, size*S), Image.Resampling.LANCZOS)
-    cx, cy = W//2, icon_y*S
-    # A faint contact shadow keeps light icons readable on light themes.
+    size_px = round(icon_size * S * (1 + 0.08 * lift))       # grows on hover, shrinks when pressed
+    icon = icon_image(app, icon_size*2, theme.accent).resize((size_px, size_px), Image.Resampling.LANCZOS)
+    cx, cy = W//2, icon_y*S - round(2.5 * max(0.0, lift) * S)   # and rises a little
+    # A soft contact shadow: it widens and fades as the icon lifts.
     shadow = Image.new('RGBA', (W//S, H//S))
     small_icon = icon.getchannel('A').resize((max(1, icon.width//S), max(1, icon.height//S)))
-    shadow.paste((0, 0, 0, 255), (cx//S - small_icon.width//2, cy//S - small_icon.height//2 + 2),
-                 small_icon.point(lambda a: a*0.28))
-    image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(2)).resize((W, H), Image.BILINEAR))
+    shade = 0.26 + 0.08 * h
+    shadow.paste((0, 0, 0, 255), (cx//S - small_icon.width//2, icon_y - small_icon.height//2 + 2 + round(h)),
+                 small_icon.point(lambda a: a*shade))
+    image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(2 + h)).resize((W, H), Image.BILINEAR))
     image.alpha_composite(icon, (cx-icon.width//2, cy-icon.height//2))
+    if running:             # open right now: a small pill under the icon, like the taskbar
+        draw = ImageDraw.Draw(image)
+        pw = (7 + 5 * h) * S
+        py = (icon_y + icon_size // 2 + 3) * S
+        draw.rounded_rectangle((W//2 - pw/2, py, W//2 + pw/2, py + 3*S), radius=1.5*S,
+                               fill=_rgb(theme.accent))
     if selected:      # check badge in the top-right corner
         r = 8*S
         bx, by = W - 12*S, 12*S
@@ -329,3 +388,104 @@ def fit_label(widget, text: str, font, max_width: int) -> str:
     while text and measure(text.rstrip() + '…') > max_width:
         text = text[:-1]
     return text.rstrip() + '…'
+
+
+class TileMotion:
+    """Hover lift and launch bounce for a grid of tiles, one spring per tile.
+
+    The widget registers each drawn tile with bind(idx, item, label, render)
+    during its draw; hover() and bounce() then animate just those canvas items
+    (no full redraw), so moving the pointer across a grid stays smooth."""
+
+    def __init__(self, widget, hover_fill: str, rest_fill: str):
+        self.widget = widget
+        self.colors = (rest_fill, hover_fill)
+        self.springs: dict = {}
+        self.items: dict = {}
+        self.painted: dict = {}
+        self.hovered = None
+        self._after = None
+        self._last = 0.0
+
+    def lift(self, idx) -> float:
+        spring = self.springs.get(idx)
+        return spring.value if spring else 0.0
+
+    def clear(self) -> None:
+        """Call at the start of every full draw."""
+        self.items, self.painted = {}, {}
+
+    def bind(self, idx, item, label, render) -> None:
+        self.items[idx] = (item, label, render)
+        self.painted[idx] = round(self.lift(idx), 2)
+
+    def _spring(self, idx):
+        from desktop_widgets.ui import motion
+        if idx not in self.springs:
+            self.springs[idx] = motion.Spring(0.0, stiffness=380, damping=0.8)
+        return self.springs[idx]
+
+    def hover(self, idx) -> None:
+        self.hovered = idx
+        for key, spring in self.springs.items():
+            spring.target = 0.0
+        if idx is not None:
+            self._spring(idx).target = 1.0
+        self._kick()
+
+    def bounce(self, idx) -> None:
+        """Pressed in, then springs back up with a little overshoot (launching)."""
+        spring = self._spring(idx)
+        spring.value, spring.velocity = -0.9, 14.0
+        spring.target = 1.0 if idx == self.hovered else 0.0
+        self._kick()
+
+    def _kick(self) -> None:
+        from desktop_widgets.ui import motion
+        if not motion.enabled():
+            for spring in self.springs.values():
+                spring.snap(spring.target)
+            self._paint()
+            return
+        if self._after is None:
+            import time
+            self._last = time.perf_counter()
+            motion._fine_timer(True)
+            self._after = self.widget.win.after(motion.FRAME_MS, self._frame)
+
+    def _frame(self) -> None:
+        import time, tkinter as tk
+        from desktop_widgets.ui import motion
+        self._after = None
+        try:
+            now = time.perf_counter()
+            dt, self._last = min(0.05, now - self._last), now
+            moving = [spring.step(dt) for spring in self.springs.values()]
+            self._paint()
+            if any(moving) and self.widget.win.winfo_exists():
+                self._after = self.widget.win.after(motion.FRAME_MS, self._frame)
+                return
+        except tk.TclError:
+            pass
+        motion._fine_timer(False)
+        # drop settled springs at rest so the dict stays small
+        self.springs = {k: v for k, v in self.springs.items() if v.value or v.target}
+
+    def _paint(self) -> None:
+        cv = self.widget.cv
+        for idx, (item, label, render) in list(self.items.items()):
+            value = round(self.lift(idx), 2)
+            if self.painted.get(idx) == value:
+                continue
+            self.painted[idx] = value
+            try:
+                if not cv.type(item):
+                    continue
+                photo = render(value)
+                refs = cv.__dict__.setdefault('_lift_refs', {})
+                refs[idx] = photo
+                cv.itemconfigure(item, image=photo)
+                if label:
+                    cv.itemconfigure(label, fill=self.colors[1] if value > 0.5 else self.colors[0])
+            except Exception:
+                pass

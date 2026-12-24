@@ -395,6 +395,18 @@ def paint_mascot(canvas, x, y, name: str, size: int, bob: bool = False, tag: str
     return canvas.create_image(x, y, image=photo, tags=tag)
 
 
+TOP = 34                    # room above the mascot in its window (hops, music notes)
+NOTE_LIFE = 2.2             # seconds a music note floats
+
+
+def drum(seconds: float, energy: float) -> tuple[float, float]:
+    """(left, right) hand lift in px: they tap the widget's edge in turn, on the beat."""
+    beat = seconds * math.pi * 110 / 60
+    left = -3.0 * max(0.0, math.sin(beat)) ** 2 * energy
+    right = -3.0 * max(0.0, -math.sin(beat)) ** 2 * energy
+    return left, right
+
+
 def pose(seconds: float, energy: float) -> tuple[float, float]:
     """(tilt in degrees, vertical offset in px) at a moment in time.
 
@@ -422,6 +434,11 @@ class Companion:
         self._blink_until = 0.0
         self._last = None
         self._after = None
+        self._song = None
+        self._hop_t0 = None
+        self._notes: list = []
+        self._next_note = 0.0
+        self._font = None
         self._tick()
 
     def _host(self):
@@ -457,8 +474,45 @@ class Companion:
 
     @staticmethod
     def position(host):
-        """Window position: top left of the host, hands on its top edge."""
-        return host._win_x() + 4, host._win_y() - EDGE + OVERLAP
+        """Window position: top left of the host, hands on its top edge (the
+        window has TOP px of extra room above the mascot for hops and notes)."""
+        return host._win_x() + 4, host._win_y() - EDGE + OVERLAP - TOP
+
+    def _note_font(self):
+        if self._font is None:
+            from PIL import ImageFont
+            try:
+                self._font = ImageFont.truetype("seguisym.ttf", 15)
+            except OSError:
+                self._font = ImageFont.load_default()
+        return self._font
+
+    def _music(self, host, now, playing):
+        """Notice the song changing (a happy hop) and puff out music notes."""
+        track = getattr(host, "_track", None)
+        title = getattr(track, "title", "") if track is not None else ""
+        if title and self._song is not None and title != self._song:
+            self._hop_t0 = now
+        self._song = title or self._song
+        if playing and self.energy > 0.8 and now >= self._next_note:
+            self._next_note = now + random.uniform(1.1, 1.9)
+            self._notes.append((now, random.choice("♪♫"), random.uniform(-1, 1)))
+        self._notes = [n for n in self._notes if now - n[0] < NOTE_LIFE]
+
+    def _paint_notes(self, frame, now):
+        from desktop_widgets import config
+        try:
+            accent = config.get_theme(self.mgr.data).accent
+        except Exception:
+            accent = "#60cdff"
+        rgb = tuple(int(accent.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+        draw = ImageDraw.Draw(frame)
+        for born, glyph, side in self._notes:
+            p = (now - born) / NOTE_LIFE
+            alpha = round(255 * min(1.0, p * 5) * min(1.0, (1 - p) * 2.5))
+            x = W - 22 + side * 6 + math.sin(p * math.pi * 2 + side) * 5
+            y = TOP + 26 - p * 44
+            draw.text((x, y), glyph, font=self._note_font(), fill=rgb + (alpha,), anchor="mm")
 
     def _update(self, animate: bool):
         name, host = self._mascot_name(), self._host()
@@ -472,28 +526,53 @@ class Companion:
         self._watch(host)
         if self.window is None:
             from desktop_widgets.ui.layered import LayeredWindow
-            self.window = LayeredWindow(self.mgr.root, x, y, W, H, click_through=True, topmost=False)
+            self.window = LayeredWindow(self.mgr.root, x, y, W, H + TOP, click_through=True, topmost=False)
         now = time.perf_counter()
         if now >= self._blink_at:
             self._blink_until = now + 0.14
             self._blink_at = now + random.uniform(2.5, 6)
         blink = now < self._blink_until
-        target = 1.0 if self._playing(host) else 0.0
+        playing = self._playing(host)
+        target = 1.0 if playing else 0.0
         self.energy += (target - self.energy) * 0.07       # ease into and out of dancing
         if abs(target - self.energy) < 0.01:
             self.energy = target
-        angle, dy = pose(now - self._t0, self.energy) if animate else (0.0, 0.0)
-        state = (name, round(angle, 2), round(dy, 2), blink, x, y)
+        if animate:
+            self._music(host, now, playing)
+            angle, dy = pose(now - self._t0, self.energy)
+            taps = drum(now - self._t0, self.energy)
+            hop = 0.0
+            if self._hop_t0 is not None:
+                p = (now - self._hop_t0) / 0.5
+                if p >= 1:
+                    self._hop_t0 = None
+                else:
+                    hop = -11 * math.sin(math.pi * p) * (1 - p * 0.3)
+        else:
+            self._notes, angle, dy, taps, hop = [], 0.0, 0.0, (0.0, 0.0), 0.0
+        notes = tuple((round(now - n[0], 2)) for n in self._notes)
+        state = (name, round(angle, 2), round(dy, 2), blink, x, y,
+                 tuple(round(t, 1) for t in taps), round(hop, 1), notes)
         if state != self._last:
             body, hands = mascot_parts(name, blink)
             if angle or dy:
                 # Sway the body around the point between the hands (sub-pixel smooth,
-                # premultiplied so the soft edges don't darken); hands stay on the edge.
+                # premultiplied so the soft edges don't darken).
                 body = body.convert("RGBa").rotate(angle, resample=Image.Resampling.BICUBIC,
                                                    center=(W / 2, EDGE), translate=(0, dy)).convert("RGBA")
                 body.paste((0, 0, 0, 0), (0, EDGE, W, H))    # nothing of the body over the widget
-            frame = body.copy()
-            frame.alpha_composite(hands)
+            frame = Image.new("RGBA", (W, H + TOP))
+            hy = round(hop)
+            frame.alpha_composite(body, (0, TOP + hy))
+            if any(taps):
+                # Drumming on the widget: each hand lifts in turn on the beat.
+                half = W // 2
+                frame.alpha_composite(hands.crop((0, 0, half, H)), (0, TOP + hy + round(taps[0])))
+                frame.alpha_composite(hands.crop((half, 0, W, H)), (half, TOP + hy + round(taps[1])))
+            else:
+                frame.alpha_composite(hands, (0, TOP + hy))
+            if self._notes:
+                self._paint_notes(frame, now)
             self.window.show(frame, x, y)
             self._last = state
         self._keep_above(host)

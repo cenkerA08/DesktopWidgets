@@ -213,8 +213,61 @@ def _backdrop(art, size, tint, S):
     return _backdrop_cache[key]
 
 
-ART_X, ART_Y, ART_SIZE = 30, 16, 140       # album art inside the body
+ART_X, ART_Y, ART_SIZE = 30, 22, 128       # album art inside the body
 ART_PAD = 14                                 # room around it for the shadow and the bounce
+VINYL_OUT = 26                               # how far the record slides out while playing
+VINYL_D = ART_SIZE - 6                       # record diameter
+
+
+def _vinyl_sprite(tr, active, S=3):
+    """(record, gloss): a black vinyl with fine grooves and the album art as its
+    label (record spins), plus the light reflections that stay put on top."""
+    from PIL import ImageOps
+    import math
+    D = VINYL_D * S
+    c = D / 2
+    disc = Image.new("RGBA", (D, D))
+    d = ImageDraw.Draw(disc)
+    d.ellipse((0, 0, D - 1, D - 1), fill=(18, 18, 22, 255))
+    for i in range(18):                                   # grooves
+        r = c * (0.42 + 0.56 * i / 17)
+        shade = 30 + (i % 3) * 6
+        d.ellipse((c - r, c - r, c + r, c + r), outline=(shade, shade, shade + 4, 255), width=max(1, S // 2))
+    d.ellipse((S, S, D - 1 - S, D - 1 - S), outline=(52, 52, 58, 255), width=S)   # rim
+    import random
+    rnd = random.Random(7)                                # a few brighter groove arcs: they
+    for _ in range(9):                                    # make the spinning visible
+        r = c * rnd.uniform(0.5, 0.94)
+        start = rnd.uniform(0, 360)
+        d.arc((c - r, c - r, c + r, c + r), start, start + rnd.uniform(25, 70),
+              fill=(88, 88, 98, 255), width=S)
+    label_r = c * 0.36
+    if tr.art_img is not None and active:
+        art = ImageOps.fit(tr.art_img.convert("RGBA"), (round(label_r * 2),) * 2,
+                           method=Image.Resampling.LANCZOS)
+    else:
+        art = Image.new("RGBA", (round(label_r * 2),) * 2, (210, 70, 90, 255))
+    mask = Image.new("L", art.size)
+    ImageDraw.Draw(mask).ellipse((0, 0, art.width - 1, art.height - 1), fill=255)
+    art.putalpha(mask)
+    disc.alpha_composite(art, (round(c - label_r), round(c - label_r)))
+    d.ellipse((c - label_r * 0.98, c - label_r * 0.98, c + label_r * 0.98, c + label_r * 0.98),
+              outline=(0, 0, 0, 90), width=S)
+    d.ellipse((c - 2.2 * S, c - 2.2 * S, c + 2.2 * S, c + 2.2 * S), fill=(12, 12, 14, 255))  # spindle hole
+    # Gloss: two soft light wedges, like a lamp reflected in the record
+    gloss = Image.new("L", (D, D))
+    g = ImageDraw.Draw(gloss)
+    for start in (-60, 120):
+        g.pieslice((0, 0, D - 1, D - 1), start, start + 34, fill=40)
+    gloss = gloss.filter(ImageFilter.GaussianBlur(4 * S))
+    ring = Image.new("L", (D, D))
+    ImageDraw.Draw(ring).ellipse((0, 0, D - 1, D - 1), fill=255)
+    ImageDraw.Draw(ring).ellipse((c - label_r, c - label_r, c + label_r, c + label_r), fill=0)
+    gloss = ImageChops.multiply(gloss, ring)
+    shine = Image.new("RGBA", (D, D), (255, 255, 255, 255))
+    shine.putalpha(gloss)
+    size = (VINYL_D, VINYL_D)
+    return disc.resize(size, Image.Resampling.LANCZOS), shine.resize(size, Image.Resampling.LANCZOS)
 STRIP = (W_FIXED//2 - 110, 226, W_FIXED//2 + 110, 290)   # body area holding the controls
 
 
@@ -418,7 +471,7 @@ def _render_media(w: int, h: int, tr: "_Track", t,
     if art:
         img.alpha_composite(_art_sprite(tr, t, active, S), ((ax-ART_PAD)*S, (ay-ART_PAD)*S))
 
-    tx = ax + art_size + 16
+    tx = ax + art_size + VINYL_OUT + 14         # room for the record peeking out
     tw = w - tx - 28
     text(tx, 26, (tr.source or 'Now playing') if active else 'Media', 9, t.txt2, max_width=tw)
     title = tr.title if active else ('Nothing playing' if available else 'Media unavailable')
@@ -636,6 +689,12 @@ class MediaWidget(BaseWidget):
         self._sheen_t0 = None
         self._cover_mask = None
         self._body_song = None
+        # While a song plays, a record slides out from behind the cover and spins.
+        self._vinyl_out = motion.Spring(0.0, stiffness=120, damping=0.85)
+        self._spin = 0.0
+        self._vinyl = None
+        self._fx_playing = False
+        self._fx_fine = False
 
         super().__init__(mgr)
 
@@ -798,13 +857,17 @@ class MediaWidget(BaseWidget):
                     (pad, pad, pad + size - 1, pad + size - 1), radius=12, fill=255)
             n = ART_SIZE + 2*ART_PAD
             self._sprite = full                                # 2x, scaled down per frame
+            self._vinyl = _vinyl_sprite(tr, active)
             self._sprite_1x = full.resize((n, n), Image.Resampling.LANCZOS)
         first = not self._fx_painted and self._body_photo is None
         self._morph.target = 1.0 if tr.playing and active else 0.0
         self._art_scale.target = 0.9 if active and not tr.playing else 1.0
+        self._fx_playing = bool(active and tr.playing)
+        self._vinyl_out.target = 1.0 if self._fx_playing else 0.0
         if first:
             self._morph.snap(self._morph.target)
             self._art_scale.snap(self._art_scale.target)
+            self._vinyl_out.snap(self._vinyl_out.target)
         self._body_base = body_img.convert('RGBA')
         body_item = self.cv.create_image(0, HDR_H, anchor='nw')
         self._fx_items = {
@@ -857,7 +920,21 @@ class MediaWidget(BaseWidget):
         by yaw/pitch degrees, with an optional glare and sheen of light."""
         n = ART_SIZE + 2*ART_PAD
         x1, y1 = ART_X - ART_PAD, ART_Y - ART_PAD
-        frame = self._body_base.crop((x1, y1, x1 + n, y1 + n))
+        frame = self._body_base.crop((x1, y1, x1 + n + VINYL_OUT, y1 + n))
+        out = max(0.0, min(1.0, self._vinyl_out.value))
+        if out > 0.01 and self._vinyl is not None:
+            disc, gloss = self._vinyl
+            if self._spin:
+                disc = disc.convert('RGBa').rotate(-self._spin, resample=Image.Resampling.BICUBIC).convert('RGBA')
+            cx = ART_PAD + ART_SIZE / 2 + out * (ART_SIZE / 2 + VINYL_OUT - VINYL_D / 2)
+            cy = ART_PAD + ART_SIZE / 2
+            pos = (round(cx - VINYL_D / 2), round(cy - VINYL_D / 2))
+            shadow = Image.new('RGBA', frame.size)
+            ImageDraw.Draw(shadow).ellipse((pos[0] + 2, pos[1] + 4, pos[0] + VINYL_D + 2, pos[1] + VINYL_D + 4),
+                                           fill=(0, 0, 0, 70))
+            frame.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(4)))
+            frame.alpha_composite(disc, pos)
+            frame.alpha_composite(gloss, pos)
         scale = max(0.5, min(1.1, scale))
         plain = sprite is None and glare < 0.01 and sheen is None and abs(yaw) < 0.05 and abs(pitch) < 0.05
         sprite = sprite or self._sprite
@@ -919,7 +996,7 @@ class MediaWidget(BaseWidget):
         return self._flip is not None or self._sheen_t0 is not None
 
     def _springs(self):
-        return [self._art_scale, self._morph, self._tilt_x, self._tilt_y, self._glare,
+        return [self._art_scale, self._morph, self._tilt_x, self._tilt_y, self._glare, self._vinyl_out,
                 *self._hover.values(), *self._press.values()]
 
     def _paint_fx(self) -> None:
@@ -932,7 +1009,8 @@ class MediaWidget(BaseWidget):
         yaw = round(self._tilt_x.value * 9 + flip_yaw, 1)
         pitch = round(-self._tilt_y.value * 9, 1)
         glare = round(self._glare.value, 2)
-        key = (scale, yaw, pitch, glare, self._glare_pos, id(sprite), sheen and round(sheen, 3))
+        key = (scale, yaw, pitch, glare, self._glare_pos, id(sprite), sheen and round(sheen, 3),
+               round(self._vinyl_out.value, 3), round(self._spin, 1))
         if self._fx_painted.get('art') != key:
             self._fx_painted['art'] = key
             frame = self._art_frame(scale, yaw, pitch, glare, sheen, sprite)
@@ -951,10 +1029,14 @@ class MediaWidget(BaseWidget):
             self._strip_photo = ImageTk.PhotoImage(strip, master=self.cv)
             self.cv.itemconfigure(items['strip'], image=self._strip_photo)
 
+    def _spinning(self) -> bool:
+        return (self._fx_playing and self._vinyl_out.value > 0.01 and not self._collapsed
+                and motion.enabled())
+
     def _fx_kick(self) -> None:
-        """Run the overlay animation loop until every spring has settled."""
-        if not self._cover_busy() and not any(sp.value != sp.target or sp.velocity
-                                              for sp in self._springs()):
+        """Run the overlay animation loop while anything moves or the record spins."""
+        if not self._cover_busy() and not self._spinning() and not any(
+                sp.value != sp.target or sp.velocity for sp in self._springs()):
             return
         if not motion.enabled():
             self._flip = self._sheen_t0 = None
@@ -964,22 +1046,30 @@ class MediaWidget(BaseWidget):
             return
         if self._fx_after is None:
             self._fx_last = time.perf_counter()
-            motion._fine_timer(True)
             self._fx_after = self.win.after(motion.FRAME_MS, self._fx_frame)
+
+    def _fine(self, on: bool) -> None:
+        if on != self._fx_fine:
+            self._fx_fine = on
+            motion._fine_timer(on)
 
     def _fx_frame(self) -> None:
         self._fx_after = None
         try:
             now = time.perf_counter()
             dt, self._fx_last = min(0.05, now - self._fx_last), now
-            moving = [sp.step(dt) for sp in self._springs()]
+            moving = any([sp.step(dt) for sp in self._springs()]) or self._cover_busy()
+            if self._fx_playing:                   # 33 rpm, spinning up as it slides out
+                self._spin = (self._spin + dt * 198 * max(0.0, self._vinyl_out.value)) % 360
             self._paint_fx()
-            if (any(moving) or self._cover_busy()) and self.win.winfo_exists():
-                self._fx_after = self.win.after(motion.FRAME_MS, self._fx_frame)
+            if self.win.winfo_exists() and (moving or self._spinning()):
+                # Smooth 1 ms timing while things move; a calm 25 fps for just the record.
+                self._fine(moving)
+                self._fx_after = self.win.after(motion.FRAME_MS if moving else 40, self._fx_frame)
                 return
         except tk.TclError:
             pass
-        motion._fine_timer(False)
+        self._fine(False)
 
     def _ripple(self, cmd) -> None:
         """A ring that spreads from a pressed control."""
@@ -1071,6 +1161,8 @@ class MediaWidget(BaseWidget):
                 playing = self._morph.target < 0.5
                 self._morph.target = 1.0 if playing else 0.0
                 self._art_scale.target = 1.0 if playing else 0.9
+                self._vinyl_out.target = 1.0 if playing else 0.0
+                self._fx_playing = playing
             self._send_command(cmd)
         self._fx_kick()
 

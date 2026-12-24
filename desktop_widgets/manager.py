@@ -1072,16 +1072,24 @@ class Manager:
     # ── Docs widgets ───────────────────────────────────────
 
     def new_docs_dialog(self) -> None:
-        t = config.get_theme(self.data)
-        name = ask_string(self.root, "New files widget", "Name:", theme=t)
-        if not name: return
+        """A folder widget: pick a folder (Downloads to start with) and it shows
+        what is inside, kept up to date."""
+        from tkinter import filedialog
+        start = os.path.join(os.path.expanduser("~"), "Downloads")
+        folder = filedialog.askdirectory(title="Pick a folder to show on your desktop", parent=self.root,
+                                         initialdir=start if os.path.isdir(start) else os.path.expanduser("~"))
+        if not folder:
+            return
+        folder = os.path.normpath(folder)
         blk = {
             "id":             self.data["next_id"],
-            "name":           name.strip(),
-            "files":          [],
+            "name":           os.path.basename(folder) or folder,
+            "folder":         folder,
+            "sort":           "newest",
             "x":              60,
             "y":              500,
-            "cols":           3,
+            "cols":           4,
+            "rows":           3,
             "collapsed":      False,
             "theme_override": None,
         }
@@ -1095,7 +1103,7 @@ class Manager:
         blk = next((b for b in self.data.get("docs_widgets", []) if b["id"] == did), None)
         if not blk: return
         t = config.get_theme(self.data)
-        if not ask_confirm(self.root, f"Delete files widget '{blk['name']}'?", theme=t):
+        if not ask_confirm(self.root, f"Delete widget '{blk['name']}'?", theme=t):
             return
         if did in self.docs_wins:
             self.docs_wins[did].destroy(); del self.docs_wins[did]

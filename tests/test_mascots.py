@@ -52,7 +52,7 @@ class MascotteTests(unittest.TestCase):
             companion = mascots.Companion(mgr)
             self.assertIsNotNone(companion.window)
             self.assertEqual((companion.window.x, companion.window.y),
-                             (400 + 4, 300 - mascots.EDGE + mascots.OVERLAP))   # top left
+                             (400 + 4, 300 - mascots.EDGE + mascots.OVERLAP - mascots.TOP))   # top left
             mgr.data['mascot'] = ''              # "None" in Settings
             companion._update(False)
             self.assertIsNone(companion.window)

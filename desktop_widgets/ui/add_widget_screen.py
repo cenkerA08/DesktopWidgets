@@ -47,7 +47,7 @@ class AddWidgetScreen:
         choices = [('App folder', 'Your everyday apps and games', 'folder', t.accent, mgr.new_group_dialog),
                    ('System stats', 'Live CPU, RAM and GPU graphs', 'statsplus', t.accent, mgr.toggle_statsplus),
                    ('Notes', 'A space for your ideas', 'notes', t.accent, mgr.toggle_notes),
-                   ('Files', 'Keep useful files close', 'docs', t.accent, mgr.new_docs_dialog),
+                   ('Folder', 'See what is inside any folder', 'docs', t.accent, mgr.new_docs_dialog),
                    ('Media', 'Control what is playing', 'media', t.accent, mgr.toggle_media),
                    ('Folder stack', 'Flip through folders in one widget', 'stack', t.accent,
                     mgr.new_stack_dialog)]

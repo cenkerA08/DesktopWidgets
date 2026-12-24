@@ -205,7 +205,7 @@ def glyph(canvas, x, y, kind, color, size=16, tags=()):
                               font=(theme.ICON_FONT, -int(size)), anchor='center', tags=tags)
 
 
-_WIDGET_GLYPH = {'folder': 'folder', 'docs': 'document', 'notes': 'note',
+_WIDGET_GLYPH = {'folder': 'apps', 'docs': 'folder', 'notes': 'note',
                  'statsplus': 'stats', 'media': 'music', 'stack': 'stack'}
 
 

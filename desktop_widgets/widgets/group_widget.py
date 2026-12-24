@@ -12,7 +12,8 @@ import desktop_widgets.theme as _th
 from desktop_widgets.widgets.base_widget import BaseWidget
 from desktop_widgets.utils import get_icon, clear_icon_cache, clip, launch_app, ask_string, ask_confirm, resolve_lnk, resolve_url, allow_dnd_from_explorer, setup_wmdrop
 import desktop_widgets.config as config
-from desktop_widgets.ui.tiles import tile_photo, fit_label, icon_color
+from desktop_widgets.ui.tiles import tile_photo, fit_label, icon_color, TileMotion
+from desktop_widgets.services import running
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
@@ -85,8 +86,11 @@ class GroupWidget(BaseWidget):
         self._drag_over:  int | None = None
         self._drag_cross: bool = False   # True while dragging outside this widget
         self._last_collapse_ms: int = 0  # timestamp of last collapse toggle
+        self._motion = None
+        self._running_seen = running.version()
 
         super().__init__(mgr)
+        self._watch_running()
 
         # Drag-and-drop from Explorer
         if DND_OK:
@@ -172,6 +176,11 @@ class GroupWidget(BaseWidget):
             return
 
         # ── Tile layout ───────────────────────────────────
+        if self._motion is None:
+            self._motion = TileMotion(self, t.txt, t.txt3)
+        self._motion.colors = (t.txt3, t.txt)
+        self._motion.clear()
+        running.watch(a["path"] for a in apps)
         cols   = max(1, min(self.cols, (self.W - 2*_th.PAD) // _th.CELL_W))
         cell_w = _th.CELL_W
         cell_h = _th.CELL_H
@@ -189,16 +198,20 @@ class GroupWidget(BaseWidget):
             is_drag = (i == self._drag_idx)
             is_over = (i == self._drag_over and self._drag_idx is not None
                        and i != self._drag_idx)
-            state = ("drag" if is_drag else "target" if is_over
-                     else "hover" if is_hov else "idle")
+            state = ("drag" if is_drag else "target" if is_over else "idle")
+            lift = self._motion.lift(i) if state == "idle" else 0.0
+            is_running = running.is_running(app["path"])
 
+            tile_item = None
             if PIL_OK:
-                photo = tile_photo(self.cv, app, t, tile_w, tile_h, icon_sz,
-                                   TILE_PAD + 2 + icon_sz // 2, state, TILE_R,
-                                   tint=icon_color(app, t.accent), transparent=True)
+                def render(value, app=app, state=state, is_running=is_running):
+                    return tile_photo(self.cv, app, t, tile_w, tile_h, icon_sz,
+                                      TILE_PAD + 2 + icon_sz // 2, state, TILE_R,
+                                      transparent=True, lift=value, running=is_running)
+                photo = render(lift)
                 self._refs.append(photo)
-                self.cv.create_image(ax + TILE_GAP//2, ay + TILE_GAP//2,
-                                     image=photo, anchor="nw")
+                tile_item = self.cv.create_image(ax + TILE_GAP//2, ay + TILE_GAP//2,
+                                                 image=photo, anchor="nw")
             else:
                 self.cv.create_rectangle(ax+2, ay+2, ax+cell_w-2, ay+cell_h-2,
                     fill=t.hov if is_hov else t.btn,
@@ -206,15 +219,17 @@ class GroupWidget(BaseWidget):
 
             # Label: trimmed to the tile's real width, brighter on hover
             label_font = _th.TYPE["caption"]
-            self.cv.create_text(cx, ay + cell_h - 17,
+            label = self.cv.create_text(cx, ay + cell_h - 17,
                 text=fit_label(self.cv, app["name"], label_font, tile_w - 12),
-                font=label_font, fill=t.txt if is_hov else t.txt3,
+                font=label_font, fill=t.txt if (is_hov or lift > 0.5) else t.txt3,
                 anchor="center")
+            if tile_item is not None and state == "idle":
+                self._motion.bind(i, tile_item, label, render)
 
             p, n = app["path"], app["name"]
             self._spots.append({
                 "x1": ax, "y1": ay, "x2": ax+cell_w, "y2": ay+cell_h, "idx": i,
-                "dbl":   lambda pa=p: self.mgr.launch(pa),
+                "dbl":   lambda pa=p, ix=i: self._launch(ix, pa),
                 "right": lambda pa=p, na=n, ga=gid: self.mgr.app_ctx(pa, na, ga),
             })
 
@@ -226,6 +241,25 @@ class GroupWidget(BaseWidget):
                 self.cv.create_text(self.W//2, self.H-9,
                     text=f"Drop '{dname}' on another folder or the desktop",
                     font=_th.TYPE["caption"], fill=t.txt2, anchor="center")
+
+    def _launch(self, idx, path) -> None:
+        """Start an app; its tile bounces as feedback."""
+        if self._motion is not None:
+            self._motion.bounce(idx)
+        self.mgr.launch(path)
+
+    def _watch_running(self) -> None:
+        """Redraw when one of our apps opens or closes (checked off the UI thread)."""
+        try:
+            if not self.win.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        seen = running.version()
+        if seen != self._running_seen and not self._mode and not self._collapsed:
+            self._running_seen = seen
+            self.redraw()
+        self.win.after(2000, self._watch_running)
 
     def _draw_header(self, t) -> None:
         count = len(self.group["apps"])
@@ -322,6 +356,8 @@ class GroupWidget(BaseWidget):
 
         self._drag_idx = None; self._drag_over = None
         self._drag_cross = False; self._hov = None
+        if self._moved and self._motion is not None:
+            self._motion.springs.clear()        # tiles moved: no lift on a stale index
         self._mode = ""
         self.cv.config(cursor="arrow")
         self.cv.bind("<Double-Button-1>", self._dbl)
@@ -426,7 +462,7 @@ class GroupWidget(BaseWidget):
             return
         if self._hov is not None:
             self._hov = None
-            self.redraw()
+            self._set_hover(None)
         self.cv.config(cursor="arrow")
 
     def _on_hover_direct(self, e: tk.Event) -> None:
@@ -452,6 +488,13 @@ class GroupWidget(BaseWidget):
         idx = h.get("idx") if h and "idx" in h else None
         if idx != self._hov:
             self._hov = idx
+            self._set_hover(idx)
+
+    def _set_hover(self, idx) -> None:
+        """Lift the tile under the pointer smoothly (falls back to a redraw)."""
+        if self._motion is not None and self._motion.items:
+            self._motion.hover(idx)
+        else:
             self.redraw()
 
     # ── Rect for snapping ──────────────────────────────────
