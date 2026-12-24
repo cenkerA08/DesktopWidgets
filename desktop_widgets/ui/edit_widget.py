@@ -328,8 +328,8 @@ class EditWidget(Panel):
         name = ask_string(self.mgr.root, "Rename tab", "Tab name", initial=group["name"], theme=self.t)
         if name and name.strip():
             group["name"] = name.strip()
+            self.mgr._reshape(self.widget)          # the tabs may need another row
             config.save(self.mgr.data)
-            self.widget.redraw()
 
     def _metrics(self, body) -> None:
         """What Graphs shows; the first one gets the large graph."""

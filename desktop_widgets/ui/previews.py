@@ -264,7 +264,7 @@ _PAINTERS = {
     ("steam", "recent"): (_steam("recent"), .5), ("steam", "library"): (_steam("library"), .29),
     ("steam", "banner"): (_steam("banner"), .68),
     ("system", "rings"): (_rings, .72), ("system", "graphs"): (_graphs, .56),
-    ("notes", "small"): (_note(174, 174, ("Finish the dock", "Call the garage", "Game night", "Friday, 8 pm")), .72),
+    ("notes", "small"): (_note(174, 210, ("Finish the dock", "Call the garage", "Game night", "Friday, 8 pm")), .72),
     ("notes", "large"): (_note(360, 206, ("Weekend", "– clean up the desktop", "– call the garage about Tuesday",
                                           "– game night on Friday, 8 pm", "– book the train")), .72),
     ("files", "folder"): (_files("Downloads", [

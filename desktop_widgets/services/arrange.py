@@ -384,6 +384,20 @@ def crowded(plan: dict) -> bool:
     return any(_overlap(a, b, -2) for i, a in enumerate(boxes) for b in boxes[i + 1:])
 
 
+def _level(boxes: list[dict], spots: dict) -> None:
+    """Widgets next to each other whose tops are almost level: make them level."""
+    for b in boxes:
+        for other in boxes:
+            off = other["y"] - b["y"]
+            beside = min(abs(other["x"] - b["x"] - b["w"]), abs(b["x"] - other["x"] - other["w"])) <= 2 * GAP
+            if beside and 0 < abs(off) <= 6:
+                moved = dict(b, y=other["y"])
+                if not any(o is not b and _overlap(moved, o, GAP - 2) for o in boxes):
+                    b["y"] = other["y"]
+                    spots[b["key"]] = dict(spots[b["key"]], y=b["y"])
+                    break
+
+
 def plan_style(style: str, area: tuple, boxes: list[dict], k: float = 1.0) -> dict:
     """Positions for one monitor. boxes: [{key, x, y, w, h}] (widget sizes are kept).
     "refit" is "tidy" for widgets that became smaller: it also closes larger gaps."""
@@ -395,5 +409,6 @@ def plan_style(style: str, area: tuple, boxes: list[dict], k: float = 1.0) -> di
         spots = {"balanced": _balanced, "dashboard": _dashboard, "bottom": _bottom}[style](boxes, area)
     else:
         spots = _tidy(boxes, area, close=200 if style == "refit" else SNAP)
+        _level([dict(b, **spots[b["key"]]) for b in boxes], spots)
     return {key: {"x": _px(s["x"] * k), "y": _px(s["y"] * k), "rw": sizes[key][0], "rh": sizes[key][1]}
             for key, s in spots.items()}

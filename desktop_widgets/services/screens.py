@@ -53,14 +53,15 @@ def _dpi(monitor) -> int:
 
 def scale_for(width: int, height: int, dpi: int = 96) -> float:
     """How much larger everything is drawn on a monitor. Sizes are made for
-    1080p, so a widget takes up the same part of a 1440p (1.33) or 4K (2.0)
-    screen. Someone who set Windows itself to larger gets some of that too.
+    1080p. Monitors with more pixels are usually larger too, so half of the
+    difference: 1.17 on 1440p, 1.5 on 4K. Someone who set Windows itself to
+    larger gets that instead.
     In twelfths, so the gaps between widgets are always whole pixels."""
     fixed = os.environ.get("DESKTOPWIDGETS_SCALE")
     if fixed:
         return float(fixed)
     fit = min(width, height) / 1080
-    scale = max(fit, min(dpi / 96, fit * 1.25))
+    scale = max(1 + (fit - 1) / 2 if fit > 1 else fit, min(dpi / 96, fit * 1.25))
     return max(11, min(36, math.floor(scale * 12 + 0.5))) / 12
 
 

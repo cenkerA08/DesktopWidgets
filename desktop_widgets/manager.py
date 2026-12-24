@@ -10,7 +10,7 @@ import tkinter as tk
 import desktop_widgets.config as config
 import desktop_widgets.theme as th
 from desktop_widgets.services import arrange
-from desktop_widgets.services.screens import area_for, clamp, widget_scale, work_areas
+from desktop_widgets.services.screens import area_for, area_scale, clamp, widget_scale, work_areas
 from desktop_widgets.theme import MARGIN
 from desktop_widgets.utils import ask_string, ask_confirm, launch_app, create_desktop_shortcut
 from desktop_widgets.widgets.group_widget import GroupWidget
@@ -198,7 +198,11 @@ class Manager:
         if all(any(a[0] - 40 <= b["x"] < a[2] and a[1] - 40 <= b["y"] < a[3] for a in areas) for b in homes):
             tidy = self.data.pop("tidy_once", False)
             grown = {}
-            if self.data.pop("grow_once", False):   # widgets used to be 1:1 on every screen
+            grow = self.data.pop("grow_once", False)
+            if isinstance(grow, dict):
+                grown = {a: self.widget_scale(a) / ((2 * area_scale(a) - 1) * grow["size"])
+                         for a in areas if area_scale(a) > 1}
+            elif grow:                              # widgets used to be 1:1 on every screen
                 grown = {a: self.widget_scale(a) for a in areas if self.widget_scale(a) != 1}
             if grown:
                 self._regrow(grown)
@@ -277,7 +281,8 @@ class Manager:
             key = "statsplus" if kind == "system" else kind
             blk = self.data.setdefault(key, {})
             if kind == "notes":
-                blk["units"], blk["h"] = (1, th.UNIT) if look == "small" else (2, th.units_w(2))
+                blk["units"], blk["h"] = (1, NotesWidget.height_for(2)) if look == "small" else \
+                                         (2, NotesWidget.height_for(4))
             else:
                 blk["layout"] = look
             widget = getattr(self, f"{key}_win")

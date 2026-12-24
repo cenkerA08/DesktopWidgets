@@ -25,7 +25,27 @@ if TYPE_CHECKING:
 TAB_Y = 12          # the row of tabs
 TAB_H = 28
 TAB_PAD = 11        # space inside a tab, left and right
-ARROW_W = 22        # scroll arrows, only there when the tabs do not fit
+TAB_GAP = 2
+TAB_ROW = 32        # from one row of tabs to the next
+
+
+def split_rows(widths: list, room: float) -> list:
+    """[(first, end)] per row: as few rows as possible, and evenly filled, so
+    four tabs become two and two rather than three and one."""
+    def rows(limit):
+        out, start, x = [], 0, 0
+        for i, w in enumerate(widths):
+            if i > start and x + w > limit:
+                out.append((start, i))
+                start, x = i, 0
+            x += w + TAB_GAP
+        return out + [(start, len(widths))] if widths else []
+    best = rows(room)
+    for limit in sorted({sum(widths[a:b]) + TAB_GAP * (b - a - 1)
+                         for a in range(len(widths)) for b in range(a + 1, len(widths) + 1)}):
+        if limit >= max(widths) and limit <= room and len(rows(limit)) == len(best):
+            return rows(limit)
+    return best
 
 
 class StackWidget(GroupWidget):
@@ -37,6 +57,7 @@ class StackWidget(GroupWidget):
         self._tab_hov: int | None = None
         self._flip_token = None             # the running switch animation
         self._tab_centers: list = []
+        self._tabs, self._tabs_key = [], None
         self._indicator = None
         super().__init__(mgr, self.group)
         self.cv.bind("<MouseWheel>", self._wheel)
@@ -74,7 +95,7 @@ class StackWidget(GroupWidget):
 
     @property
     def body_top(self) -> int:
-        return TAB_Y + TAB_H + 10
+        return max([y for _x1, _x2, y, _name in self._tab_layout()], default=TAB_Y) + TAB_H + 10
 
     @property
     def _natural_h(self) -> int:
@@ -91,7 +112,7 @@ class StackWidget(GroupWidget):
         old = self.active_index
         if index == old:
             return
-        old_x = self._tab_centers[old] if old < len(self._tab_centers) else None
+        old_at = self._tab_centers[old] if old < len(self._tab_centers) else None
         old_group, old_offset = self.group, getattr(self, "_row_offset", 0)
         self.stack["active"] = index
         self._row_offset = 0
@@ -102,7 +123,7 @@ class StackWidget(GroupWidget):
         self._flip_token = None
         self.redraw()                        # one redraw; the animation only moves items
         if animate and motion.enabled():
-            self._play_flip(1 if index > old else -1, old_x, old_group, old_offset)
+            self._play_flip(1 if index > old else -1, old_at, old_group, old_offset)
 
     def flip(self, step: int) -> None:
         self.flip_to(self.active_index + step)
@@ -117,9 +138,9 @@ class StackWidget(GroupWidget):
         return [self.cv.create_image(x, top, image=photo, anchor="nw")
                 for x, photo in zip((0, self.W - side), self._mask_photos)]
 
-    def _play_flip(self, direction: int, old_x, old_group, old_offset) -> None:
+    def _play_flip(self, direction: int, old_at, old_group, old_offset) -> None:
         """Swipe between folders like pages: the old apps slide out one side
-        while the new ones slide in from the other; the tab underline follows."""
+        while the new ones slide in from the other; the pill behind the tab follows."""
         cv = self.cv
         t = self._theme()
         travel = self.W - PAD
@@ -131,16 +152,19 @@ class StackWidget(GroupWidget):
             cv.move(it, travel * direction, 0)
         masks = self._edge_masks()
         indicator = self._indicator
-        new_x = None
-        if indicator and cv.type(indicator) and old_x is not None:
-            new_x = self._tab_centers[self.active_index]
-            half = new_x - cv.coords(indicator)[0]
-            cv.move(indicator, old_x - new_x, 0)
+        label = f"tab{self.active_index}"
+        at = None                               # where the pill is on its way to the new tab
+        if indicator and cv.type(indicator) and old_at is not None:
+            new_at, at = self._tab_centers[self.active_index], old_at
+            cv.move(indicator, old_at[0] - new_at[0], old_at[1] - new_at[1])
+            cv.tag_raise("tab")                 # the pill passes behind the names
+            cv.itemconfigure(label, fill=t.txt2)
         token = object()
         self._flip_token = token
         moved = [0.0]
 
         def step(_t, e):
+            nonlocal at
             if self._flip_token is not token:
                 return                          # a newer flip or redraw took over
             delta = -travel * direction * e - moved[0]
@@ -148,9 +172,12 @@ class StackWidget(GroupWidget):
             for it in new_items + old_items:
                 if cv.type(it):
                     cv.move(it, delta, 0)
-            if new_x is not None and cv.type(indicator):
-                x = old_x + (new_x - old_x) * e
-                cv.move(indicator, x - (cv.coords(indicator)[0] + half), 0)
+            if at is not None and cv.type(indicator):
+                to = [a + (b - a) * e for a, b in zip(old_at, new_at)]
+                cv.move(indicator, to[0] - at[0], to[1] - at[1])
+                at = to
+                if e > 0.7:                     # nearly there: dark on the pill
+                    cv.itemconfigure(label, fill=t.bg)
 
         def done():
             for it in old_items + masks:
@@ -170,57 +197,52 @@ class StackWidget(GroupWidget):
     # ── Tabs ───────────────────────────────────────────────
 
     def _draw_top(self, t) -> None:
-        tabs, overflow, (left, right) = self._tab_layout()
-        self._tab_centers = [(x1 + x2) / 2 for x1, x2, _name in tabs]
-        self._tabs_end = tabs[-1][1] if tabs else 0
-        y1, y2, cy = TAB_Y, TAB_Y + TAB_H, TAB_Y + TAB_H // 2
+        tabs = self._tab_layout()
+        self._tab_centers = [((x1 + x2) / 2, y) for x1, x2, y, _name in tabs]
+        self._tabs_end = max([x2 for _x1, x2, y, _name in tabs if y == TAB_Y], default=0)
         font, active = _th.TYPE["strong"], self.active_index
         self._indicator = None
-        for i, (x1, x2, name) in enumerate(tabs):
-            if x1 < left - 1 or x2 > right + 1:
-                continue
+        for i, (x1, x2, y1, name) in enumerate(tabs):
+            y2 = y1 + TAB_H
             if i == active:                         # the one that is open: a filled pill
                 self._indicator = rounded_rect(self.cv, x1, y1, x2, y2, TAB_H // 2, fill=t.txt)
             elif i == self._tab_hov:
                 rounded_rect(self.cv, x1, y1, x2, y2, TAB_H // 2, fill=_th.mix(t.bg, t.txt, 0.14))
-            self.cv.create_text((x1 + x2) // 2, cy, text=name, font=font,
+            self.cv.create_text((x1 + x2) // 2, y1 + TAB_H // 2, text=name, font=font, tags=("tab", f"tab{i}"),
                                 fill=t.bg if i == active else t.txt if i == self._tab_hov else t.txt2)
             self._spots.append({"x1": x1, "y1": y1, "x2": x2, "y2": y2, "tab": i,
                                 "click": lambda k=i: self.flip_to(k),
                                 "right": lambda: self.mgr.widget_menu(self)})
-        if overflow:
-            for side, x, step in (("chevron_left", left - ARROW_W // 2 - 2, -1),
-                                  ("chevron_right", right + ARROW_W // 2 + 2, 1)):
-                self.cv.create_text(x, cy, text=_th.ICON[side], fill=t.txt2, font=(_th.ICON_FONT, -11))
-                self._spots.append({"x1": x - ARROW_W // 2, "y1": y1, "x2": x + ARROW_W // 2,
-                                    "y2": y2, "click": lambda s=step: self.flip(s)})
 
     def _tools_fit(self) -> bool:
         return self._tabs_end < self.W - 74
 
-    def _tab_layout(self):
-        """[(x1, x2, name)] for every tab in canvas coordinates, after scrolling
-        so the active tab is visible; plus whether arrows are needed."""
-        font = tk.Font(self.cv, _th.TYPE["strong"])
-        groups = self._groups()
-        names = [font.measure(g["name"]) for g in groups]
-        left, right = PAD - 4, self.W - PAD + 4
-        # A little less space inside the tabs is better than having to scroll them.
-        spare = (right - left - sum(names) - 2 * (len(names) - 1)) // (2 * max(1, len(names)))
-        overflow = spare < 6
-        widths = [w + 2 * (TAB_PAD if overflow else min(TAB_PAD, spare)) for w in names]
-        if overflow:
-            left, right = left + ARROW_W, right - ARROW_W
-        xs, x = [], 0
-        for w in widths:
-            xs.append((x, x + w))
-            x += w + 2
-        offset = 0
-        if overflow and xs:
-            a1, a2 = xs[self.active_index]
-            offset = max(0, min(a1 - (right - left - (a2 - a1)) // 2, x - 2 - (right - left)))
-        return [(left + a - offset, left + b - offset, g["name"])
-                for (a, b), g in zip(xs, groups)], overflow, (left, right)
+    def _tab_layout(self) -> list:
+        """[(x1, x2, y, name)] of every tab. All of them are always visible: what
+        does not fit next to each other goes on another row."""
+        left, room = PAD - 4, self._natural_w - 2 * (PAD - 4)
+        names = tuple(g["name"] for g in self._groups())
+        key = (names, room, self.k)
+        if self._tabs_key == key:
+            return self._tabs
+        font = tk.Font(self.mgr.root, _th.TYPE["strong"], self.k)
+        shown = []
+        for name in names:
+            while len(name) > 1 and font.measure(name) > room - 2 * TAB_PAD:
+                name = name[:-2].rstrip(".… ") + "…"
+            shown.append((name, font.measure(name)))
+        # A little less space inside the tabs is better than a second row.
+        spare = (room - sum(w for _n, w in shown) - TAB_GAP * (len(shown) - 1)) // (2 * max(1, len(shown)))
+        pad = max(7, min(TAB_PAD, spare)) if spare >= 7 else TAB_PAD
+        widths = [w + 2 * pad for _n, w in shown]
+        self._tabs = []
+        for row, (a, b) in enumerate(split_rows(widths, room)):
+            x = left
+            for (name, _w), width in zip(shown[a:b], widths[a:b]):
+                self._tabs.append((x, x + width, TAB_Y + row * TAB_ROW, name))
+                x += width + TAB_GAP
+        self._tabs_key = key
+        return self._tabs
 
     # ── Pointer ────────────────────────────────────────────
 
