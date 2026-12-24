@@ -163,6 +163,14 @@ def glide(win, x: int, y: int, ms: int = 200, done=None) -> None:
     animate(win, ms, step, finish, ease=ease_out)
 
 
+def _alpha(win, value: float) -> None:
+    """Set a window's opacity, and its drop shadow's with it."""
+    win.attributes("-alpha", value)
+    shadow = getattr(win, "_dw_shadow", None)
+    if shadow is not None:
+        shadow.set_opacity(value)
+
+
 def appear(win, rise: int = 0, ms: int = 200, alpha: float = 1.0) -> None:
     """Fade a window in. Call before the window is first drawn: it starts fully
     invisible, so there is no flash. (rise is accepted for old callers; moving
@@ -172,7 +180,7 @@ def appear(win, rise: int = 0, ms: int = 200, alpha: float = 1.0) -> None:
     win._motion_shown = True
     if not enabled():
         return
-    win.attributes("-alpha", 0.0)
+    _alpha(win, 0.0)
 
     def start():
         # Let the window finish building and painting while it is still invisible;
@@ -181,8 +189,8 @@ def appear(win, rise: int = 0, ms: int = 200, alpha: float = 1.0) -> None:
             win.update_idletasks()
         except tk.TclError:
             return
-        animate(win, ms, lambda t, e: win.attributes("-alpha", alpha * e),
-                lambda: win.attributes("-alpha", alpha))
+        animate(win, ms, lambda t, e: _alpha(win, alpha * e),
+                lambda: _alpha(win, alpha))
     win.after(FRAME_MS, start)
 
 
@@ -214,7 +222,7 @@ def vanish(win, then=None, drop: int = 0, ms: int = 150) -> None:
         win.grab_release()
     except tk.TclError:
         pass
-    animate(win, ms, lambda t, e: win.attributes("-alpha", begin * (1 - e)), finish,
+    animate(win, ms, lambda t, e: _alpha(win, begin * (1 - e)), finish,
             ease=lambda t: t * t)               # accelerate away, like Windows
 
 

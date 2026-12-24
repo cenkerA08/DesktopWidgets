@@ -69,13 +69,13 @@ def _default() -> dict:
         },
         "steam": {
             "enabled":  False,
-            "x": 140, "y": 140, "rows": 2,
+            "x": 140, "y": 140, "rows": 1,
             "collapsed": False,
             "theme_override": None,
         },
-        "corner_radius": 8,
+        "corner_radius": 14,
         "theme_preset": "Dark",
-        "design_revision": 2,
+        "design_revision": 3,
         "resize_enabled": True,
         "tray_corner": "bottom_right",
     }
@@ -112,6 +112,11 @@ def _migrate(d: dict) -> dict:
         if d.get("icon_size") == 52:
             d["icon_size"] = 48
         d["design_revision"] = 2
+    if d.get("design_revision", 1) < 3:
+        # Soft solid cards (1.1.3): rounder by default; a chosen style stays.
+        if d.get("corner_radius", 8) == 8:
+            d["corner_radius"] = 14
+        d["design_revision"] = 3
     # Apps dropped from Explorer were saved with forward slashes, which
     # broke their icons. Normalise them once on load.
     from desktop_widgets.services.apps import normalize_path

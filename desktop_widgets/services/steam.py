@@ -143,7 +143,7 @@ def art(appid: str, steam: str | None = None) -> dict:
     base = os.path.join(steam, "appcache", "librarycache")
     wanted = {"library_600x900.jpg": "portrait", "library_capsule.jpg": "portrait",
               "library_header.jpg": "header", "header.jpg": "header",
-              "library_hero_blur.jpg": "hero_blur", "library_hero.jpg": "hero"}
+              "library_hero_blur.jpg": "hero_blur", "library_hero.jpg": "hero", "logo.png": "logo"}
     folder = os.path.join(base, appid)
     for root, _dirs, files in os.walk(folder):
         for name in files:

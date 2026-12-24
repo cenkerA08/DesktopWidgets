@@ -1164,6 +1164,10 @@ class Manager:
         for w in self.all_widgets():
             try: push_desktop(w.win.winfo_id())
             except: pass
+        for w in self.all_widgets():             # shadows below every widget
+            shadow = getattr(w, "_shadow", None)
+            if shadow is not None:
+                shadow.lower()
 
     # ── Context menus ──────────────────────────────────────
 

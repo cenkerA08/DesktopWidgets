@@ -283,7 +283,7 @@ class SettingsScreen:
             config.save(self.mgr.data)
             self.mgr.apply_theme()
             self._rebuild()
-        choices(p, [("Square", "", 0), ("Subtle", "", 4), ("Default", "", 8), ("Round", "", 14)],
+        choices(p, [("Square", "", 0), ("Subtle", "", 6), ("Default", "", 14), ("Round", "", 20)],
                 config.get_corner_radius(self.mgr.data), set_corners, width=136, height=40)
         self._divider(p, t)
         self._caption(p, t, "Icon size")

@@ -25,11 +25,12 @@ if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
 W_FIXED = 380
-SIDE = 22                        # left/right margin of the cover rows
-RECENT_W, RECENT_H = 104, 156    # big covers (2:3, like Steam's library)
+SIDE = 18                        # left/right margin of the cover rows
+HERO_H = 164                     # "Continue playing" banner
 LIB_COLS, LIB_GAP = 4, 10
 LIB_W = (W_FIXED - 2 * SIDE - (LIB_COLS - 1) * LIB_GAP) // LIB_COLS
-LIB_H = round(LIB_W * 1.5)
+LIB_H = round(LIB_W * 1.5)       # covers are 2:3, like Steam's library
+RECENT_CAPTION = 20              # "Yesterday" under the recent covers
 LABEL_H = 30                     # "Recently played" / "Library"
 PAD_SHADOW = 8                   # room around a cover for its shadow and the hover lift
 WATCH_MS = 10_000                # how often Steam's files are checked for changes
@@ -135,6 +136,106 @@ def cover_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
     return photo
 
 
+def _font(name, size):
+    from PIL import ImageFont
+    for candidate in (name, "segoeui.ttf"):
+        try:
+            return ImageFont.truetype(candidate, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def hero_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
+    """The "Continue playing" banner: the game's wide artwork, its logo, when you
+    played and your hours over a soft dark fade, and a round Play button.
+    lift (hover) zooms the art in a touch and brightens the button."""
+    from desktop_widgets.theme import mix, on_color
+    lift = round(max(0.0, min(1.0, lift)), 2)
+    key = ("hero", id(master._root()), game["appid"], w, h, theme.accent, theme.bg, lift)
+    if key in _covers:
+        return _covers[key]
+    size = (w * S, h * S)
+    found = steam.art(game["appid"])
+    art = None
+    for kind in ("hero", "header", "hero_blur", "portrait"):
+        if kind in found:
+            art = _load(found[kind], (size[0] * 2, size[1] * 2))
+            if art is not None:
+                break
+    zoom = 1 + 0.04 * lift
+    zw, zh = round(size[0] * zoom), round(size[1] * zoom)
+    if art is not None:
+        art = ImageOps.fit(art, (zw, zh), method=Image.Resampling.LANCZOS, centering=(0.5, 0.35))
+        art = art.crop(((zw - size[0]) // 2, (zh - size[1]) // 2,
+                        (zw - size[0]) // 2 + size[0], (zh - size[1]) // 2 + size[1]))
+    else:
+        art = Image.new("RGB", size, theme.btn)
+    image = art.convert("RGBA")
+    # A soft fade to dark at the bottom (and a little on the left) keeps text readable.
+    fade = Image.new("L", (1, 256))
+    for y in range(256):
+        fade.putpixel((0, y), round(215 * max(0.0, (y / 255 - 0.3) / 0.7) ** 1.4))
+    shade = Image.new("RGBA", size, (8, 10, 16, 255))
+    shade.putalpha(fade.resize(size))
+    image.alpha_composite(shade)
+    side = Image.new("L", (256, 1))
+    for x in range(256):
+        side.putpixel((x, 0), round(110 * max(0.0, 1 - x / 150)))
+    shade = Image.new("RGBA", size, (8, 10, 16, 255))
+    shade.putalpha(side.resize(size))
+    image.alpha_composite(shade)
+    d = ImageDraw.Draw(image)
+    pad = 16 * S
+    # The game's own logo when Steam has it, else its name.
+    logo_bottom = size[1] - 34 * S
+    logo = None
+    if "logo" in found:
+        try:
+            with Image.open(found["logo"]) as source:
+                logo = source.convert("RGBA")
+        except Exception:
+            logo = None
+    if logo is not None and logo.getbbox():
+        logo = logo.crop(logo.getbbox())
+        logo = ImageOps.contain(logo, (round(size[0] * 0.5), round(size[1] * 0.36)),
+                                method=Image.Resampling.LANCZOS)
+        glow = Image.new("RGBA", size)
+        glow.alpha_composite(logo, (pad, logo_bottom - logo.height))
+        shadow = glow.getchannel("A").filter(ImageFilter.GaussianBlur(4 * S)).point(lambda v: v * 0.6)
+        dark = Image.new("RGBA", size, (0, 0, 0, 255))
+        dark.putalpha(shadow)
+        image.alpha_composite(dark)
+        image.alpha_composite(glow)
+    else:
+        d.text((pad, logo_bottom), game["name"], font=_font("seguisb.ttf", 17 * S),
+               fill=(255, 255, 255, 255), anchor="ls")
+    d.text((pad, size[1] - 16 * S), steam.played_label(game) or "Ready to play",
+           font=_font("segoeui.ttf", 10 * S), fill=(235, 238, 245, 215), anchor="ls")
+    # Play button
+    r = 20 * S
+    cx, cy = size[0] - 34 * S, size[1] - 32 * S
+    accent = mix(theme.accent, "#ffffff", 0.18 * lift)
+    d.ellipse((cx - r - 3 * S, cy - r + 1 * S, cx + r + 3 * S, cy + r + 5 * S), fill=(0, 0, 0, 70))
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=accent)
+    tri = 7 * S
+    d.polygon([(cx - tri * 0.7, cy - tri), (cx - tri * 0.7, cy + tri), (cx + tri, cy)], fill=on_color(theme.accent))
+    # Rounded card with a hairline edge
+    mask = Image.new("L", size)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=10 * S, fill=255)
+    image.putalpha(mask)
+    edge = Image.new("RGBA", size)
+    ImageDraw.Draw(edge).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=10 * S,
+                                           outline=(255, 255, 255, 40), width=S)
+    image.alpha_composite(edge)
+    image = image.resize((w, h), Image.Resampling.LANCZOS)
+    photo = ImageTk.PhotoImage(image, master=master._root())
+    if len(_covers) > 600:
+        _covers.clear()
+    _covers[key] = photo
+    return photo
+
+
 class SteamWidget(BaseWidget):
     MIN_W = MAX_W = W_FIXED
     MIN_H = HDR_H + 120
@@ -173,7 +274,7 @@ class SteamWidget(BaseWidget):
 
     @property
     def recent(self) -> list[dict]:
-        return steam.recently_played(self._games, 3)
+        return steam.recently_played(self._games, 5)
 
     @property
     def library(self) -> list[dict]:
@@ -198,17 +299,31 @@ class SteamWidget(BaseWidget):
 
     @property
     def rows(self) -> int:
-        return max(1, min(6, self._home_block().get("rows", 2)))
+        return max(1, min(6, self._home_block().get("rows", 1)))
+
+    @property
+    def hero_game(self):
+        recent = self.recent
+        return recent[0] if recent else None
+
+    @property
+    def more_recent(self) -> list[dict]:
+        return steam.recently_played(self._games, 5)[1:]
 
     @property
     def _recent_top(self) -> int:
-        return HDR_H + LABEL_H
+        top = HDR_H + 2
+        if self.hero_game:
+            top += HERO_H + 6
+        return top + LABEL_H
 
     @property
     def _library_top(self) -> int:
-        top = HDR_H
-        if self.recent:
-            top = self._recent_top + RECENT_H + 30
+        top = self._recent_top
+        if self.more_recent:
+            top += LIB_H + RECENT_CAPTION + 6
+        else:
+            top -= LABEL_H
         return top + LABEL_H
 
     @property
@@ -253,19 +368,31 @@ class SteamWidget(BaseWidget):
         self._motion.clear()
         caption = TYPE["caption"]
 
-        recent = self.recent
-        if recent:
-            self.cv.create_text(SIDE, HDR_H + LABEL_H // 2 - 4, text="Recently played", anchor="w",
+        hero = self.hero_game
+        if hero:
+            hx, hy, hw = SIDE - 4, HDR_H + 2, W_FIXED - 2 * (SIDE - 4)
+            def render_hero(value, game=hero):
+                return hero_photo(self.cv, game, hw, HERO_H, t, value)
+            item = self.cv.create_image(hx, hy, image=render_hero(self._motion.lift("hero")), anchor="nw")
+            self._motion.bind("hero", item, None, render_hero)
+            self._spots.append({"x1": hx, "y1": hy, "x2": hx + hw, "y2": hy + HERO_H, "key": "hero", "game": hero})
+            # The round Play button starts the game with one click.
+            self._play_spot = (hx + hw - 34 - 22, hy + HERO_H - 32 - 22, hx + hw - 34 + 22, hy + HERO_H - 32 + 22, hero)
+        else:
+            self._play_spot = None
+        more = self.more_recent
+        if more:
+            top = self._recent_top
+            self.cv.create_text(SIDE, top - LABEL_H // 2 + 2, text="Recently played", anchor="w",
                                 fill=t.txt2, font=caption)
-            gap = (W_FIXED - 2 * SIDE - 3 * RECENT_W) // 2
-            for i, game in enumerate(recent):
-                x = SIDE + i * (RECENT_W + gap)
-                self._cover(f"r{i}", game, x, self._recent_top, RECENT_W, RECENT_H, t)
-                self.cv.create_text(x + RECENT_W // 2, self._recent_top + RECENT_H + 14,
-                                    text=steam.played_label(game), fill=t.txt3, font=caption)
+            for i, game in enumerate(more):
+                x = SIDE + i * (LIB_W + LIB_GAP)
+                self._cover(f"r{i}", game, x, top, LIB_W, LIB_H, t)
+                label = steam.played_label(game).split(" · ")[0]
+                self.cv.create_text(x + LIB_W // 2, top + LIB_H + 11, text=label, fill=t.txt3, font=caption)
 
         top = self._library_top
-        self.cv.create_text(SIDE, top - LABEL_H // 2 - 4, text="Library", anchor="w", fill=t.txt2, font=caption)
+        self.cv.create_text(SIDE, top - LABEL_H // 2 + 2, text="Library", anchor="w", fill=t.txt2, font=caption)
         library = self.library
         total_rows = -(-len(library) // LIB_COLS)
         self._lib_offset = max(0, min(self._lib_offset, total_rows - self.rows))
@@ -276,8 +403,8 @@ class SteamWidget(BaseWidget):
             y = top + row * (LIB_H + LIB_GAP)
             self._cover(f"l{start + n}", game, x, y, LIB_W, LIB_H, t)
         if total_rows > self.rows:
-            shown = f"{self._lib_offset + 1}–{min(total_rows, self._lib_offset + self.rows)} of {total_rows} rows"
-            self.cv.create_text(W_FIXED - SIDE, top - LABEL_H // 2 - 4, text=f"Scroll · {shown}",
+            more = "Scroll for more" if self._lib_offset == 0 else f"Row {self._lib_offset + 1} of {total_rows}"
+            self.cv.create_text(W_FIXED - SIDE, top - LABEL_H // 2 + 2, text=more,
                                 anchor="e", fill=t.txt3, font=caption)
 
     def _cover(self, key, game, x, y, w, h, t) -> None:
@@ -321,6 +448,19 @@ class SteamWidget(BaseWidget):
         if self._lib_offset != before and self._motion is not None:
             self._motion.springs.clear()
         return "break"
+
+    def _on_press_extra(self, e) -> None:
+        spot = getattr(self, "_play_spot", None)
+        self._pending_play = None
+        if spot and spot[0] <= e.x <= spot[2] and spot[1] <= e.y <= spot[3] and not self._collapsed:
+            self._pending_play = spot[4]
+            self._mode = ""                       # a click on Play, not a drag
+
+    def _on_release_extra(self, e) -> None:
+        game = getattr(self, "_pending_play", None)
+        self._pending_play = None
+        if game is not None and not self._moved:
+            self.play(game, "hero")
 
     def _dbl(self, e) -> None:
         spot = self._hit(e.x, e.y)

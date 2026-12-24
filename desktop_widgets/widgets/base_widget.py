@@ -100,6 +100,15 @@ class BaseWidget:
         self.win.geometry(f"{self.W}x{self.H}+{x}+{y}")
         self.cv.config(width=self.W, height=self.H)
         self.redraw()
+        if getattr(self, "_shadow", None) is None:
+            try:
+                from desktop_widgets.ui.shadow import WidgetShadow
+                self._shadow = WidgetShadow(self)
+                self.win._dw_shadow = self._shadow       # motion fades it along
+                self.win.after(450, self._shadow.lower)  # below the widget once it is pushed down
+            except Exception as exc:                     # a shadow must never stop a widget
+                print(f"[shadow] {exc}")
+                self._shadow = None
         motion.appear(self.win)                  # first placement only
 
     def redraw(self) -> None:
@@ -111,7 +120,7 @@ class BaseWidget:
 
         # One flat card whose outside is exactly the transparent key colour,
         # so the corners stay clean on any wallpaper.
-        card(self.cv, 0, 0, self.W, self.H, r, t.bg, t.border, accent=t.accent, header=HDR_H)
+        card(self.cv, 0, 0, self.W, self.H, r, t.bg, t.border)
 
         # Collapse chevron
         self.cv.create_rectangle(0, 0, HDR_H, HDR_H,

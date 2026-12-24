@@ -58,31 +58,17 @@ def rounded_image(w, h, radius, fill, outline='', border=1, corners='all', hard=
 
 
 def card_image(w, h, r, fill, outline, accent=None, header=0):
-    """The widget surface (Windows 11 "Mica"-like): a hairline border, a faint
-    tint of the accent over the header that fades out exactly where the header
-    ends (bodies drawn as images then meet it seamlessly), a 1 px light edge
-    along the top for depth and a whisper of shade along the bottom."""
-    image = rounded_image(w, h, r, fill, outline)
-    if accent and header:
-        base = ImageColor.getrgb(fill)
-        dark = sum(base) < 384
-        tint = Image.new('RGBA', image.size, _mix_rgb(_mix_rgb(base, ImageColor.getrgb(accent), 0.16 if dark else 0.11),
-                                                      (255, 255, 255), 0.03 if dark else 0.0) + (255,))
-        ramp = Image.new('L', (1, max(1, int(header))))
-        for yy in range(ramp.height):
-            ramp.putpixel((0, yy), round(255 * (1 - yy / ramp.height) ** 1.25))
-        alpha = Image.new('L', image.size)
-        alpha.paste(ramp.resize((image.width, ramp.height)), (0, 0))
-        from PIL import ImageChops
-        alpha = ImageChops.multiply(alpha, image.getchannel('A').point(lambda a: 255 if a == 255 else 0))
-        tint.putalpha(alpha)
-        image.alpha_composite(tint)
-        d = ImageDraw.Draw(image)
-        inset = max(2, int(r * 0.8))
-        light = _mix_rgb(base, (255, 255, 255), 0.10 if dark else 0.7)
-        d.line((inset, 1, image.width - 1 - inset, 1), fill=light + (255,))
-        shade = _mix_rgb(base, (0, 0, 0), 0.10 if dark else 0.04)
-        d.line((inset, image.height - 2, image.width - 1 - inset, image.height - 2), fill=shade + (255,))
+    """The widget surface, "soft solid": one calm colour, a border so soft it is
+    barely there, and a faint light edge along the top for depth. (The soft
+    drop shadow is its own window, see ui/shadow.py.)"""
+    base = ImageColor.getrgb(fill)
+    dark = sum(base) < 384
+    soft = '#%02x%02x%02x' % _mix_rgb(base, ImageColor.getrgb(outline), 0.5) if outline else outline
+    image = rounded_image(w, h, r, fill, soft)
+    d = ImageDraw.Draw(image)
+    inset = max(2, int(r * 0.9))
+    light = _mix_rgb(base, (255, 255, 255), 0.06 if dark else 0.6)
+    d.line((inset, 1, image.width - 1 - inset, 1), fill=light + (255,))
     return image
 
 
@@ -93,10 +79,10 @@ def _mix_rgb(a, b, amount):
 def card(canvas, x, y, w, h, r, fill, outline, band_fill=None, band_h=0, glow=None, accent=None, header=0):
     """A widget's outer card as one keyed-out image (see card_image)."""
     cache = canvas.__dict__.setdefault('_card_cache', {})
-    key = (int(w), int(h), r, fill, outline, accent, header)
+    key = (int(w), int(h), r, fill, outline)
     if key not in cache:
         cache.clear()           # one live card per canvas
-        cache[key] = ImageTk.PhotoImage(key_out(card_image(w, h, r, fill, outline, accent, header)), master=canvas)
+        cache[key] = ImageTk.PhotoImage(key_out(card_image(w, h, r, fill, outline)), master=canvas)
     return canvas.create_image(x, y, image=cache[key], anchor='nw')
 
 
