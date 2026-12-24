@@ -41,6 +41,22 @@ class SteamLibraryTests(unittest.TestCase):
         self.assertEqual(steam.played_label({'last_played': now - 3 * 86400, 'minutes': 40}, now),
                          '3 days ago · 40 min')
 
+    def test_auto_arrange_includes_the_steam_widget(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from desktop_widgets.manager import Manager
+        class Widget:
+            def rect(self):
+                return (100, 100, 380, 500)
+        steam_widget = Widget()
+        mgr = SimpleNamespace(wins={}, stack_wins={}, docs_wins={}, statsplus_win=None, media_win=None,
+                              notes_win=None, steam_win=steam_widget, root=None,
+                              data={'steam': {'enabled': True}})
+        with patch('desktop_widgets.services.screens.area_for', return_value=(0, 0, 1920, 1040)):
+            blocks, by_area = Manager._arrange_inputs(mgr)
+        self.assertIs(blocks[steam_widget], mgr.data['steam'])
+        self.assertIn(steam_widget, by_area[(0, 0, 1920, 1040)])
+
     def test_launch_url(self):
         self.assertEqual(steam.launch_url('440'), 'steam://rungameid/440')
 

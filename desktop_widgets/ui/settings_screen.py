@@ -394,8 +394,9 @@ class SettingsScreen:
             p = self._section(page, t, "System stats")
             self._statsplus_row(p, t, sw, sh)
 
-        if self.mgr.notes_win or self.mgr.media_win:
-            p = self._section(page, t, "Notes and media")
+        steam_win = getattr(self.mgr, "steam_win", None)
+        if self.mgr.notes_win or self.mgr.media_win or steam_win:
+            p = self._section(page, t, "Notes, media and Steam")
             if self.mgr.notes_win:
                 self._simple_widget_row(p, t, "Notes",
                                         lambda: (self.close(), self.mgr.remove_notes()),
@@ -404,9 +405,13 @@ class SettingsScreen:
                 self._simple_widget_row(p, t, "Now playing",
                                         lambda: (self.close(), self.mgr.remove_media()),
                                         kind="media", detail="Controls the music or video that is playing")
+            if steam_win:
+                self._simple_widget_row(p, t, "Steam",
+                                        lambda: (self.close(), self.mgr.remove_steam()),
+                                        kind="steam", detail="Your recent games and installed library")
 
         if self.mgr.docs_wins:
-            p = self._section(page, t, "File folders")
+            p = self._section(page, t, "Files")
             for blk in self.mgr.data.get("docs_widgets", []):
                 if blk["id"] in self.mgr.docs_wins:
                     self._docs_row(p, t, blk, sw, sh)

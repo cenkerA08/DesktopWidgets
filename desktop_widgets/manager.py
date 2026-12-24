@@ -135,7 +135,7 @@ class Manager:
     def uses_wallpaper_theme(self) -> bool:
         blocks = (self.data.get("groups", []) + self.data.get("stacks", []) +
                   self.data.get("docs_widgets", []) +
-                  [self.data.get(k, {}) for k in ("statsplus", "notes", "media")])
+                  [self.data.get(k, {}) for k in ("statsplus", "notes", "media", "steam")])
         return (self.data.get("theme_preset") == "Wallpaper" or
                 any((b.get("theme_override") or {}).get("__preset__") == "Wallpaper" for b in blocks))
 
@@ -842,7 +842,7 @@ class Manager:
             blocks[sw] = sw.stack
         for dw in self.docs_wins.values():
             blocks[dw] = dw._blk
-        for key in ("statsplus", "notes", "media"):
+        for key in ("statsplus", "notes", "media", "steam"):
             widget = getattr(self, f"{key}_win")
             if widget:
                 blocks[widget] = self.data[key]
@@ -886,7 +886,7 @@ class Manager:
             blocks[sw] = sw.stack
         for dw in self.docs_wins.values():
             blocks[dw] = dw._blk
-        for key in ("statsplus", "media", "notes"):
+        for key in ("statsplus", "media", "notes", "steam"):
             widget = getattr(self, f"{key}_win")
             if widget:
                 blocks[widget] = self.data[key]
