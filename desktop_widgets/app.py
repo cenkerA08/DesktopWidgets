@@ -180,7 +180,14 @@ def main() -> None:
             if app.root.grab_current() is not None:      # wait for welcome / what's new
                 app.root.after(2000, _celebrate)
                 return
-            shown = maybe_celebrate(app, force="--fireworks" in sys.argv)
+            before = app.data.get("celebrations", {}).get("new_year")
+            if "--fireworks" in sys.argv:
+                maybe_celebrate(app, force=True)
+            # Checks now and then every minute: New Year's Eve 6 pm is noticed
+            # even when the app was already running.
+            from desktop_widgets.ui.celebration import watch
+            watch(app, busy=lambda: app.root.grab_current() is not None)
+            shown = app.data.get("celebrations", {}).get("new_year") != before
             app.root.after(12000 if shown else 800, _offer_mascot)
         app.root.after(1500, _celebrate)
 

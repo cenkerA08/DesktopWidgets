@@ -93,9 +93,13 @@ class LayeredWindow:
         if x is not None:
             self.x, self.y = x, y
         w, h = image.size
-        self._ensure_bitmap(w, h)
         # Windows wants premultiplied BGRA.
-        data = image.convert("RGBa").tobytes("raw", "BGRa")
+        self.show_bytes(image.convert("RGBa").tobytes("raw", "BGRa"), w, h, opacity)
+
+    def show_bytes(self, data: bytes, w: int, h: int, opacity: int = 255):
+        """Like show(), for a frame that is already premultiplied BGRA (e.g. made
+        on a background thread)."""
+        self._ensure_bitmap(w, h)
         ctypes.memmove(self._bits, data, len(data))
         if not self._shown:
             self.win.deiconify()
