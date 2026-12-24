@@ -32,15 +32,27 @@ class NewYearTests(unittest.TestCase):
 
     def test_fireworks_animate_and_close(self):
         root = tk.Tk(); root.withdraw()
+        shown = []
+
+        class Window:                     # capture frames instead of covering the screen
+            def __init__(self, root, *a, **k):
+                self.win = tk.Toplevel(root); self.win.withdraw()
+            def show(self, image, x=None, y=None, opacity=255):
+                shown.append((image.size, opacity))
+            def destroy(self):
+                self.win.destroy()
         try:
-            show = celebration.Fireworks(SimpleNamespace(root=root, data={}), 2027)
-            for _ in range(80):                 # ~1.3 s of frames: rockets launch and burst
-                show._tick()
-            self.assertTrue(show.sparks or show.rockets)
-            show.close()
-            for _ in range(15):
-                root.update(); root.after(20)
+            with patch('desktop_widgets.ui.layered.LayeredWindow', Window),                  patch('desktop_widgets.services.screens.area_for', return_value=(0, 0, 1280, 720)),                  patch('desktop_widgets.ui.motion.enabled', return_value=True):
+                show = celebration.Fireworks(SimpleNamespace(root=root, data={}), 2027)
+                for _ in range(60):             # ~2 s of frames: rockets launch and burst
+                    show._tick()
+                self.assertTrue(show.sparks or show.rockets)
+                self.assertEqual(shown[-1][0], (1280, 720))     # full screen, no backdrop window
+                show.close()
+                for _ in range(15):
+                    show._tick()
             self.assertFalse(show.win.winfo_exists())
+            self.assertIn('thank you for using DesktopWidgets', celebration.MESSAGE)
         finally:
             root.destroy()
             gc.collect()   # free Tk on the main thread
