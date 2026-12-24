@@ -52,6 +52,15 @@ class MotionTests(unittest.TestCase):
         self.assertFalse(win.winfo_exists())
         self.assertEqual(done, [True])
 
+    def test_animation_follows_the_clock_not_the_frame_count(self):
+        seen, done = [], []
+        motion.animate(self.root, 100, lambda t, e: seen.append(t), lambda: done.append(True))
+        time.sleep(0.12)                         # one very slow frame...
+        self.pump(60)
+        self.assertEqual(done, [True])           # ...and it still ends on time
+        self.assertEqual(seen[-1], 1.0)
+        self.assertEqual(motion._running, 0)     # 1 ms timer released again
+
     def test_reduced_motion_closes_instantly(self):
         os.environ['DESKTOPWIDGETS_REDUCED_MOTION'] = '1'
         win = tk.Toplevel(self.root)

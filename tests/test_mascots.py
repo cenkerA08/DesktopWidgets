@@ -20,6 +20,21 @@ class MascotteTests(unittest.TestCase):
                 # hands reach the widget edge line
                 self.assertIsNotNone(image.crop((0, mascots.EDGE, mascots.W, mascots.H)).getchannel('A').getbbox())
 
+    def test_body_stays_behind_the_widget_edge(self):
+        for key, _label in mascots.MASCOTS:
+            if key:
+                body, hands = mascots.mascot_parts(key)
+                self.assertIsNone(body.crop((0, mascots.EDGE + 1, mascots.W, mascots.H)).getchannel('A').getbbox(), key)
+                self.assertIsNotNone(hands.getchannel('A').getbbox())
+
+    def test_dance_is_smooth_and_idle_is_calm(self):
+        poses = [mascots.pose(i / 30, 1.0) for i in range(90)]
+        steps = [abs(a[0] - b[0]) for a, b in zip(poses, poses[1:])]
+        self.assertLess(max(steps), 1.0)                    # < 1 degree per frame, no jerks
+        self.assertLessEqual(max(abs(a) for a, _ in poses), 4.0)
+        idle = [mascots.pose(i / 30, 0.0) for i in range(90)]
+        self.assertTrue(all(a == 0 and abs(dy) <= 1.0 for a, dy in idle))
+
     def test_mascotte_is_separate_from_themes(self):
         self.assertFalse(hasattr(Theme(), 'mascot'))
         for name in ('Spooky', 'Cyberpunk', 'Winter', 'Space'):
@@ -37,7 +52,7 @@ class MascotteTests(unittest.TestCase):
             companion = mascots.Companion(mgr)
             self.assertIsNotNone(companion.window)
             self.assertEqual((companion.window.x, companion.window.y),
-                             (400 + 360 - mascots.W - 104, 300 - mascots.EDGE + 6))
+                             (400 + 4, 300 - mascots.EDGE + mascots.OVERLAP))   # top left
             mgr.data['mascot'] = ''              # "None" in Settings
             companion._update(False)
             self.assertIsNone(companion.window)

@@ -213,9 +213,107 @@ def _backdrop(art, size, tint, S):
     return _backdrop_cache[key]
 
 
+ART_X, ART_Y, ART_SIZE = 30, 16, 140       # album art inside the body
+ART_PAD = 14                                 # room around it for the shadow and the bounce
+STRIP = (W_FIXED//2 - 110, 226, W_FIXED//2 + 110, 290)   # body area holding the controls
+
+
+def _art_sprite(tr, t, active, S):
+    """The album art (or a placeholder) with rounded corners and a soft shadow,
+    ART_SIZE + 2*ART_PAD square at scale S."""
+    from PIL import ImageOps
+    from desktop_widgets.ui.drawing import widget_icon
+    from desktop_widgets.theme import mix
+    size, pad = ART_SIZE*S, ART_PAD*S
+    real = tr.art_img is not None and active
+    if real:
+        art = ImageOps.fit(tr.art_img.convert("RGBA"), (size, size), method=Image.Resampling.LANCZOS)
+    else:
+        art = Image.new("RGBA", (size, size), mix(t.btn, t.txt, 0.06))
+        icon = widget_icon('media', t.txt2, size=40*S)
+        art.alpha_composite(icon, ((size-icon.width)//2, (size-icon.height)//2))
+    mask = Image.new("L", art.size)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size-1, size-1), radius=6*S, fill=255)
+    art.putalpha(mask)
+    sprite = Image.new("RGBA", (size + 2*pad,)*2)
+    if real:      # a soft shadow lifts the cover off the card
+        shadow = Image.new("L", sprite.size)
+        ImageDraw.Draw(shadow).rounded_rectangle((pad+2*S, pad+4*S, pad+size-2*S, pad+size+1*S),
+                                                 radius=8*S, fill=80)
+        shadow = shadow.filter(ImageFilter.GaussianBlur(5*S))
+        dark = Image.new("RGBA", sprite.size, (0, 0, 0, 255))
+        dark.putalpha(shadow)
+        sprite.alpha_composite(dark)
+    sprite.alpha_composite(art, (pad, pad))
+    return sprite
+
+
+_font_cache: dict = {}
+
+
+def _icon_font(px):
+    from desktop_widgets.theme import PIL_ICONS
+    if px not in _font_cache:
+        try:
+            _font_cache[px] = ImageFont.truetype(os.path.join(_WINFONTS, PIL_ICONS), px)
+        except OSError:
+            _font_cache[px] = None
+    return _font_cache[px]
+
+
+def _render_controls(w, t, active, morph, hover, press, S=SCALE):
+    """Transport controls (prev, play/pause, next) for the STRIP area, at scale S.
+
+    morph 0..1 turns the play icon into pause; hover/press map a command to
+    0..1 and make its button light up, grow a touch or sink when pressed."""
+    from desktop_widgets.theme import ICON, mix, on_color, is_light
+    x0, y0, x1, y1 = STRIP
+    img = Image.new("RGBA", ((x1-x0)*S, (y1-y0)*S), t.bg)
+    d = ImageDraw.Draw(img)
+    layout = _layout(w)
+    cy = layout['controls_y'] - y0
+
+    def symbol(cx, name, px, color, amount=1.0):
+        font = _icon_font(max(4, round(px*S)))
+        layer = Image.new("RGBA", img.size)
+        ld = ImageDraw.Draw(layer)
+        if font:
+            ld.text((cx*S, cy*S), ICON[name], fill=color, font=font, anchor='mm')
+        else:
+            label = {'play': '>', 'pause': '||', 'prev': '|<', 'next': '>|'}[name]
+            ld.text((cx*S, cy*S), label, fill=color, anchor='mm')
+        if amount < 1:
+            layer.putalpha(layer.getchannel('A').point(lambda a: round(a*amount)))
+        img.alpha_composite(layer)
+
+    for command, (cx, radius) in layout['controls'].items():
+        cx -= x0
+        primary = command == 'play_pause'
+        h = hover.get(command, 0.0) if active else 0.0
+        p = press.get(command, 0.0) if active else 0.0
+        scale = 1 + (0.05 if primary else 0.0)*h - 0.12*p
+        r = radius*scale
+        if primary:
+            fill = mix(t.accent, '#000000' if is_light(t) else '#ffffff', 0.12*h) if active \
+                else mix(t.btn, t.txt, 0.08)
+            d.ellipse(((cx-r)*S, (cy-r)*S, (cx+r)*S, (cy+r)*S), fill=fill)
+            color = on_color(t.accent) if active else t.txt2
+            for name, amount in (('play', 1-morph), ('pause', morph)):
+                if amount > 0.02:      # one icon shrinks and fades as the other grows in
+                    symbol(cx, name, 17*scale*(0.55 + 0.45*amount), color, amount)
+        else:
+            if h > 0.01 or p > 0.01:
+                d.ellipse(((cx-r)*S, (cy-r)*S, (cx+r)*S, (cy+r)*S),
+                          fill=mix(t.bg, t.btn_h, min(1.0, h + p)))
+            symbol(cx, command, 14*scale, t.txt if active else t.txt2)
+    return img
+
+
 def _render_media(w: int, h: int, tr: "_Track", t,
-                  corner_r: int, hover=None, available=True) -> "Image.Image":
-    """The widget body as one antialiased image: artwork card, timeline and controls."""
+                  corner_r: int, hover=None, available=True, art=True,
+                  controls=True) -> "Image.Image":
+    """The widget body as one antialiased image: artwork card, timeline and controls.
+    The widget itself passes art=False, controls=False and animates those as overlays."""
     from PIL import ImageOps
     from desktop_widgets.ui.drawing import widget_icon, key_out
     from desktop_widgets.theme import PIL_FONT, PIL_SEMI, PIL_ICONS, ICON, mix, on_color, is_light
@@ -244,18 +342,10 @@ def _render_media(w: int, h: int, tr: "_Track", t,
     else:
         d.rounded_rectangle(hero, radius=R*S, fill=t.btn)
     d.rounded_rectangle(hero, radius=R*S, outline=t.border, width=S)
-    art_size = 140
-    ax, ay = 30, 16
-    if tr.art_img is not None and active:
-        art = ImageOps.fit(tr.art_img.convert("RGBA"), (art_size*S, art_size*S),
-                           method=Image.Resampling.LANCZOS)
-    else:
-        art = Image.new("RGBA", (art_size*S, art_size*S), mix(t.btn, t.txt, 0.06))
-        icon = widget_icon('media', t.txt2, size=40*S)
-        art.alpha_composite(icon, ((art_size*S-icon.width)//2, (art_size*S-icon.height)//2))
-    mask = Image.new("L", art.size)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, art.width-1, art.height-1), radius=6*S, fill=255)
-    img.paste(art, (ax*S, ay*S), mask)
+    art_size = ART_SIZE
+    ax, ay = ART_X, ART_Y
+    if art:
+        img.alpha_composite(_art_sprite(tr, t, active, S), ((ax-ART_PAD)*S, (ay-ART_PAD)*S))
 
     tx = ax + art_size + 16
     tw = w - tx - 28
@@ -279,35 +369,10 @@ def _render_media(w: int, h: int, tr: "_Track", t,
         for i, line in enumerate(_wrap(hint, font, tw*S)[:3]):
             text(tx, 74+i*16, line, 10, t.txt2, max_width=tw)
 
-    # Transport controls: subtle round buttons, the play button filled with the accent.
-    layout = _layout(w)
-    cy = layout['controls_y']
-    try:
-        icon_path = os.path.join(_WINFONTS, PIL_ICONS)
-        glyphs = {size: ImageFont.truetype(icon_path, size*S) for size in (14, 17)}
-    except OSError:
-        glyphs = None
-    for command, (cx, radius) in layout['controls'].items():
-        primary = command == 'play_pause'
-        hovered = hover == command and active
-        if primary:
-            fill = t.accent
-            if hovered:
-                fill = mix(t.accent, '#000000' if is_light(t) else '#ffffff', 0.12)
-            if not active:
-                fill = mix(t.btn, t.txt, 0.08)
-            d.ellipse(box((cx-radius, cy-radius, cx+radius, cy+radius)), fill=fill)
-            color = on_color(t.accent) if active else t.txt2
-        else:
-            if hovered:
-                d.ellipse(box((cx-radius, cy-radius, cx+radius, cy+radius)), fill=t.btn_h)
-            color = t.txt if active else t.txt2
-        name = ('pause' if tr.playing and active else 'play') if primary else command
-        if glyphs:
-            d.text((cx*S, cy*S), ICON[name], fill=color, font=glyphs[17 if primary else 14], anchor='mm')
-        else:
-            label = {'play': '>', 'pause': '||', 'prev': '|<', 'next': '>|'}[name]
-            text(cx, cy, label, 12, color, anchor='mm')
+    if controls:
+        strip = _render_controls(w, t, active, 1.0 if tr.playing and active else 0.0,
+                                 {hover: 1.0} if hover else {}, {}, S)
+        img.paste(strip, (STRIP[0]*S, STRIP[1]*S))
     # Cut only the outer bottom corners so the card's rounded edge continues.
     mask = Image.new('L', img.size)
     md = ImageDraw.Draw(mask)
@@ -477,6 +542,19 @@ class MediaWidget(BaseWidget):
         self._body_photo    = None   # keep ImageTk alive
         self._hover_control = None
         self._tick_id = None
+        # Animated pieces, each a spring: the artwork shrinks a little while paused,
+        # play turns into pause, buttons light up on hover and sink when pressed.
+        self._art_scale = motion.Spring(1.0, stiffness=220, damping=0.6)
+        self._morph = motion.Spring(0.0, stiffness=300, damping=1.0)
+        self._hover = {c: motion.Spring(0.0, stiffness=420, damping=1.0) for c in ('prev', 'play_pause', 'next')}
+        self._press = {c: motion.Spring(0.0, stiffness=900, damping=0.5) for c in ('prev', 'play_pause', 'next')}
+        self._fx_items: dict = {}
+        self._fx_painted: dict = {}
+        self._fx_after = None
+        self._fx_last = 0.0
+        self._sprite = None
+        self._sprite_key = None
+        self._eq_t0 = None
 
         super().__init__(mgr)
 
@@ -609,6 +687,8 @@ class MediaWidget(BaseWidget):
                           meta='Playing' if playing else 'Paused' if tr.title else 'Ready')
         if playing and not self._collapsed and self._meta_left:
             self._paint_equalizer(t)
+        elif not playing:
+            self._eq_t0 = None
         if self._collapsed:
             self._pending_cmd = None
             return
@@ -616,9 +696,32 @@ class MediaWidget(BaseWidget):
             self.cv.create_text(self.W//2, self.H//2, text='Media display unavailable', fill=t.txt2)
             return
         body_img = _render_media(self.W, self.H-HDR_H, tr, t,
-                                 config.get_corner_radius(self.mgr.data), self._hover_control, WINSDK_OK)
+                                 config.get_corner_radius(self.mgr.data), None, WINSDK_OK,
+                                 art=False, controls=False)
+        active = bool(tr.title) and WINSDK_OK
+        self._fx_active = active
+        sprite_key = (id(tr.art_img), active, t.bg, t.btn, t.txt, t.txt2)
+        if sprite_key != self._sprite_key:
+            self._sprite_key = sprite_key
+            full = _art_sprite(tr, t, active, 2)
+            n = ART_SIZE + 2*ART_PAD
+            self._sprite = full                                # 2x, scaled down per frame
+            self._sprite_1x = full.resize((n, n), Image.Resampling.LANCZOS)
+        first = not self._fx_painted and self._body_photo is None
+        self._morph.target = 1.0 if tr.playing and active else 0.0
+        self._art_scale.target = 0.9 if active and not tr.playing else 1.0
+        if first:
+            self._morph.snap(self._morph.target)
+            self._art_scale.snap(self._art_scale.target)
+        self._body_base = body_img.convert('RGBA')
         body_item = self.cv.create_image(0, HDR_H, anchor='nw')
-        self._show_body(body_item, body_img, (tr.title, tr.artist, id(tr.art_img)))
+        self._fx_items = {
+            'art': self.cv.create_image(ART_X-ART_PAD, HDR_H+ART_Y-ART_PAD, anchor='nw'),
+            'strip': self.cv.create_image(STRIP[0], HDR_H+STRIP[1], anchor='nw')}
+        self._fx_painted = {}
+        self._paint_fx()
+        self._show_body(body_item, self._body_base, (tr.title, tr.artist, id(tr.art_img)))
+        self._fx_kick()
         layout = _layout(self.W)
         if tr.title and WINSDK_OK:
             if tr.duration > 0:
@@ -637,38 +740,121 @@ class MediaWidget(BaseWidget):
 
     def _show_body(self, item, image, song) -> None:
         """On a new song the old artwork card slides out left and the new one
-        slides in from the right; any other redraw swaps instantly."""
-        previous, previous_song = getattr(self, '_body_image', None), getattr(self, '_body_song', None)
-        self._body_image, self._body_song = image, song
+        glides in from the right; any other redraw swaps instantly."""
+        full = self._with_art(image)
+        previous, previous_song = getattr(self, '_body_full', None), getattr(self, '_body_song', None)
+        self._body_full, self._body_song = full, song
+        self._body_photo = ImageTk.PhotoImage(image, master=self.cv)
         slide = (motion.enabled() and previous is not None and previous_song != song
-                 and previous.size == image.size and song[0])
+                 and previous.size == full.size and song[0])
         if not slide:
-            self._body_photo = ImageTk.PhotoImage(image, master=self.cv)
             self.cv.itemconfigure(item, image=self._body_photo)
             return
         x1, y1, x2, y2 = self.HERO
-        old = previous.convert('RGBA').crop(self.HERO)
-        new = image.convert('RGBA').crop(self.HERO)
+        old, new = previous.crop(self.HERO), full.crop(self.HERO)
         size = new.size
         mask = Image.new('L', size)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=7, fill=255)
-        base = image.convert('RGBA')
         under = new.getpixel((size[0] // 2, size[1] - 3))          # the card's own colour
-        travel = 46
+        travel = 64
+        art_item = self._fx_items.get('art')
+        self.cv.itemconfigure(art_item, state='hidden')            # the art rides along in the frames
         def step(t, e):
             if not self.cv.type(item):           # redrawn meanwhile: that draw wins
                 return
             card = Image.new('RGBA', size, under)
-            out_img = old.copy(); out_img.putalpha(old.getchannel('A').point(lambda a: int(a * (1 - e))))
+            out_img = old.copy(); out_img.putalpha(old.getchannel('A').point(lambda a: int(a * (1 - e) ** 2)))
             in_img = new.copy(); in_img.putalpha(new.getchannel('A').point(lambda a: int(a * e)))
             card.alpha_composite(out_img, (-round(travel * e), 0))
             card.alpha_composite(in_img, (round(travel * (1 - e)), 0))
-            frame = base.copy()
+            frame = full.copy()
             frame.paste(card, (x1, y1), mask)
-            self._body_photo = ImageTk.PhotoImage(frame, master=self.cv)
-            self.cv.itemconfigure(item, image=self._body_photo)
+            self._slide_photo = ImageTk.PhotoImage(frame, master=self.cv)
+            self.cv.itemconfigure(item, image=self._slide_photo)
+        def done():
+            if self.cv.type(item):
+                self.cv.itemconfigure(item, image=self._body_photo)
+                self.cv.itemconfigure(art_item, state='normal')
         step(0, 0)
-        motion.animate(self.cv, 320, step)
+        motion.animate(self.cv, 420, step, done, ease=motion.ease_in_out)
+
+    def _with_art(self, body):
+        """The body with the artwork at rest (for the song-change slide)."""
+        full = body.copy()
+        full.paste(self._art_frame(self._art_scale.target), (ART_X - ART_PAD, ART_Y - ART_PAD))
+        return full
+
+    def _art_frame(self, scale):
+        """The artwork area of the body with the cover drawn at `scale`."""
+        n = ART_SIZE + 2*ART_PAD
+        x1, y1 = ART_X - ART_PAD, ART_Y - ART_PAD
+        frame = self._body_base.crop((x1, y1, x1 + n, y1 + n))
+        scale = max(0.5, min(1.1, scale))
+        if abs(scale - 1) < 0.002:
+            sprite = self._sprite_1x
+        else:
+            size = round(n * scale)
+            sprite = self._sprite.resize((size, size), Image.Resampling.BILINEAR)
+            if size > n:                        # bouncing past full size: keep the middle
+                cut = (size - n) // 2
+                sprite = sprite.crop((cut, cut, cut + n, cut + n))
+        off = (n - sprite.width) // 2
+        frame.alpha_composite(sprite, (off, off))
+        return frame
+
+    def _springs(self):
+        return [self._art_scale, self._morph, *self._hover.values(), *self._press.values()]
+
+    def _paint_fx(self) -> None:
+        """Draw the animated overlays at the springs' current values."""
+        items = self._fx_items
+        if not items or not self.cv.type(items['art']):
+            return
+        scale = round(self._art_scale.value, 3)
+        if self._fx_painted.get('art') != scale:
+            self._fx_painted['art'] = scale
+            self._art_photo = ImageTk.PhotoImage(self._art_frame(scale), master=self.cv)
+            self.cv.itemconfigure(items['art'], image=self._art_photo)
+        hover = {c: round(sp.value, 3) for c, sp in self._hover.items()}
+        press = {c: round(sp.value, 3) for c, sp in self._press.items()}
+        state = (round(self._morph.value, 3), tuple(hover.values()), tuple(press.values()))
+        if self._fx_painted.get('strip') != state:
+            self._fx_painted['strip'] = state
+            t = self._theme()
+            strip = _render_controls(self.W, t, getattr(self, '_fx_active', False),
+                                     max(0.0, min(1.0, self._morph.value)), hover, press)
+            x0, y0, x1, y1 = STRIP
+            strip = strip.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS).convert('RGB')
+            self._strip_photo = ImageTk.PhotoImage(strip, master=self.cv)
+            self.cv.itemconfigure(items['strip'], image=self._strip_photo)
+
+    def _fx_kick(self) -> None:
+        """Run the overlay animation loop until every spring has settled."""
+        if not any(sp.value != sp.target or sp.velocity for sp in self._springs()):
+            return
+        if not motion.enabled():
+            for sp in self._springs():
+                sp.snap(sp.target)
+            self._paint_fx()
+            return
+        if self._fx_after is None:
+            self._fx_last = time.perf_counter()
+            motion._fine_timer(True)
+            self._fx_after = self.win.after(motion.FRAME_MS, self._fx_frame)
+
+    def _fx_frame(self) -> None:
+        self._fx_after = None
+        try:
+            now = time.perf_counter()
+            dt, self._fx_last = min(0.05, now - self._fx_last), now
+            moving = [sp.step(dt) for sp in self._springs()]
+            self._paint_fx()
+            if any(moving) and self.win.winfo_exists():
+                self._fx_after = self.win.after(motion.FRAME_MS, self._fx_frame)
+                return
+        except tk.TclError:
+            pass
+        motion._fine_timer(False)
 
     def _ripple(self, cmd) -> None:
         """A ring that spreads from a pressed control."""
@@ -680,30 +866,41 @@ class MediaWidget(BaseWidget):
         t = self._theme()
         ring = self.cv.create_oval(cx - r0, cy - r0, cx + r0, cy + r0, outline=t.accent, width=3)
         def step(p, e):
-            r = r0 + 18 * e
+            r = r0 + 14 * e
             self.cv.coords(ring, cx - r, cy - r, cx + r, cy + r)
             self.cv.itemconfigure(ring, outline=mix(t.accent, t.bg, e), width=max(1, 3 - 2 * e))
         motion.animate(self.cv, 380, step, lambda: self.cv.delete(ring))
 
     def _paint_equalizer(self, t) -> None:
-        """Three bouncing bars before "Playing", like a music app's live indicator."""
-        right = self._meta_left - 6
-        base = HDR_H // 2 + 6
-        bars = [self.cv.create_rectangle(right - 14 + i * 5, base - 4, right - 11 + i * 5, base,
-                                                  fill=t.accent, outline='', tags='eq')
-                         for i in range(3)]
-        if not motion.enabled():
-            return
+        """Four lively bars before "Playing", like a music app's live indicator."""
         import math
-        def bounce(frame=0):
-            # Each loop only drives the bars it drew; a redraw deletes them and its loop ends.
-            if not self.cv.winfo_exists() or not self.cv.type(bars[0]):
-                return
+        right = self._meta_left - 7
+        base = HDR_H // 2 + 6
+        bars = [self.cv.create_rectangle(right - 19 + i * 5, base - 2, right - 16 + i * 5, base,
+                                         fill=t.accent, outline='', tags='eq')
+                for i in range(4)]
+        if not motion.enabled():
             for i, bar in enumerate(bars):
-                height = 3 + 8 * abs(math.sin(frame * 0.35 + i * 1.7))
+                self.cv.coords(bar, right - 19 + i * 5, base - (4, 8, 6, 3)[i], right - 16 + i * 5, base)
+            return
+        if self._eq_t0 is None:
+            self._eq_t0 = time.perf_counter()
+        def bounce():
+            # Each loop only drives the bars it drew; a redraw deletes them and its loop ends.
+            try:
+                if not self.cv.type(bars[0]):
+                    return
+            except tk.TclError:
+                return
+            s = time.perf_counter() - self._eq_t0
+            grow = min(1.0, s / 0.35)               # bars rise in when playback starts
+            for i, bar in enumerate(bars):
+                fast = 0.5 + 0.5 * math.sin(s * (6.3 + i * 1.7) + i * 2.1)
+                slow = 0.5 + 0.5 * math.sin(s * (2.2 + i * 0.9) + i * 1.3)
+                height = 2 + 9 * grow * fast * (0.35 + 0.65 * slow)
                 x1, _, x2, _ = self.cv.coords(bar)
                 self.cv.coords(bar, x1, base - height, x2, base)
-            self.cv.after(70, lambda: bounce(frame + 1))
+            self.cv.after(33, bounce)
         bounce()
 
     # ── Input ──────────────────────────────────────────────
@@ -733,25 +930,33 @@ class MediaWidget(BaseWidget):
             if bx1 <= e.x <= bx2 and by1 <= e.y <= by2:
                 self._pending_cmd = cmd
                 self._mode = ""
+                self._press[cmd].target = 1.0
+                self._fx_kick()
                 return
         self._pending_cmd = None
 
     def _on_release_extra(self, e) -> None:
         cmd = getattr(self, "_pending_cmd", None)
         self._pending_cmd = None
+        for spring in self._press.values():
+            spring.target = 0.0
         if cmd and not self._moved:
             self._ripple(cmd)
+            if cmd == "play_pause":         # answer right away; the next poll confirms
+                playing = self._morph.target < 0.5
+                self._morph.target = 1.0 if playing else 0.0
+                self._art_scale.target = 1.0 if playing else 0.9
             self._send_command(cmd)
+        self._fx_kick()
 
     def _on_cursor(self, e: tk.Event) -> None:
         hovered = next((cmd for cmd,(x1,y1,x2,y2) in self._ctrl_hitboxes.items()
                         if x1 <= e.x <= x2 and y1 <= e.y <= y2), None)
         if hovered != self._hover_control:
             self._hover_control = hovered
-            # Don't cancel a pending click when the pointer moves over a button.
-            pending = self._pending_cmd
-            self.redraw()
-            self._pending_cmd = pending
+            for cmd, spring in self._hover.items():
+                spring.target = 1.0 if cmd == hovered else 0.0
+            self._fx_kick()
         if e.y <= HDR_H:
             self.cv.config(cursor="hand2" if e.x <= HDR_H else "fleur")
             return

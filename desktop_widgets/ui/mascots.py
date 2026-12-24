@@ -1,30 +1,39 @@
 """Mascottes: little characters that peek over a widget and hold its edge.
 
-Each mascot is drawn here with simple shapes (supersampled), in a "holding on"
-pose: head and shoulders above the widget, two hands gripping its top edge.
+Each mascot is drawn here (supersampled) from soft, rounded shapes with a light
+gradient, a gentle rim shadow and a highlight, so it reads like a small 3D toy
+rather than flat blocks. It is drawn in two layers: the body (head, shoulders,
+arms) and the hands that grip the widget's top edge. When music plays the body
+sways and bobs while the hands stay put on the edge.
+
 The user picks one in Settings > Appearance > Mascotte (saved as data["mascot"]),
 independent of the theme. `Companion` shows it in its own see-through window
-(per-pixel alpha, see layered.py) on the media widget and follows it around.
+(per-pixel alpha, see layered.py) at the top left of the media widget.
 """
 from __future__ import annotations
 
 import math
 import random
+import time
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 S = 4                       # supersampling
 W, H = 116, 104             # mascot image size
 EDGE = 88                   # y of the widget's top edge inside the image (hands overlap it)
+OVERLAP = 2                 # px of the widget above which the edge line sits in the window
 _cache: dict = {}
 
 
-def _new():
-    return Image.new("RGBA", (W * S, H * S)), W * S, H * S
+# ---------------------------------------------------------------- drawing helpers
+
+def _size():
+    return W * S, H * S
 
 
-def _px(v):
-    return v * S
+def _b(*values):
+    """Scale coordinates to the supersampled canvas."""
+    return tuple(round(v * S) for v in values)
 
 
 def _w(v):
@@ -32,107 +41,242 @@ def _w(v):
     return max(1, round(v * S))
 
 
-def _eyes(d, xs, y, r, color, blink):
+def _mask(draw):
+    m = Image.new("L", _size())
+    draw(ImageDraw.Draw(m))
+    return m
+
+
+def _above_edge(mask, edge=EDGE):
+    """Cut a mask at the widget edge: the body sits behind the widget."""
+    mask.paste(0, (0, round(edge * S), W * S, H * S))
+    return mask
+
+
+def _blur(image, px):
+    return image.filter(ImageFilter.GaussianBlur(px * S))
+
+
+def _shade(color, f):
+    return tuple(max(0, min(255, round(c * f))) for c in color[:3]) + (color[3] if len(color) > 3 else 255,)
+
+
+def _solid(color):
+    return Image.new("RGBA", _size(), color if len(color) == 4 else color + (255,))
+
+
+def _tint(color, alpha):
+    """`color` shown through an alpha mask (no dark fringe, unlike composite with clear)."""
+    layer = _solid(color)
+    a = color[3] if len(color) > 3 else 255
+    layer.putalpha(alpha if a == 255 else alpha.point(lambda v: v * a // 255))
+    return layer
+
+
+def _paint(img, mask, top, bottom=None, rim=0.45, shine=None, shine_alpha=150, outline=None):
+    """Fill a shape: vertical gradient top->bottom, darker rim at the lower right,
+    an optional soft highlight (box in image units) and a thin outline."""
+    box = mask.getbbox()
+    if not box:
+        return
+    bottom = bottom or _shade(top, 0.86)
+    x1, y1, x2, y2 = box
+    if outline:
+        ring = mask.filter(ImageFilter.MaxFilter(5))
+        img.alpha_composite(_tint(outline, ring))
+    ramp = Image.linear_gradient("L").resize((x2 - x1, y2 - y1))
+    grad = Image.new("L", _size())
+    grad.paste(ramp, (x1, y1))
+    fill = Image.composite(_solid(bottom), _solid(top), grad)
+    fill.putalpha(mask)
+    img.alpha_composite(fill)
+    if rim:
+        # Edges facing down-right fall into shadow: the mask minus itself moved up-left.
+        moved = _blur(ImageChops.offset(mask, -2 * S, -3 * S), 2.5)
+        band = ImageChops.multiply(_blur(ImageChops.subtract(mask, moved), 1.4), mask)
+        band = band.point(lambda v: round(v * rim))
+        img.alpha_composite(_tint(_shade(bottom, 0.72), band))
+    if shine:
+        glint = _blur(_mask(lambda d: d.ellipse(_b(*shine), fill=shine_alpha)), 2.2)
+        glint = ImageChops.multiply(glint, mask)
+        img.alpha_composite(_tint((255, 255, 255), glint))
+
+
+def _disc(img, x, y, rx, ry, top, bottom=None, outline=None, rim=0.45, shine=True):
+    m = _mask(lambda d: d.ellipse(_b(x - rx, y - ry, x + rx, y + ry), fill=255))
+    _paint(img, m, top, bottom, rim=rim, outline=outline,
+           shine=(x - rx * .7, y - ry * .8, x + rx * .1, y - ry * .05) if shine else None)
+
+
+def _stroke(img, points, width, top, bottom=None, outline=None):
+    """A rounded tube (arms, sticks, antenna)."""
+    def draw(d):
+        pts = [_b(*p) for p in points]
+        d.line(pts, fill=255, width=_w(width), joint="curve")
+        r = width * S / 2
+        for px, py in (pts[0], pts[-1]):
+            d.ellipse((px - r, py - r, px + r, py + r), fill=255)
+    _paint(img, _mask(draw), top, bottom, rim=0.35, outline=outline)
+
+
+def _eyes(img, xs, y, rx, ry, blink, color=(44, 34, 64, 255)):
+    """Big glossy eyes; closed they become happy little arcs."""
+    d = ImageDraw.Draw(img)
     for x in xs:
         if blink:
-            d.line((_px(x - r), _px(y), _px(x + r), _px(y)), fill=color, width=_w(1.6))
+            d.arc(_b(x - rx * 1.1, y - ry * .5, x + rx * 1.1, y + ry * 1.3), 200, 340,
+                  fill=color, width=_w(1.7))
         else:
-            d.ellipse((_px(x - r * .75), _px(y - r), _px(x + r * .75), _px(y + r)), fill=color)
-            d.ellipse((_px(x - r * .2), _px(y - r * .6), _px(x + r * .15), _px(y - r * .15)), fill=(255, 255, 255, 230))
+            d.ellipse(_b(x - rx, y - ry, x + rx, y + ry), fill=color)
+            d.ellipse(_b(x + rx * .05, y - ry * .62, x + rx * .72, y - ry * .05), fill=(255, 255, 255, 240))
+            d.ellipse(_b(x - rx * .55, y + ry * .3, x - rx * .2, y + ry * .62), fill=(255, 255, 255, 170))
 
 
-def _mitt(d, x, y, r, fill, outline=None):
-    d.ellipse((_px(x - r), _px(y - r * .8), _px(x + r), _px(y + r * .8)), fill=fill,
-              outline=outline, width=_w(1) if outline else 0)
+def _cheeks(img, xs, y, color=(255, 140, 170, 120)):
+    blush = Image.new("RGBA", _size())
+    d = ImageDraw.Draw(blush)
+    for x in xs:
+        d.ellipse(_b(x - 4.5, y - 2.4, x + 4.5, y + 2.4), fill=color)
+    img.alpha_composite(_blur(blush, 0.9))
 
+
+def _smile(img, x, y, w, color=(44, 34, 64, 255), width=1.6):
+    ImageDraw.Draw(img).arc(_b(x - w, y - w * .7, x + w, y + w * .7), 25, 155, fill=color, width=_w(width))
+
+
+def _hand_shadows(img, xs):
+    """Soft contact shadow where the hands rest on the widget."""
+    shadow = Image.new("RGBA", _size())
+    d = ImageDraw.Draw(shadow)
+    for x in xs:
+        d.ellipse(_b(x - 9, EDGE + 1, x + 9, EDGE + 10), fill=(0, 0, 0, 70))
+    img.alpha_composite(_blur(shadow, 1.6))
+
+
+HANDS = (30, 86)            # x of the two hands in the image
+
+
+# ---------------------------------------------------------------- the mascottes
 
 def _ghost(blink):
-    img, w, h = _new()
-    d = ImageDraw.Draw(img)
-    body = (240, 236, 255, 255)
-    d.ellipse((_px(28), _px(10), _px(88), _px(70)), fill=body)
-    d.rectangle((_px(28), _px(40), _px(88), _px(EDGE)), fill=body)
-    _eyes(d, (48, 68), 40, 5, (45, 32, 66, 255), blink)
-    d.ellipse((_px(54), _px(52), _px(62), _px(60)), fill=(45, 32, 66, 255))           # "o"
-    for x in (39, 77):
-        d.ellipse((_px(x - 5), _px(50), _px(x + 5), _px(55)), fill=(255, 150, 185, 170))
-    for x in (30, 86):                                                                # little arms
-        _mitt(d, x, EDGE + 2, 9, body, (210, 204, 236, 255))
-    return img
+    body, hands = Image.new("RGBA", _size()), Image.new("RGBA", _size())
+    top, bottom, line = (255, 254, 255), (222, 218, 246), (150, 138, 196, 150)
+    shape = _above_edge(_mask(lambda d: (d.ellipse(_b(27, 10, 89, 72), fill=255),
+                                         d.rounded_rectangle(_b(25, 40, 91, EDGE + 12), radius=_b(20)[0], fill=255))))
+    _paint(body, shape, top, bottom, outline=line, shine=(34, 16, 58, 36))
+    _eyes(body, (47, 69), 45, 4.6, 5.6, blink)
+    _cheeks(body, (37, 79), 55)
+    _smile(body, 58, 54, 3.4)
+    _hand_shadows(hands, HANDS)
+    for x in HANDS:
+        _disc(hands, x, EDGE + 1, 8.5, 6.5, top, bottom, outline=line)
+    return body, hands
 
 
 def _robot(blink):
-    img, w, h = _new()
-    d = ImageDraw.Draw(img)
-    glow = Image.new("RGBA", img.size)
-    ImageDraw.Draw(glow).ellipse((_px(50), _px(0), _px(66), _px(16)), fill=(255, 43, 214, 170))
-    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(_px(3))))
-    d = ImageDraw.Draw(img)
-    d.line((_px(58), _px(8), _px(58), _px(22)), fill=(150, 150, 190, 255), width=_w(3))
-    d.ellipse((_px(53), _px(3), _px(63), _px(13)), fill=(255, 43, 214, 255))
-    d.rectangle((_px(46), _px(66), _px(70), _px(EDGE)), fill=(70, 66, 110, 255))      # neck
-    for x in (24, 86):                                                                 # ear bolts
-        d.rounded_rectangle((_px(x), _px(36), _px(x + 7), _px(54)), radius=_px(2), fill=(110, 110, 150, 255))
-    d.rounded_rectangle((_px(28), _px(20), _px(88), _px(72)), radius=_px(13), fill=(52, 48, 82, 255),
-                        outline=(126, 118, 190, 255), width=_w(2))
-    d.rounded_rectangle((_px(35), _px(34), _px(81), _px(52)), radius=_px(8), fill=(10, 8, 20, 255))
-    if blink:
-        for x in (47, 69):
-            d.line((_px(x - 6), _px(43), _px(x + 6), _px(43)), fill=(0, 229, 255, 255), width=_w(2))
-    else:
-        d.rounded_rectangle((_px(41), _px(38), _px(53), _px(48)), radius=_px(2), fill=(255, 43, 214, 255))
-        d.rounded_rectangle((_px(63), _px(38), _px(75), _px(48)), radius=_px(2), fill=(0, 229, 255, 255))
-    d.rounded_rectangle((_px(48), _px(59), _px(68), _px(63)), radius=_px(2), fill=(0, 229, 255, 255))
-    for x0, x in ((46, 26), (70, 90)):                                                  # arms
-        d.line((_px(x0), _px(76), _px(x), _px(EDGE - 2)), fill=(110, 104, 160, 255), width=_w(4))
-    for x in (26, 90):                                                                 # gripper hands
-        d.rounded_rectangle((_px(x - 9), _px(EDGE - 6), _px(x + 9), _px(EDGE + 9)), radius=_px(4),
-                            fill=(96, 90, 140, 255), outline=(150, 142, 205, 255), width=_w(1))
-        for f in (-4, 0, 4):
-            d.line((_px(x + f), _px(EDGE + 2), _px(x + f), _px(EDGE + 9)), fill=(60, 56, 92, 255), width=_w(1))
-    return img
+    body, hands = Image.new("RGBA", _size()), Image.new("RGBA", _size())
+    shell, shell2, line = (248, 250, 253), (196, 204, 220), (120, 130, 156, 160)
+    glow = (64, 224, 255, 255)
+    # arms first, so the head and shoulders sit on top
+    for x0, x in ((40, HANDS[0]), (76, HANDS[1])):
+        _stroke(body, [(x0, 80), (x, EDGE + 1)], 5.5, (182, 190, 208), (140, 148, 170), outline=line)
+    shoulders = _above_edge(_mask(lambda d: d.rounded_rectangle(_b(34, 70, 82, EDGE + 14), radius=_b(12)[0], fill=255)))
+    _paint(body, shoulders, shell, shell2, outline=line, shine=(40, 72, 60, 78))
+    ImageDraw.Draw(body).ellipse(_b(55, 77, 61, 83), fill=glow)                        # chest light
+    _stroke(body, [(58, 9), (58, 24)], 2.6, (170, 178, 196), (130, 138, 160))           # antenna
+    _disc(body, 58, 8, 5, 5, (255, 132, 140), (226, 72, 96), outline=(170, 60, 80, 150))
+    for x in (24, 92):                                                                 # ears
+        _disc(body, x, 47, 6.5, 8, (224, 230, 240), (170, 178, 198), outline=line)
+    head = _mask(lambda d: d.rounded_rectangle(_b(26, 22, 90, 74), radius=_b(22)[0], fill=255))
+    _paint(body, head, shell, shell2, outline=line, shine=(32, 26, 62, 40))
+    face = _mask(lambda d: d.rounded_rectangle(_b(34, 32, 82, 64), radius=_b(14)[0], fill=255))
+    _paint(body, face, (44, 50, 78), (18, 20, 36), rim=0.2, shine=(38, 34, 60, 42), shine_alpha=70)
+    d = ImageDraw.Draw(body)
+    for x in (47, 69):
+        if blink:
+            d.arc(_b(x - 5.5, 42, x + 5.5, 52), 200, 340, fill=glow, width=_w(2))
+        else:
+            d.rounded_rectangle(_b(x - 4, 40, x + 4, 52), radius=_b(4)[0], fill=glow)
+            d.ellipse(_b(x - 1.6, 42, x + 1.4, 45), fill=(220, 252, 255, 255))
+    d.arc(_b(53, 51, 63, 59), 25, 155, fill=glow, width=_w(1.8))
+    _cheeks(body, (40, 76), 55, (255, 120, 170, 90))
+    _hand_shadows(hands, HANDS)
+    for x in HANDS:
+        _disc(hands, x, EDGE + 1, 8, 7, shell, shell2, outline=line)
+        hd = ImageDraw.Draw(hands)
+        for f in (-3.5, 0, 3.5):                                                        # finger grooves
+            hd.line(_b(x + f, EDGE + 3, x + f, EDGE + 7), fill=(150, 158, 182, 200), width=_w(1))
+    return body, hands
 
 
 def _snowman(blink):
-    img, w, h = _new()
-    d = ImageDraw.Draw(img)
-    snow, coal, edge = (250, 252, 255, 255), (40, 44, 56, 255), (196, 210, 230, 255)
-    d.ellipse((_px(22), _px(60), _px(94), _px(132)), fill=snow, outline=edge, width=_w(1))   # body (cut by edge)
-    d.ellipse((_px(34), _px(18), _px(82), _px(66)), fill=snow, outline=edge, width=_w(1))    # head
-    d.rectangle((_px(36), _px(13), _px(80), _px(19)), fill=coal)                               # hat
-    d.rectangle((_px(44), _px(0), _px(72), _px(15)), fill=coal)
-    d.rectangle((_px(44), _px(8), _px(72), _px(12)), fill=(214, 40, 57, 255))
-    _eyes(d, (50, 66), 36, 3.4, coal, blink)
-    d.polygon([(_px(57), _px(43)), (_px(57), _px(49)), (_px(76), _px(47))], fill=(255, 140, 40, 255))
-    d.rounded_rectangle((_px(32), _px(60), _px(84), _px(68)), radius=_px(4), fill=(214, 40, 57, 255))
-    d.rounded_rectangle((_px(68), _px(64), _px(77), _px(82)), radius=_px(3), fill=(214, 40, 57, 255))
-    for side in (-1, 1):                                                                       # stick arms
-        x0 = 58 + side * 30
-        d.line((_px(x0), _px(74), _px(58 + side * 44), _px(EDGE + 2)), fill=(120, 78, 44, 255), width=_w(3))
-        hx = 58 + side * 44
-        _mitt(d, hx, EDGE + 3, 7, (214, 40, 57, 255))
-    return img
+    body, hands = Image.new("RGBA", _size()), Image.new("RGBA", _size())
+    snow, snow2, line = (255, 255, 255), (208, 222, 242), (150, 172, 204, 160)
+    red, red2 = (240, 82, 92), (186, 38, 58)
+    for x0, x in ((32, HANDS[0]), (84, HANDS[1])):                                       # stick arms
+        _stroke(body, [(x0, 80), ((x0 + x) / 2, 83), (x, EDGE + 1)], 3, (150, 100, 62), (104, 66, 38))
+    ball = _above_edge(_mask(lambda d: d.ellipse(_b(20, 62, 96, 138), fill=255)))
+    _paint(body, ball, snow, snow2, outline=line, shine=(28, 66, 52, 76))
+    head = _mask(lambda d: d.ellipse(_b(32, 20, 84, 72), fill=255))
+    _paint(body, head, snow, snow2, outline=line, shine=(38, 24, 58, 40))
+    # beanie with a pompom
+    hat = _mask(lambda d: d.chord(_b(33, 4, 83, 56), 180, 360, fill=255))
+    hat.paste(0, (0, round(31 * S), W * S, H * S))
+    _paint(body, hat, red, red2, shine=(40, 8, 58, 20))
+    cuff = _mask(lambda d: d.rounded_rectangle(_b(31, 25, 85, 35), radius=_b(5)[0], fill=255))
+    _paint(body, cuff, (252, 246, 244), (222, 212, 214), outline=(200, 150, 150, 140), shine=None)
+    _disc(body, 58, 5, 6, 6, (255, 255, 255), (220, 228, 240), outline=line)
+    _eyes(body, (49, 67), 45, 3.4, 4, blink, (38, 42, 56, 255))
+    _cheeks(body, (41, 75), 54)
+    nose = _mask(lambda d: d.polygon([_b(57, 49), _b(57, 55.5), _b(73, 53.5)], fill=255))
+    _paint(body, nose, (255, 166, 64), (236, 112, 30), rim=0.2)
+    d = ImageDraw.Draw(body)
+    for i in range(5):                                                                 # coal smile
+        a = math.radians(30 + i * 30)
+        cx, cy = 58 + math.cos(a) * 8, 57 + math.sin(a) * 4.5
+        d.ellipse(_b(cx - 1.1, cy - 1.1, cx + 1.1, cy + 1.1), fill=(38, 42, 56, 255))
+    scarf = _mask(lambda d: (d.rounded_rectangle(_b(33, 66, 83, 76), radius=_b(5)[0], fill=255),
+                             d.rounded_rectangle(_b(66, 70, 76, EDGE + 4), radius=_b(4)[0], fill=255)))
+    _paint(body, _above_edge(scarf), red, red2, shine=(38, 66, 60, 70))
+    stripes = Image.new("RGBA", _size())
+    sd = ImageDraw.Draw(stripes)
+    for y in (77, 83):
+        sd.rectangle(_b(66, y, 76, y + 2), fill=(255, 255, 255, 220))
+    stripes.putalpha(ImageChops.multiply(stripes.getchannel("A"), _above_edge(scarf)))
+    body.alpha_composite(stripes)
+    _hand_shadows(hands, HANDS)
+    for x in HANDS:                                                                     # mittens
+        _disc(hands, x, EDGE + 1, 8, 6.5, red, red2, outline=(150, 30, 50, 140))
+    return body, hands
 
 
 def _astronaut(blink):
-    img, w, h = _new()
-    d = ImageDraw.Draw(img)
-    suit, trim = (236, 240, 252, 255), (178, 186, 214, 255)
-    d.rounded_rectangle((_px(26), _px(66), _px(90), _px(EDGE + 14)), radius=_px(16), fill=suit, outline=trim,
-                        width=_w(1))                                                          # shoulders
-    d.ellipse((_px(26), _px(6), _px(90), _px(70)), fill=suit, outline=trim, width=_w(2))       # helmet
-    d.ellipse((_px(34), _px(18), _px(82), _px(58)), fill=(28, 36, 82, 255))                     # visor
-    shine = Image.new("RGBA", img.size)
-    ImageDraw.Draw(shine).ellipse((_px(40), _px(22), _px(60), _px(34)), fill=(170, 190, 255, 120))
-    img.alpha_composite(shine.filter(ImageFilter.GaussianBlur(_px(1.5))))
-    d = ImageDraw.Draw(img)
-    _eyes(d, (50, 66), 40, 4, (255, 255, 255, 255), blink)
-    d.arc((_px(51), _px(44), _px(65), _px(52)), 20, 160, fill=(255, 255, 255, 255), width=_w(1.5))
-    d.rectangle((_px(52), _px(70), _px(64), _px(78)), fill=(230, 70, 90, 255))                 # patch
-    for x in (26, 90):                                                                          # gloves
-        _mitt(d, x, EDGE + 2, 9, suit, trim)
-        d.rectangle((_px(x - 8), _px(EDGE + 6), _px(x + 8), _px(EDGE + 9)), fill=(154, 166, 255, 255))
-    return img
+    body, hands = Image.new("RGBA", _size()), Image.new("RGBA", _size())
+    suit, suit2, line = (250, 251, 255), (204, 210, 230), (128, 138, 172, 160)
+    for x0, x in ((38, HANDS[0]), (78, HANDS[1])):                                      # arms
+        _stroke(body, [(x0, 80), (x, EDGE + 1)], 8, suit, suit2, outline=line)
+    shoulders = _above_edge(_mask(lambda d: d.rounded_rectangle(_b(30, 68, 86, EDGE + 16), radius=_b(16)[0], fill=255)))
+    _paint(body, shoulders, suit, suit2, outline=line, shine=(36, 70, 60, 78))
+    _disc(body, 70, 80, 3.6, 3.6, (90, 130, 255), (60, 90, 210), rim=0.2, shine=False)  # mission patch
+    for x in (22, 94):                                                                 # helmet ears
+        _disc(body, x, 42, 5, 8, (220, 226, 240), (170, 178, 202), outline=line)
+    helmet = _mask(lambda d: d.ellipse(_b(23, 6, 93, 76), fill=255))
+    _paint(body, helmet, suit, suit2, outline=line, shine=(30, 12, 56, 34))
+    visor = _mask(lambda d: d.rounded_rectangle(_b(32, 20, 84, 64), radius=_b(21)[0], fill=255))
+    _paint(body, visor, (54, 70, 150), (14, 18, 52), rim=0.25)
+    d = ImageDraw.Draw(body)
+    for sx, sy, r in ((70, 26, .9), (77, 36, .7), (40, 54, .7)):                      # stars in the visor
+        d.ellipse(_b(sx - r, sy - r, sx + r, sy + r), fill=(255, 255, 255, 170))
+    _eyes(body, (49, 67), 42, 4, 5, blink, (240, 246, 255, 255))
+    _smile(body, 58, 51, 3.6, (240, 246, 255, 255))
+    reflection = _mask(lambda d: d.arc(_b(36, 23, 80, 70), 200, 255, fill=200, width=_w(3.4)))
+    reflection = ImageChops.multiply(_blur(reflection, 0.6), visor)
+    body.alpha_composite(_tint((255, 255, 255), reflection))
+    _hand_shadows(hands, HANDS)
+    for x in HANDS:                                                                     # gloves
+        _disc(hands, x, EDGE - 4, 7.5, 4, (120, 150, 255), (80, 104, 220), rim=0.2, shine=False)  # cuff
+        _disc(hands, x, EDGE + 1, 8.5, 7, suit, suit2, outline=line)
+    return body, hands
 
 
 _DRAW = {"ghost": _ghost, "robot": _robot, "snowman": _snowman, "astronaut": _astronaut}
@@ -141,23 +285,38 @@ MASCOTS = [("", "None"), ("ghost", "Ghost"), ("robot", "Robot"), ("snowman", "Sn
            ("astronaut", "Astronaut")]
 
 
-def mascot_image(name: str, size: int | None = None, blink: bool = False) -> Image.Image | None:
-    """The mascot in its holding pose (W x H), or scaled to fit `size` square for previews."""
-    key = (name, size, blink)
+def mascot_parts(name: str, blink: bool = False):
+    """(body, hands) at W x H, or None for an unknown mascot."""
+    key = ("parts", name, blink)
     if key not in _cache:
         draw = _DRAW.get(name)
         if draw is None:
             _cache[key] = None
         else:
-            image = draw(blink).resize((W, H), Image.Resampling.LANCZOS)
+            body, hands = (part.resize((W, H), Image.Resampling.LANCZOS) for part in draw(blink))
+            body.paste((0, 0, 0, 0), (0, EDGE, W, H))      # the body is behind the widget
+            _cache[key] = body, hands
+    return _cache[key]
+
+
+def mascot_image(name: str, size: int | None = None, blink: bool = False) -> Image.Image | None:
+    """The mascot in its holding pose (W x H), or scaled to `size` wide for previews."""
+    key = (name, size, blink)
+    if key not in _cache:
+        parts = mascot_parts(name, blink)
+        if parts is None:
+            _cache[key] = None
+        else:
+            image = parts[0].copy()
+            image.alpha_composite(parts[1])
             if size:
-                image = image.crop((0, 0, W, H)).resize((size, round(size * H / W)), Image.Resampling.LANCZOS)
+                image = image.resize((size, round(size * H / W)), Image.Resampling.LANCZOS)
             _cache[key] = image
     return _cache[key]
 
 
 def paint_mascot(canvas, x, y, name: str, size: int, bob: bool = False, tag: str = "mascot"):
-    """A still preview (theme picker card)."""
+    """A still preview (Settings card)."""
     from PIL import ImageTk
     image = mascot_image(name, size)
     if image is None:
@@ -169,18 +328,31 @@ def paint_mascot(canvas, x, y, name: str, size: int, bob: bool = False, tag: str
     return canvas.create_image(x, y, image=photo, tags=tag)
 
 
-class Companion:
-    """The theme's mascot holding on to a widget (normally the media player)."""
+def pose(seconds: float, energy: float) -> tuple[float, float]:
+    """(tilt in degrees, vertical offset in px) at a moment in time.
 
-    FRAME_MS = 50
+    energy 0 = idle (slow breathing), 1 = dancing: a smooth side-to-side sway at
+    about 110 bpm that lifts a little at each end, like stepping to the beat."""
+    beat = seconds * math.pi * 110 / 60               # one sway (left and back) every two beats
+    angle = math.sin(beat) * 4.0 * energy
+    lift = -(1 - math.cos(2 * beat)) / 2 * 3.0 * energy
+    breathe = math.sin(seconds * 2 * math.pi * 0.3) * 1.0 * (1 - energy)
+    return angle, lift + breathe
+
+
+class Companion:
+    """The chosen mascot holding on to a widget (normally the media player)."""
+
+    FRAME_MS = 33
 
     def __init__(self, mgr):
         self.mgr = mgr
         self.window = None
         self.name = ""
-        self.frame = 0
-        self.blink_until = 0
-        self.next_blink = random.randint(60, 120)
+        self.energy = 0.0                # eases between idle (0) and dancing (1)
+        self._t0 = time.perf_counter()
+        self._blink_at = self._t0 + random.uniform(2, 5)
+        self._blink_until = 0.0
         self._last = None
         self._after = None
         self._tick()
@@ -212,7 +384,14 @@ class Companion:
             self._update(motion.enabled())
         except Exception as exc:          # never let a decoration break the app
             print(f"[mascot] {exc}")
-        self._after = self.mgr.root.after(self.FRAME_MS, self._tick)
+        # Idle and still: no need to redraw 30 times a second.
+        fast = self.window is not None and (self.energy > 0 or motion.enabled())
+        self._after = self.mgr.root.after(self.FRAME_MS if fast else 250, self._tick)
+
+    @staticmethod
+    def position(host):
+        """Window position: top left of the host, hands on its top edge."""
+        return host._win_x() + 4, host._win_y() - EDGE + OVERLAP
 
     def _update(self, animate: bool):
         name, host = self._mascot_name(), self._host()
@@ -222,35 +401,31 @@ class Companion:
         if name != self.name:
             self._hide()
             self.name = name
-        x0, y0 = host._win_x(), host._win_y()
-        x = x0 + host.W - W - 104                     # between the title and the status text
-        y = y0 - EDGE + 6                                   # hands rest on the widget's top edge
+        x, y = self.position(host)
         if self.window is None:
             from desktop_widgets.ui.layered import LayeredWindow
             self.window = LayeredWindow(self.mgr.root, x, y, W, H, click_through=True, topmost=False)
-        self.frame += 1
-        playing = self._playing(host)
-        if self.frame >= self.next_blink:
-            self.blink_until = self.frame + 3
-            self.next_blink = self.frame + random.randint(60, 140)
-        blink = self.frame < self.blink_until
-        # Idle: slow breathing. Music: bounce and sway to it.
-        if not animate:
-            dy, angle = 0.0, 0.0
-        elif playing:
-            dy = -abs(math.sin(self.frame * 0.42)) * 5
-            angle = math.sin(self.frame * 0.21) * 6
-        else:
-            dy = math.sin(self.frame * 0.09) * 1.6
-            angle = 0.0
-        state = (name, round(dy, 1), round(angle, 1), blink, x, y)
+        now = time.perf_counter()
+        if now >= self._blink_at:
+            self._blink_until = now + 0.14
+            self._blink_at = now + random.uniform(2.5, 6)
+        blink = now < self._blink_until
+        target = 1.0 if self._playing(host) else 0.0
+        self.energy += (target - self.energy) * 0.07       # ease into and out of dancing
+        if abs(target - self.energy) < 0.01:
+            self.energy = target
+        angle, dy = pose(now - self._t0, self.energy) if animate else (0.0, 0.0)
+        state = (name, round(angle, 2), round(dy, 2), blink, x, y)
         if state != self._last:
-            image = mascot_image(name, blink=blink)
-            if angle:
-                # Sway around the hands (bottom centre), so they stay on the edge.
-                image = image.rotate(angle, resample=Image.Resampling.BICUBIC, center=(W / 2, EDGE))
-            frame = Image.new("RGBA", (W, H))
-            frame.alpha_composite(image, (0, max(-6, min(6, round(dy)))))
+            body, hands = mascot_parts(name, blink)
+            if angle or dy:
+                # Sway the body around the point between the hands (sub-pixel smooth,
+                # premultiplied so the soft edges don't darken); hands stay on the edge.
+                body = body.convert("RGBa").rotate(angle, resample=Image.Resampling.BICUBIC,
+                                                   center=(W / 2, EDGE), translate=(0, dy)).convert("RGBA")
+                body.paste((0, 0, 0, 0), (0, EDGE, W, H))    # nothing of the body over the widget
+            frame = body.copy()
+            frame.alpha_composite(hands)
             self.window.show(frame, x, y)
             self._last = state
         self._keep_above(host)
