@@ -22,6 +22,7 @@ import desktop_widgets.theme as _th
 from desktop_widgets.theme import HDR_H
 from desktop_widgets.widgets.group_widget import GroupWidget
 from desktop_widgets.ui.drawing import rounded_rect
+from desktop_widgets.ui import app_cards
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
@@ -74,12 +75,27 @@ class StackWidget(GroupWidget):
         return self.stack.get("cols", 5)
 
     @property
+    def style(self) -> str:
+        return self.stack.get("layout", "bento")
+
+    _hugs = False                       # every tab keeps the widget's full width
+
+    @property
+    def _natural_w(self) -> int:
+        if self.style != "grid":
+            return self._bento_w(self.cols)
+        return self.cols * _th.CELL_W + _th.PAD * 2
+
+    @property
     def body_top(self) -> int:
-        return HDR_H + TAB_H
+        return HDR_H + TAB_H + (4 if self.style != "grid" else 0)
 
     @property
     def _natural_h(self) -> int:
         most = max([len(g["apps"]) for g in self._groups()] + [1])
+        if self.style != "grid":
+            # More apps never need fewer rows, so the fullest tab decides.
+            return self.body_top + self._bento_h(app_cards.bento(most, self.cols, hug=False)[1])
         rows = max(1, -(-most // self.cols))
         return self.body_top + rows * _th.CELL_H + _th.PAD
 
@@ -104,7 +120,7 @@ class StackWidget(GroupWidget):
         if index == old:
             return
         old_x = self._tab_centers[old] if old < len(self._tab_centers) else None
-        old_apps, old_offset = list(self.group["apps"]), self._row_offset
+        old_group, old_offset = self.group, self._row_offset
         self.stack["active"] = index
         self._row_offset = 0
         self._hov = None
@@ -114,13 +130,23 @@ class StackWidget(GroupWidget):
         self._flip_token = None
         self.redraw()                        # one redraw; the animation only moves items
         if animate and motion.enabled():
-            self._play_flip(1 if index > old else -1, old_x, old_apps, old_offset)
+            self._play_flip(1 if index > old else -1, old_x, old_group, old_offset)
 
     def flip(self, step: int) -> None:
         self.flip_to(self.active_index + step)
 
-    def _draw_old_tiles(self, t, apps, row_offset) -> list:
+    def _draw_old_tiles(self, t, group, row_offset) -> list:
         """The previous folder's tiles, drawn again so they can slide away."""
+        apps = group["apps"]
+        if not apps:
+            return []
+        if self.style != "grid":
+            motion_, self._motion = self._motion, None          # at rest: no hover state
+            try:
+                return [it for tile in self._paint_tiles(t, group, row_offset)
+                        for it in (tile[5], tile[6], tile[10]) if it]
+            finally:
+                self._motion = motion_
         from desktop_widgets.ui.tiles import tile_photo, fit_label
         from desktop_widgets.widgets.group_widget import TILE_GAP, TILE_PAD, TILE_R
         cols = max(1, min(self.cols, (self.W - 2*_th.PAD) // _th.CELL_W))
@@ -144,15 +170,16 @@ class StackWidget(GroupWidget):
     def _edge_masks(self, t) -> list:
         """Strips over the side padding so sliding tiles disappear neatly at the
         widget's edges instead of running over its border."""
-        r = config.get_corner_radius(self.mgr.data)
-        top, bottom = self.body_top, self.H - max(r, 2)
-        masks = [self.cv.create_rectangle(1, top, _th.PAD - 2, bottom, fill=t.bg, outline=""),
-                 self.cv.create_rectangle(self.W - _th.PAD + 2, top, self.W - 1, bottom, fill=t.bg, outline=""),
-                 self.cv.create_line(0, top, 0, bottom, fill=t.border),
-                 self.cv.create_line(self.W - 1, top, self.W - 1, bottom, fill=t.border)]
-        return masks
+        from PIL import ImageTk
+        from desktop_widgets.ui.drawing import card_image, key_out
+        r, top, side = config.get_corner_radius(self.mgr.data), self.body_top, _th.PAD - 2
+        surface = key_out(card_image(self.W, self.H, r, t.bg, t.border))    # border and corners included
+        self._mask_photos = [ImageTk.PhotoImage(surface.crop(box), master=self.cv) for box in
+                             ((0, top, side, self.H), (self.W - side, top, self.W, self.H))]
+        return [self.cv.create_image(x, top, image=photo, anchor="nw")
+                for x, photo in zip((0, self.W - side), self._mask_photos)]
 
-    def _play_flip(self, direction: int, old_x, old_apps, old_offset) -> None:
+    def _play_flip(self, direction: int, old_x, old_group, old_offset) -> None:
         """Swipe between folders like pages: the old apps slide out one side
         while the new ones slide in from the other; the tab underline follows."""
         cv = self.cv
@@ -160,7 +187,8 @@ class StackWidget(GroupWidget):
         travel = self.W - _th.PAD
         new_items = [it for item, label, _r in (self._motion.items.values() if self._motion else ())
                      for it in (item, label) if it and cv.type(it)]
-        old_items = self._draw_old_tiles(t, old_apps, old_offset)
+        new_items += [it for it in getattr(self, "_tile_notes", ()) if cv.type(it)]
+        old_items = self._draw_old_tiles(t, old_group, old_offset)
         for it in new_items:
             cv.move(it, travel * direction, 0)
         masks = self._edge_masks(t)
@@ -313,9 +341,7 @@ class StackWidget(GroupWidget):
     # ── Persist ────────────────────────────────────────────
 
     def _on_resize_extra(self, nw: int, nh: int) -> None:
-        from desktop_widgets.theme import MIN_COLS, MAX_COLS
-        cols = max(MIN_COLS, min(MAX_COLS, max(1, round((nw - _th.PAD * 2) / _th.CELL_W))))
-        self.stack["cols"] = cols
+        self.stack["cols"] = self._cols_for(nw)
 
     def _save_geometry(self) -> None:
         self.stack["x"] = self._win_x()

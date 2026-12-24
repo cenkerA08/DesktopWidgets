@@ -124,11 +124,30 @@ class ArrangeScreen:
             d.rounded_rectangle((x1, y1, x2, y2), radius=max(2, 6 * k), fill=t.bg,
                                 outline=mix(t.bg, t.txt, 0.18))
             hdr = 40 * k
-            d.rounded_rectangle((x1 + 4 * k * 3, y1 + hdr * 0.38, x1 + min(x2 - x1, 150 * k), y1 + hdr * 0.58),
+            if widget.__class__.__name__ != "DockWidget":
+                d.rounded_rectangle((x1 + 4 * k * 3, y1 + hdr * 0.38, x1 + min(x2 - x1, 150 * k), y1 + hdr * 0.58),
                                 radius=2, fill=mix(t.bg, t.txt, 0.45))
             kind = getattr(widget, "__class__").__name__
             body_top = y1 + hdr + (36 * k if kind == "StackWidget" else 0)
-            if kind in ("GroupWidget", "StackWidget", "DocsWidget") and not widget._collapsed:
+            if kind == "DockWidget":
+                colors = self._app_colors(widget)
+                size = 30 * k
+                for i, color in enumerate(colors):
+                    cx = x1 + (i + 0.5) * (x2 - x1) / len(colors)
+                    d.rounded_rectangle((cx - size / 2, y2 - 16 * k - size, cx + size / 2, y2 - 16 * k),
+                                        radius=max(1, size * 0.25), fill=color)
+            elif kind in ("GroupWidget", "StackWidget") and widget.style != "grid" and not widget._collapsed:
+                from desktop_widgets.ui.app_cards import bento, slot_box
+                colors, order = self._app_colors(widget), widget._bento_order(widget.group)
+                slots = bento(len(order), widget.cols, hug=widget._hugs)[2]
+                for i, slot in zip(order, slots):
+                    if i >= len(colors):
+                        continue
+                    bx, by, bw, bh = slot_box(slot, 14, 0)
+                    box = (x1 + bx * k, body_top + by * k, x1 + (bx + bw) * k, body_top + (by + bh) * k)
+                    if box[3] <= y2:
+                        d.rounded_rectangle(box, radius=max(1, 12 * k), fill=mix(t.bg, colors[i], 0.6))
+            elif kind in ("GroupWidget", "StackWidget", "DocsWidget") and not widget._collapsed:
                 cols = max(1, round((spot["rw"] - 28) / 88))
                 cell_w, cell_h = (spot["rw"] - 28) / cols * k, 90 * k
                 size = min(cell_w, cell_h) * 0.5

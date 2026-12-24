@@ -75,7 +75,7 @@ def _default() -> dict:
         },
         "corner_radius": 14,
         "theme_preset": "Dark",
-        "design_revision": 3,
+        "design_revision": 4,
         "resize_enabled": True,
         "tray_corner": "bottom_right",
     }
@@ -119,6 +119,10 @@ def _migrate(d: dict) -> dict:
         if d.get("corner_radius", 8) == 8:
             d["corner_radius"] = 14
         d["design_revision"] = 3
+    if d.get("design_revision", 1) < 4:
+        # Bento tiles need a little more height: make room once at the next start.
+        d["make_room"] = True
+        d["design_revision"] = 4
     # Apps dropped from Explorer were saved with forward slashes, which
     # broke their icons. Normalise them once on load.
     from desktop_widgets.services.apps import normalize_path

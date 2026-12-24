@@ -1,6 +1,8 @@
 """
-group_widget.py — App folder widget.
-Displays a grid of app icons. Supports drag-drop, reorder, collapse.
+group_widget.py — Apps widget.
+Shows apps as Bento tiles (ui/app_cards.py): the most used one big, some wide,
+the rest small. A plain icon grid is still available, and the Dock layout has
+its own class (dock_widget.py). Supports drag-drop, reorder, collapse.
 """
 from __future__ import annotations
 import os, tkinter as tk
@@ -13,6 +15,7 @@ from desktop_widgets.widgets.base_widget import BaseWidget
 from desktop_widgets.utils import get_icon, clear_icon_cache, clip, launch_app, ask_string, ask_confirm, resolve_lnk, resolve_url, allow_dnd_from_explorer, setup_wmdrop
 import desktop_widgets.config as config
 from desktop_widgets.ui.tiles import tile_photo, fit_label, icon_color, TileMotion
+from desktop_widgets.ui import app_cards
 from desktop_widgets.services import running
 
 if TYPE_CHECKING:
@@ -87,6 +90,7 @@ class GroupWidget(BaseWidget):
         self._drag_cross: bool = False   # True while dragging outside this widget
         self._last_collapse_ms: int = 0  # timestamp of last collapse toggle
         self._motion = None
+        self._top_app: dict = {}         # folder id -> path of the app shown big
         self._running_seen = running.version()
 
         super().__init__(mgr)
@@ -113,8 +117,24 @@ class GroupWidget(BaseWidget):
         return self.group.get("cols", 5)
 
     @property
+    def style(self) -> str:
+        """"bento" (tiles) or "grid" (plain icons)."""
+        return self.group.get("layout", "bento")
+
+    @property
     def _natural_w(self) -> int:
+        if self.style != "grid":
+            return self._bento_w(app_cards.bento(len(self.group["apps"]), self.cols)[0])
         return self.cols * _th.CELL_W + _th.PAD * 2
+
+    @staticmethod
+    def _bento_w(cols: int) -> int:
+        return cols * app_cards.pitch() - app_cards.GAP + _th.PAD * 2
+
+    @staticmethod
+    def _bento_h(rows: int) -> int:
+        """Height of the tile area, including the space below it."""
+        return rows * app_cards.pitch() - app_cards.GAP + _th.PAD + 2
 
     @property
     def body_top(self) -> int:
@@ -124,6 +144,8 @@ class GroupWidget(BaseWidget):
     @property
     def _natural_h(self) -> int:
         n = len(self.group["apps"])
+        if self.style != "grid":
+            return self.body_top + self._bento_h(app_cards.bento(n, self.cols)[1])
         rows = max(1, -(-n // self.cols))
         return self.body_top + rows * _th.CELL_H + _th.PAD
 
@@ -181,6 +203,132 @@ class GroupWidget(BaseWidget):
         self._motion.colors = (t.txt3, t.txt)
         self._motion.clear()
         running.watch(a["path"] for a in apps)
+        if self.style != "grid" and PIL_OK:
+            self._draw_bento(t, apps, gid)
+        else:
+            self._draw_grid(t, apps, gid)
+
+        # Cross-widget drag hint
+        if self._drag_cross and self._drag_idx is not None:
+            if self._drag_idx < len(apps):
+                dname = clip(apps[self._drag_idx]["name"], 14)
+                self.cv.create_text(self.W//2, self.H-9,
+                    text=f"Drop '{dname}' on another folder or the desktop",
+                    font=_th.TYPE["caption"], fill=t.txt2, anchor="center")
+
+    # ── Bento tiles ────────────────────────────────────────
+
+    def top_index(self, group=None) -> int:
+        """Which app is shown big: the one picked by hand, else the most used
+        one. Decided once per run, so tiles don't jump around while you work."""
+        group = group or self.group
+        apps = group["apps"]
+        paths = [a["path"] for a in apps]
+        if group.get("pinned") in paths:
+            return paths.index(group["pinned"])
+        path = self._top_app.get(group.get("id"))
+        if path not in paths:
+            usage = self.mgr.data.get("usage", {})
+            used = [usage.get(p, {}).get("count", 0) for p in paths]
+            path = paths[used.index(max(used))] if paths else None
+            self._top_app[group.get("id")] = path
+        return paths.index(path) if paths else 0
+
+    def _bento_order(self, group) -> list[int]:
+        """App indexes in slot order: the big one, then the rest as arranged."""
+        top = self.top_index(group)
+        return [top] + [i for i in range(len(group["apps"])) if i != top]
+
+    def _big_note(self, group, app) -> str:
+        if running.is_running(app["path"]):
+            return "Open now"
+        if group.get("pinned") != app["path"] and self.mgr.data.get("usage", {}).get(app["path"]):
+            return "Most used"
+        return ""
+
+    def _pack(self, count):
+        """(rows, rows that fit, slots) for the widget's current size."""
+        p = app_cards.pitch()
+        fit = max(1, (self.W - 2 * _th.PAD + app_cards.GAP) // p)
+        shown = max(1, (self.H - self.body_top - _th.PAD + app_cards.GAP) // p)
+        _cols, rows, slots = app_cards.bento(count, min(self.cols, fit), hug=self._hugs,
+                                             fill=0 if self._hugs else shown)
+        return rows, shown, slots
+
+    def _paint_tiles(self, t, group, offset=0):
+        """Draw a folder's tiles; yields (app index, x, y, w, h, tile item, label,
+        render, tint) for each, plus a last item for the small note on the big tile."""
+        apps, cv = group["apps"], self.cv
+        rows, shown, slots = self._pack(len(apps))
+        font, strong = _th.TYPE["caption"], _th.TYPE["strong"]
+        for i, slot in zip(self._bento_order(group), slots):
+            if slot.row < offset or slot.row + slot.h > offset + shown:
+                continue
+            app = apps[i]
+            x, y, w, h = app_cards.slot_box(slot._replace(row=slot.row - offset), _th.PAD, self.body_top + 2)
+            state = ("idle" if self._drag_idx is None else "drag" if i == self._drag_idx
+                     else "target" if i == self._drag_over else "idle")
+            made = app_cards.card(cv, app, t, w, h, slot.kind, running.is_running(app["path"]))
+            lift = self._motion.lift(i) if self._motion and state == "idle" else 0.0
+            def render(value, made=made, state=state):
+                return app_cards.card_photo(cv, made, value, state)
+            photo = render(lift)
+            self._refs.append(photo)
+            item = cv.create_image(x, y, image=photo, anchor="nw")
+            note = tint = None
+            if slot.kind == "big":
+                text = self._big_note(group, app)
+                label = cv.create_text(x + 14, y + h - (38 if text else 24), anchor="w", fill=t.txt,
+                                       font=_th.TYPE["title"], text=fit_label(cv, app["name"], _th.TYPE["title"], w - 28))
+                if text:
+                    note = cv.create_text(x + 14, y + h - 17, anchor="w", fill=t.txt3, font=font, text=text)
+                tint = lambda _v: (t.txt, True)
+            elif slot.kind == "wide":
+                left = round(made.cx + made.size / 2 + 12)
+                label = cv.create_text(x + left, y + h // 2, anchor="w", fill=t.txt, font=strong,
+                                       text=fit_label(cv, app["name"], strong, w - left - 10))
+                tint = lambda _v: (t.txt, True)
+            else:                       # the name fades in under the pointer
+                foot = "#%02x%02x%02x" % made.foot
+                tint = lambda v, foot=foot: (_th.mix(foot, t.txt, max(0.0, min(1.0, v))), v > 0.15)
+                fill, visible = tint(lift)
+                label = cv.create_text(x + w // 2, y + h - 12, fill=fill, font=font,
+                                       state="normal" if visible else "hidden",
+                                       text=fit_label(cv, app["name"], font, w - 10))
+            yield i, x, y, w, h, item, label, render, tint, state, note
+
+    _hugs = True            # narrower with only a few apps (a stack keeps its width)
+
+    def _draw_bento(self, t, apps, gid) -> None:
+        group = self.group
+        offset = getattr(self, "_row_offset", 0)
+        # Scroll limits first: the number of rows that fit can have changed.
+        rows, shown, _slots = self._pack(len(apps))
+        self._max_row_offset = max(0, rows - shown)
+        self._row_offset = offset = min(offset, self._max_row_offset)
+        if not getattr(self, "_tile_wheel_bound", False):
+            self.cv.bind("<MouseWheel>", self._scroll_tiles)
+            self._tile_wheel_bound = True
+        self._tile_notes = []
+        for i, x, y, w, h, item, label, render, tint, state, note in self._paint_tiles(t, group, offset):
+            if state == "idle":
+                self._motion.bind(i, item, label, render, tint)
+            if note:
+                self._tile_notes.append(note)
+            p, n = apps[i]["path"], apps[i]["name"]
+            half = app_cards.GAP // 2           # no dead strips between tiles
+            self._spots.append({
+                "x1": x - half, "y1": y - half, "x2": x + w + half - 1, "y2": y + h + half - 1, "idx": i,
+                "dbl":   lambda pa=p, ix=i: self._launch(ix, pa),
+                "right": lambda pa=p, na=n, ga=gid: self.mgr.app_ctx(pa, na, ga),
+            })
+        if self._max_row_offset:
+            self.cv.create_text(self.W // 2, self.H - 7, text="Scroll for more", fill=t.txt2,
+                                font=_th.TYPE["caption"])
+
+    # ── Plain icon grid ────────────────────────────────────
+
+    def _draw_grid(self, t, apps, gid) -> None:
         cols   = max(1, min(self.cols, (self.W - 2*_th.PAD) // _th.CELL_W))
         cell_w = _th.CELL_W
         cell_h = _th.CELL_H
@@ -232,15 +380,6 @@ class GroupWidget(BaseWidget):
                 "dbl":   lambda pa=p, ix=i: self._launch(ix, pa),
                 "right": lambda pa=p, na=n, ga=gid: self.mgr.app_ctx(pa, na, ga),
             })
-
-        # Cross-widget drag hint
-        if self._drag_cross and self._drag_idx is not None:
-            apps_list = self.group["apps"]
-            if self._drag_idx < len(apps_list):
-                dname = clip(apps_list[self._drag_idx]["name"], 14)
-                self.cv.create_text(self.W//2, self.H-9,
-                    text=f"Drop '{dname}' on another folder or the desktop",
-                    font=_th.TYPE["caption"], fill=t.txt2, anchor="center")
 
     def _launch(self, idx, path) -> None:
         """Start an app; its tile bounces as feedback."""
@@ -348,11 +487,13 @@ class GroupWidget(BaseWidget):
                 apps = self.group["apps"]
                 if (src is not None and dst is not None and src != dst
                         and 0 <= src < len(apps) and 0 <= dst < len(apps)):
-                    item = apps.pop(src); apps.insert(dst, item)
+                    self._reorder(src, dst)
                     config.save(self.mgr.data)
 
         elif self._mode == "reorder" and not self._moved:
-            pass   # single click does nothing — double-click launches
+            self._clicked(getattr(self, "_press_s", None))
+        elif self._mode == "resize" and self._moved and self.style != "grid" and self._rsz_edge != "s":
+            self._refresh_size()        # settle on whole columns
 
         self._drag_idx = None; self._drag_over = None
         self._drag_cross = False; self._hov = None
@@ -364,9 +505,29 @@ class GroupWidget(BaseWidget):
         self.cv.bind("<Button-3>", self._right_click)
         self.redraw()
 
+    def _clicked(self, spot) -> None:
+        """A single click does nothing here; a double-click launches."""
+
+    def _reorder(self, src: int, dst: int) -> None:
+        """Put app `src` where `dst` is. Dropping an app on the big tile (or
+        dragging the big one away) chooses which app is big."""
+        apps = self.group["apps"]
+        if self.style != "grid" and len(apps) >= 4 and self.cols >= 3:
+            top = self.top_index()
+            if top in (src, dst):
+                self.group["pinned"] = apps[src if dst == top else dst]["path"]
+                return
+        apps.insert(dst, apps.pop(src))
+
+    def _cols_for(self, width: int) -> int:
+        if self.style != "grid":
+            cols = round((width - _th.PAD * 2 + app_cards.GAP) / app_cards.pitch())
+        else:
+            cols = round((width - _th.PAD * 2) / _th.CELL_W)
+        return max(MIN_COLS, min(MAX_COLS, cols))
+
     def _on_resize_extra(self, nw: int, nh: int) -> None:
-        cols = max(MIN_COLS, min(MAX_COLS,
-                   max(1, round((nw - _th.PAD * 2) / _th.CELL_W))))
+        cols = self._cols_for(nw)
         if cols != self.cols:
             self.group["cols"] = cols
 

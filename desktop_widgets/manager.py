@@ -95,6 +95,10 @@ class Manager:
             try: self.steam_win = SteamWidget(self)
             except Exception as e: print(f"[manager] steam error: {e}")
 
+        if self.data.pop("make_room", False):
+            self._make_room(list(self.wins.values()) + list(self.stack_wins.values()))
+            config.save(self.data)
+
         self.tray_bar = TrayBar(self)
 
         # System tray icon
@@ -161,7 +165,11 @@ class Manager:
     # ── Widget creation ────────────────────────────────────
 
     def _create_group(self, g: dict) -> GroupWidget:
-        gw = GroupWidget(self, g)
+        if g.get("layout") == "dock":
+            from desktop_widgets.widgets.dock_widget import DockWidget
+            gw = DockWidget(self, g)
+        else:
+            gw = GroupWidget(self, g)
         gw.bind_events()
         self.wins[g["id"]] = gw
         return gw
@@ -171,6 +179,68 @@ class Manager:
         sw.bind_events()
         self.stack_wins[st["id"]] = sw
         return sw
+
+    def _make_room(self, changed: list) -> None:
+        """Move neighbours aside for app widgets that became taller."""
+        from desktop_widgets.services.screens import area_for
+        from desktop_widgets.utils import reflow_push_down
+        for widget in sorted(changed, key=lambda w: w.rect()[1]):
+            x, y, w, h = widget.rect()
+            area = area_for(self.root, x, y, w, h)
+            left, top, right, bottom = area
+            others = [o for o in self.all_widgets()
+                      if o is not widget and area_for(self.root, *o.rect()) == area]
+            for other, (ox, oy) in reflow_push_down(x, y, w, h, others, right - left, bottom - top,
+                                                    origin=(left, top)).items():
+                if (ox, oy) != other.rect()[:2]:
+                    other.win.geometry(f"+{ox}+{oy}")
+                    other._save_geometry()
+
+    # ── Apps widget layouts ────────────────────────────────
+
+    LAYOUTS = (("bento", "Tiles"), ("dock", "Dock"), ("grid", "Simple grid"))
+
+    def set_group_layout(self, gid: int, layout: str) -> None:
+        """Show an Apps widget as tiles, a dock or a plain grid."""
+        group = next((g for g in self.data["groups"] if g["id"] == gid), None)
+        if group is None or group.get("layout", "bento") == layout:
+            return
+        group["layout"] = layout
+        group["collapsed"] = False
+        if gid in self.wins:
+            self.wins.pop(gid).destroy()
+            self._make_room([self._create_group(group)])
+        config.save(self.data)
+
+    def set_stack_layout(self, sid: int, layout: str) -> None:
+        st = next((s for s in self.data.get("stacks", []) if s["id"] == sid), None)
+        if st is None or st.get("layout", "bento") == layout:
+            return
+        st["layout"] = layout
+        sw = self.stack_wins.get(sid)
+        if sw:
+            sw._refresh_size(); sw.redraw()
+        config.save(self.data)
+
+    def _layout_items(self, menu, current: str, choose, options) -> None:
+        for key, label in options:
+            menu.add_command(label=f"{'✓' if key == current else '▦'}  {label}",
+                             command=lambda k=key: choose(k))
+
+    def set_big_tile(self, gid: int, path: str | None) -> None:
+        """Keep one app as the big tile, or (None) go back to the most used one."""
+        group = next((g for g in self.data["groups"] if g["id"] == gid), None)
+        if group is None:
+            return
+        if path:
+            group["pinned"] = path
+        else:
+            group.pop("pinned", None)
+        gw = self.group_widget(gid)
+        if gw:
+            gw._top_app.pop(gid, None)
+            gw.redraw()
+        config.save(self.data)
 
     def all_widgets(self) -> list:
         """Every widget window on the desktop."""
@@ -315,6 +385,9 @@ class Manager:
         m.add_command(label="✎  Rename widget", command=lambda: self.rename_stack(st))
         m.add_command(label="📂  Split into separate Apps widgets", command=lambda: self.unstack(st["id"]))
         m.add_command(label="✨  Organize folders…", command=self.open_organizer)
+        m.add_separator()
+        self._layout_items(m, st.get("layout", "bento"), lambda k: self.set_stack_layout(st["id"], k),
+                           [o for o in self.LAYOUTS if o[0] != "dock"])
         m.add_separator()
         m.add_command(label="⚙  Settings", command=lambda: self.open_settings("widgets"))
         m.add_command(label="⏻  Quit", command=self._quit)
@@ -1175,8 +1248,12 @@ class Manager:
 
     def group_ctx(self, e: tk.Event, group: dict) -> None:
         m = self._menu()
+        m.add_command(label="➕  Add apps",     command=lambda: self.add_app(group["id"]))
         m.add_command(label="✎  Rename",       command=lambda: self.rename_group(group))
         m.add_command(label="🗑  Clear all",   command=lambda: self.clear_group(group["id"]))
+        m.add_separator()
+        self._layout_items(m, group.get("layout", "bento"),
+                           lambda k: self.set_group_layout(group["id"], k), self.LAYOUTS)
         m.add_separator()
         for st in self.data.get("stacks", []):
             m.add_command(label=f"📁  Add to stack '{st['name']}'",
@@ -1196,6 +1273,13 @@ class Manager:
         m = self._menu()
         m.add_command(label=f"▶  Launch {name}", command=lambda: self.launch(path))
         m.add_separator()
+        gw = self.group_widget(gid)
+        group = gw.group if gw else {}
+        if gw and gw.style == "bento" and len(group["apps"]) >= 4 and gw.cols >= 3:
+            if group.get("pinned") == path:
+                m.add_command(label="▦  Show the most used app big", command=lambda: self.set_big_tile(gid, None))
+            elif group["apps"][gw.top_index()]["path"] != path:
+                m.add_command(label="▦  Make this the big tile", command=lambda: self.set_big_tile(gid, path))
         m.add_command(label="✎  Rename", command=lambda: self.rename_app(path, gid))
         m.add_command(label="◈  Change icon", command=lambda: self.change_app_icon(path, gid))
         m.add_command(label="✕  Remove", command=lambda: self.remove_app(path, gid))
@@ -1227,6 +1311,8 @@ class Manager:
         app['icon_path'] = image
         from desktop_widgets.utils import clear_icon_cache
         clear_icon_cache(path)
+        from desktop_widgets.ui.app_cards import forget_app
+        forget_app(self.root, path)
         config.save(self.data)
         gw = self.group_widget(gid)
         if gw:

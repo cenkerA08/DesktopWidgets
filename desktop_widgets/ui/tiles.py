@@ -228,7 +228,7 @@ def _fill(image: Image.Image, size: int) -> Image.Image:
     return canvas
 
 
-_color_cache: dict[tuple, str] = {}
+_color_cache: dict[tuple, str | None] = {}
 
 
 def icon_color(app: dict, fallback: str) -> str:
@@ -252,8 +252,8 @@ def icon_color(app: dict, fallback: str) -> str:
                 n = len(pixels)
                 best = '#%02x%02x%02x' % tuple(sum(p[i] for p in pixels)//n for i in range(3))
                 score = weight
-        _color_cache[key] = best or fallback
-    return _color_cache[key]
+        _color_cache[key] = best            # None: no colour of its own, follow the theme
+    return _color_cache[key] or fallback
 
 
 def clear_icon(path: str) -> None:
@@ -403,6 +403,7 @@ class TileMotion:
         self.springs: dict = {}
         self.items: dict = {}
         self.painted: dict = {}
+        self.tints: dict = {}        # idx -> lift -> (label colour, visible)
         self.hovered = None
         self._after = None
         self._last = 0.0
@@ -413,10 +414,14 @@ class TileMotion:
 
     def clear(self) -> None:
         """Call at the start of every full draw."""
-        self.items, self.painted = {}, {}
+        self.items, self.painted, self.tints = {}, {}, {}
 
-    def bind(self, idx, item, label, render) -> None:
+    def bind(self, idx, item, label, render, tint=None) -> None:
+        """tint(lift) -> (colour, visible) styles the label; without it the label
+        just gets brighter under the pointer."""
         self.items[idx] = (item, label, render)
+        if tint:
+            self.tints[idx] = tint
         self.painted[idx] = round(self.lift(idx), 2)
 
     def _spring(self, idx):
@@ -485,7 +490,10 @@ class TileMotion:
                 refs = cv.__dict__.setdefault('_lift_refs', {})
                 refs[idx] = photo
                 cv.itemconfigure(item, image=photo)
-                if label:
+                if label and idx in self.tints:
+                    fill, visible = self.tints[idx](value)
+                    cv.itemconfigure(label, fill=fill, state='normal' if visible else 'hidden')
+                elif label:
                     cv.itemconfigure(label, fill=self.colors[1] if value > 0.5 else self.colors[0])
             except Exception:
                 pass

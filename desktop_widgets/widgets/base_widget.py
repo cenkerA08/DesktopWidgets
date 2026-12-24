@@ -52,6 +52,8 @@ class BaseWidget:
         "s":  "size_ns",    "":   "arrow",
     }
 
+    HEADER = True       # False: no title bar, so no collapse button or resize grip
+
     def __init__(self, mgr: "Manager") -> None:
         self.mgr = mgr
         self._collapsed = False
@@ -122,6 +124,9 @@ class BaseWidget:
         # so the corners stay clean on any wallpaper.
         card(self.cv, 0, 0, self.W, self.H, r, t.bg, t.border)
 
+        if not self.HEADER:
+            self._draw()
+            return
         # Collapse chevron
         self.cv.create_rectangle(0, 0, HDR_H, HDR_H,
                                  fill="", outline="", tags="collapse_btn")
