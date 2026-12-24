@@ -35,11 +35,11 @@ class StackDialog:
         self.win.bind('<Escape>', lambda e: self.close())
         cv = tk.Canvas(self.win, bg=CHROMA, highlightthickness=0)
         cv.pack(fill='both', expand=True)
-        paint_shell(cv, width, height, t, 'Create a stack', self.close,
-                    'Flip through several folders in one widget')
+        paint_shell(cv, width, height, t, 'Create app tabs', self.close,
+                    'Combine app widgets into one, with a tab for each')
 
         # Name field
-        tk.Label(cv, text='Stack name', bg=t.bg, fg=t.txt, font=TYPE['body']).place(x=28, y=88)
+        tk.Label(cv, text='Widget name', bg=t.bg, fg=t.txt, font=TYPE['body']).place(x=28, y=88)
         rounded_rect(cv, 28, 112, width - 28, 148, R_CTRL, fill=t.btn, outline=t.border)
         cv.create_line(28 + R_CTRL, 147, width - 28 - R_CTRL, 147, fill=t.accent, width=2)
         self.name = tk.StringVar(value='Games' if any('game' in g['name'].lower() for g in self.folders)
@@ -51,7 +51,7 @@ class StackDialog:
         entry.select_range(0, 'end')
         entry.bind('<Return>', lambda e: self.create())
 
-        tk.Label(cv, text='Folders in this stack', bg=t.bg, fg=t.txt,
+        tk.Label(cv, text='Apps widgets to combine (one tab each)', bg=t.bg, fg=t.txt,
                  font=TYPE['body']).place(x=28, y=164)
         holder = tk.Frame(cv, bg=t.bg)
         cv.create_window(28, 192, window=holder, anchor='nw', width=width - 56,

@@ -97,40 +97,71 @@ def cover_art(game: dict, w: int, h: int, theme) -> Image.Image:
     return image
 
 
-def cover_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
-    """A finished cover tile: rounded, a hairline edge, a soft shadow that grows
-    as the cover lifts toward you on hover (lift 0..1; below 0 pressed in)."""
-    lift = round(max(-1.0, min(1.4, lift)), 2)
-    key = ("tile", id(master._root()), game["appid"], w, h, theme.btn, theme.bg, lift)
+def hours_text(minutes: int) -> str:
+    if not minutes:
+        return ""
+    return f"{minutes // 60:,} h".replace(",", ".") if minutes >= 60 else f"{minutes} min"
+
+
+def _quantize(lift: float) -> float:
+    """Hover frames in 10% steps: smooth to the eye, and each is made only once."""
+    return round(max(-1.0, min(1.4, lift)) * 10) / 10
+
+
+def _cover_parts(game: dict, w: int, h: int, theme):
+    """Everything about a cover that doesn't change while it animates, made once:
+    the rounded art (with a playtime pill) a little larger than needed, and the
+    soft shadow at rest and lifted."""
+    key = ("parts", game["appid"], w, h, theme.btn, game.get("minutes"))
     if key in _covers:
         return _covers[key]
-    art = cover_art(game, w, h, theme)
-    scale = 1 + 0.05 * lift
-    cw, ch = round(w * S * scale), round(h * S * scale)
-    art = art.resize((cw, ch), Image.Resampling.LANCZOS).convert("RGBA")
-    mask = Image.new("L", (cw, ch))
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, cw - 1, ch - 1), radius=7 * S, fill=255)
+    big = 1.08                                          # room for the hover zoom
+    bw, bh = round(w * big * S), round(h * big * S)
+    art = cover_art(game, w, h, theme).resize((bw, bh), Image.Resampling.LANCZOS).convert("RGBA")
+    mask = Image.new("L", (bw, bh))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, bw - 1, bh - 1), radius=round(7 * big * S), fill=255)
     art.putalpha(mask)
-    edge = Image.new("RGBA", (cw, ch))
-    ImageDraw.Draw(edge).rounded_rectangle((0, 0, cw - 1, ch - 1), radius=7 * S,
-                                           outline=(255, 255, 255, 46), width=S)
-    art.alpha_composite(edge)
-    full = ((w + 2 * PAD_SHADOW) * S, (h + 2 * PAD_SHADOW) * S)
-    tile = Image.new("RGBA", full)
+    d = ImageDraw.Draw(art)
+    d.rounded_rectangle((0, 0, bw - 1, bh - 1), radius=round(7 * big * S), outline=(255, 255, 255, 46), width=S)
+    label = hours_text(game.get("minutes") or 0)
+    if label:                                           # playtime pill, bottom left
+        font = _font("segoeuib.ttf", round(9 * big * S))
+        tw = font.getlength(label)
+        px, py, ph = round(6 * big * S), bh - round(22 * big * S), round(16 * big * S)
+        d.rounded_rectangle((px, py, px + tw + round(12 * big * S), py + ph), radius=ph // 2, fill=(10, 12, 18, 175))
+        d.text((px + round(6 * big * S), py + ph / 2), label, font=font, fill=(255, 255, 255, 235), anchor="lm")
+    art = art.resize((round(w * big), round(h * big)), Image.Resampling.LANCZOS)
+    full = (w + 2 * PAD_SHADOW, h + 2 * PAD_SHADOW)
+    shadows = []
+    for h01 in (0.0, 1.0):
+        shadow = Image.new("L", full)
+        ImageDraw.Draw(shadow).rounded_rectangle(
+            (PAD_SHADOW + 2, PAD_SHADOW + 3 + 3 * h01, PAD_SHADOW + w - 2, PAD_SHADOW + h + 2 + 3 * h01),
+            radius=8, fill=round(90 + 50 * h01))
+        shadows.append(shadow.filter(ImageFilter.GaussianBlur(3 + 2 * h01)))
+    _covers[key] = (art, shadows, big)
+    return _covers[key]
+
+
+def cover_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
+    """A finished cover tile: rounded, a hairline edge, the playtime, and a soft
+    shadow that grows as the cover lifts toward you on hover (lift 0..1; below 0
+    pressed in). Frames are cheap: resize the prepared art, blend two shadows."""
+    lift = _quantize(lift)
+    key = ("tile", id(master._root()), game["appid"], w, h, theme.btn, theme.bg, game.get("minutes"), lift)
+    if key in _covers:
+        return _covers[key]
+    art, shadows, big = _cover_parts(game, w, h, theme)
+    scale = 1 + 0.05 * lift
+    aw, ah = round(w * scale), round(h * scale)
+    art = art.resize((aw, ah), Image.Resampling.BICUBIC)
+    full = (w + 2 * PAD_SHADOW, h + 2 * PAD_SHADOW)
     h01 = max(0.0, min(1.0, lift))
-    shadow = Image.new("L", full)
-    x0 = (full[0] - cw) // 2
-    y0 = (full[1] - ch) // 2 - round(3 * max(0.0, lift) * S)
-    ImageDraw.Draw(shadow).rounded_rectangle((x0 + 2 * S, y0 + (3 + 3 * h01) * S, x0 + cw - 2 * S, y0 + ch + (2 + 3 * h01) * S),
-                                             radius=8 * S, fill=round(90 + 50 * h01))
-    shadow = shadow.filter(ImageFilter.GaussianBlur((3 + 2 * h01) * S))
-    dark = Image.new("RGBA", full, (0, 0, 0, 255))
-    dark.putalpha(shadow)
-    tile.alpha_composite(dark)
-    tile.alpha_composite(art, (x0, y0))
-    final = tile.resize((full[0] // S, full[1] // S), Image.Resampling.LANCZOS)
-    photo = ImageTk.PhotoImage(final, master=master._root())
-    if len(_covers) > 600:
+    tile = Image.new("RGBA", full, (0, 0, 0, 255))
+    tile.putalpha(Image.blend(shadows[0], shadows[1], h01))
+    tile.alpha_composite(art, ((full[0] - aw) // 2, (full[1] - ah) // 2 - round(3 * max(0.0, lift))))
+    photo = ImageTk.PhotoImage(tile, master=master._root())
+    if len(_covers) > 900:
         _covers.clear()
     _covers[key] = photo
     return photo
@@ -146,13 +177,12 @@ def _font(name, size):
     return ImageFont.load_default()
 
 
-def hero_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
-    """The "Continue playing" banner: the game's wide artwork, its logo, when you
-    played and your hours over a soft dark fade, and a round Play button.
-    lift (hover) zooms the art in a touch and brightens the button."""
+def _hero_parts(game: dict, w: int, h: int, theme):
+    """The banner's still parts, made once: the artwork (a little larger, for the
+    hover zoom), the fades + logo + text layer, the Play button (normal and
+    bright) and the rounded mask with its hairline edge."""
     from desktop_widgets.theme import mix, on_color
-    lift = round(max(0.0, min(1.0, lift)), 2)
-    key = ("hero", id(master._root()), game["appid"], w, h, theme.accent, theme.bg, lift)
+    key = ("hero-parts", game["appid"], w, h, theme.accent, theme.btn, game.get("minutes"), game.get("last_played"))
     if key in _covers:
         return _covers[key]
     size = (w * S, h * S)
@@ -163,31 +193,27 @@ def hero_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
             art = _load(found[kind], (size[0] * 2, size[1] * 2))
             if art is not None:
                 break
-    zoom = 1 + 0.04 * lift
-    zw, zh = round(size[0] * zoom), round(size[1] * zoom)
+    zoom_max = 1.04
+    big = (round(w * zoom_max), round(h * zoom_max))
     if art is not None:
-        art = ImageOps.fit(art, (zw, zh), method=Image.Resampling.LANCZOS, centering=(0.5, 0.35))
-        art = art.crop(((zw - size[0]) // 2, (zh - size[1]) // 2,
-                        (zw - size[0]) // 2 + size[0], (zh - size[1]) // 2 + size[1]))
+        art = ImageOps.fit(art, big, method=Image.Resampling.LANCZOS, centering=(0.5, 0.35))
     else:
-        art = Image.new("RGB", size, theme.btn)
-    image = art.convert("RGBA")
-    # A soft fade to dark at the bottom (and a little on the left) keeps text readable.
+        art = Image.new("RGB", big, theme.btn)
+    layer = Image.new("RGBA", size)
     fade = Image.new("L", (1, 256))
     for y in range(256):
         fade.putpixel((0, y), round(215 * max(0.0, (y / 255 - 0.3) / 0.7) ** 1.4))
     shade = Image.new("RGBA", size, (8, 10, 16, 255))
     shade.putalpha(fade.resize(size))
-    image.alpha_composite(shade)
+    layer.alpha_composite(shade)
     side = Image.new("L", (256, 1))
     for x in range(256):
         side.putpixel((x, 0), round(110 * max(0.0, 1 - x / 150)))
     shade = Image.new("RGBA", size, (8, 10, 16, 255))
     shade.putalpha(side.resize(size))
-    image.alpha_composite(shade)
-    d = ImageDraw.Draw(image)
+    layer.alpha_composite(shade)
+    d = ImageDraw.Draw(layer)
     pad = 16 * S
-    # The game's own logo when Steam has it, else its name.
     logo_bottom = size[1] - 34 * S
     logo = None
     if "logo" in found:
@@ -198,39 +224,62 @@ def hero_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
             logo = None
     if logo is not None and logo.getbbox():
         logo = logo.crop(logo.getbbox())
-        logo = ImageOps.contain(logo, (round(size[0] * 0.5), round(size[1] * 0.36)),
-                                method=Image.Resampling.LANCZOS)
-        glow = Image.new("RGBA", size)
-        glow.alpha_composite(logo, (pad, logo_bottom - logo.height))
-        shadow = glow.getchannel("A").filter(ImageFilter.GaussianBlur(4 * S)).point(lambda v: v * 0.6)
+        logo = ImageOps.contain(logo, (round(size[0] * 0.5), round(size[1] * 0.36)), method=Image.Resampling.LANCZOS)
+        placed = Image.new("RGBA", size)
+        placed.alpha_composite(logo, (pad, logo_bottom - logo.height))
         dark = Image.new("RGBA", size, (0, 0, 0, 255))
-        dark.putalpha(shadow)
-        image.alpha_composite(dark)
-        image.alpha_composite(glow)
+        dark.putalpha(placed.getchannel("A").filter(ImageFilter.GaussianBlur(4 * S)).point(lambda v: v * 0.6))
+        layer.alpha_composite(dark)
+        layer.alpha_composite(placed)
     else:
-        d.text((pad, logo_bottom), game["name"], font=_font("seguisb.ttf", 17 * S),
-               fill=(255, 255, 255, 255), anchor="ls")
+        d.text((pad, logo_bottom), game["name"], font=_font("seguisb.ttf", 17 * S), fill=(255, 255, 255, 255),
+               anchor="ls")
     d.text((pad, size[1] - 16 * S), steam.played_label(game) or "Ready to play",
            font=_font("segoeui.ttf", 10 * S), fill=(235, 238, 245, 215), anchor="ls")
-    # Play button
-    r = 20 * S
-    cx, cy = size[0] - 34 * S, size[1] - 32 * S
-    accent = mix(theme.accent, "#ffffff", 0.18 * lift)
-    d.ellipse((cx - r - 3 * S, cy - r + 1 * S, cx + r + 3 * S, cy + r + 5 * S), fill=(0, 0, 0, 70))
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=accent)
-    tri = 7 * S
-    d.polygon([(cx - tri * 0.7, cy - tri), (cx - tri * 0.7, cy + tri), (cx + tri, cy)], fill=on_color(theme.accent))
-    # Rounded card with a hairline edge
+    layer = layer.resize((w, h), Image.Resampling.LANCZOS)
+    buttons = []
+    for bright in (0.0, 1.0):
+        r, B = 20 * S, 56 * S
+        button = Image.new("RGBA", (B, B))
+        bd = ImageDraw.Draw(button)
+        c = B // 2
+        bd.ellipse((c - r - 3 * S, c - r + S, c + r + 3 * S, c + r + 5 * S), fill=(0, 0, 0, 70))
+        bd.ellipse((c - r, c - r, c + r, c + r), fill=mix(theme.accent, "#ffffff", 0.18 * bright))
+        tri = 7 * S
+        bd.polygon([(c - tri * 0.7, c - tri), (c - tri * 0.7, c + tri), (c + tri, c)], fill=on_color(theme.accent))
+        buttons.append(button.resize((B // S, B // S), Image.Resampling.LANCZOS))
     mask = Image.new("L", size)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=10 * S, fill=255)
-    image.putalpha(mask)
     edge = Image.new("RGBA", size)
     ImageDraw.Draw(edge).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=10 * S,
                                            outline=(255, 255, 255, 40), width=S)
+    parts = (art, layer, buttons, mask.resize((w, h), Image.Resampling.LANCZOS),
+             edge.resize((w, h), Image.Resampling.LANCZOS))
+    _covers[key] = parts
+    return parts
+
+
+def hero_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
+    """The "Continue playing" banner: the game's wide artwork, its logo, when you
+    played and your hours over a soft dark fade, and a round Play button.
+    lift (hover) zooms the art in a touch and brightens the button."""
+    lift = max(0.0, min(1.0, _quantize(lift)))
+    key = ("hero", id(master._root()), game["appid"], w, h, theme.accent, theme.bg,
+           game.get("minutes"), game.get("last_played"), lift)
+    if key in _covers:
+        return _covers[key]
+    art, layer, buttons, mask, edge = _hero_parts(game, w, h, theme)
+    zoom = 1 + 0.04 * lift
+    zw, zh = round(w * zoom), round(h * zoom)
+    image = art.resize((zw, zh), Image.Resampling.BICUBIC)
+    image = image.crop(((zw - w) // 2, (zh - h) // 2, (zw - w) // 2 + w, (zh - h) // 2 + h)).convert("RGBA")
+    image.alpha_composite(layer)
+    button = Image.blend(buttons[0], buttons[1], lift) if lift else buttons[0]
+    image.alpha_composite(button, (w - 34 - button.width // 2, h - 32 - button.height // 2))
+    image.putalpha(mask)
     image.alpha_composite(edge)
-    image = image.resize((w, h), Image.Resampling.LANCZOS)
     photo = ImageTk.PhotoImage(image, master=master._root())
-    if len(_covers) > 600:
+    if len(_covers) > 900:
         _covers.clear()
     _covers[key] = photo
     return photo

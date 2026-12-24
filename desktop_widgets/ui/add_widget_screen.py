@@ -44,12 +44,12 @@ class AddWidgetScreen:
         cv.pack(fill='both', expand=True)
         paint_shell(cv, width, height, t, 'Add a widget', self.close)
         # Each kind gets its own colour from the theme, used for its badge.
-        choices = [('App folder', 'Your everyday apps and games', 'folder', t.accent, mgr.new_group_dialog),
+        choices = [('Apps', 'Your apps and games', 'folder', t.accent, mgr.new_group_dialog),
                    ('System stats', 'Live CPU, RAM and GPU graphs', 'statsplus', t.accent, mgr.toggle_statsplus),
                    ('Notes', 'A space for your ideas', 'notes', t.accent, mgr.toggle_notes),
-                   ('Folder', 'See what is inside any folder', 'docs', t.accent, mgr.new_docs_dialog),
+                   ('Files', 'A folder, like Downloads', 'docs', t.accent, mgr.new_docs_dialog),
                    ('Media', 'Control what is playing', 'media', t.accent, mgr.toggle_media),
-                   ('Folder stack', 'Flip through folders in one widget', 'stack', t.accent,
+                   ('App tabs', 'App groups with tabs', 'stack', t.accent,
                     mgr.new_stack_dialog),
                    ('Steam', 'Your recent games and installed library', 'steam', t.accent,
                     mgr.toggle_steam)]

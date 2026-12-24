@@ -273,7 +273,7 @@ class Manager:
 
     def rename_stack(self, st: dict) -> None:
         t = config.get_theme(self.data)
-        name = ask_string(self.root, "Rename stack", "Stack name", initial=st["name"], theme=t)
+        name = ask_string(self.root, "Rename", "Widget name", initial=st["name"], theme=t)
         if name and name.strip():
             st["name"] = name.strip()
             config.save(self.data)
@@ -283,7 +283,7 @@ class Manager:
     def new_stack_folder(self, st: dict) -> None:
         """A new, empty folder created straight inside a stack."""
         t = config.get_theme(self.data)
-        name = ask_string(self.root, "New folder", "Folder name", theme=t)
+        name = ask_string(self.root, "New tab", "Tab name", theme=t)
         if not name or not name.strip():
             return
         g = {"id": self.data["next_id"], "name": name.strip(), "apps": [], "x": 60, "y": 60,
@@ -313,9 +313,9 @@ class Manager:
 
     def stack_ctx(self, e: tk.Event, st: dict) -> None:
         m = self._menu()
-        m.add_command(label="➕  New folder in this stack", command=lambda: self.new_stack_folder(st))
-        m.add_command(label="✎  Rename stack", command=lambda: self.rename_stack(st))
-        m.add_command(label="📂  Unstack all folders", command=lambda: self.unstack(st["id"]))
+        m.add_command(label="➕  New tab", command=lambda: self.new_stack_folder(st))
+        m.add_command(label="✎  Rename widget", command=lambda: self.rename_stack(st))
+        m.add_command(label="📂  Split into separate Apps widgets", command=lambda: self.unstack(st["id"]))
         m.add_command(label="✨  Organize folders…", command=self.open_organizer)
         m.add_separator()
         m.add_command(label="⚙  Settings", command=lambda: self.open_settings("widgets"))
@@ -326,14 +326,14 @@ class Manager:
         gid = group["id"]
         ids = st["groups"]
         m = self._menu()
-        m.add_command(label="✎  Rename folder", command=lambda: self.rename_group(group))
+        m.add_command(label="✎  Rename tab", command=lambda: self.rename_group(group))
         if ids.index(gid) > 0:
             m.add_command(label="Move left", command=lambda: self.move_in_stack(gid, -1))
         if ids.index(gid) < len(ids) - 1:
             m.add_command(label="Move right", command=lambda: self.move_in_stack(gid, 1))
-        m.add_command(label="↗  Take out of stack", command=lambda: self.take_out_of_stack(gid))
+        m.add_command(label="↗  Make it its own Apps widget", command=lambda: self.take_out_of_stack(gid))
         m.add_separator()
-        m.add_command(label="✕  Delete folder", command=lambda: self.delete_group(gid))
+        m.add_command(label="✕  Delete tab", command=lambda: self.delete_group(gid))
         m.tk_popup(e.x_root, e.y_root)
 
     # ── All rects (for snapping / reflow) ─────────────────

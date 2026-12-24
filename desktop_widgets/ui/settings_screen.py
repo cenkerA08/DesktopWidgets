@@ -346,7 +346,7 @@ class SettingsScreen:
         self._widget_anchors: dict = {}  # group_id → Frame, for scroll-to
 
         p = self._section(page, t, "Your desktop")
-        self._setting_row(p, t, "Add a widget", "App folders, folder stacks, files, notes, stats and media",
+        self._setting_row(p, t, "Add a widget", "Apps, app tabs, files, notes, stats, media and Steam",
                           lambda parent: _btn(parent, 'Add a widget',
                                               lambda: (self.close(), self.mgr.show_add_picker()),
                                               t, accent=True, icon='add'))
@@ -380,13 +380,13 @@ class SettingsScreen:
         self._launcher_section(page, t)
 
         if self.mgr.data.get("stacks"):
-            p = self._section(page, t, "Folder stacks")
+            p = self._section(page, t, "App tabs")
             for st in self.mgr.data["stacks"]:
                 self._stack_row(p, t, st)
 
         loose = [g for g in self.mgr.data["groups"] if g["id"] in self.mgr.wins]
         if loose:
-            p = self._section(page, t, "App folders")
+            p = self._section(page, t, "Apps")
             for g in loose:
                 self._widget_anchors[g["id"]] = self._widget_row(p, t, g, self.mgr.wins[g["id"]], sw, sh)
 
