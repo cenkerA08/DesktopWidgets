@@ -522,7 +522,9 @@ class MediaWidget(BaseWidget):
                 live_pos = max(0.0, min(1.0,
                     (tr.pos_secs + elapsed) / tr.duration))
                 self._draw_progress_only(live_pos)
-        self._tick_id = self.win.after(500, self._tick)
+        with self._lock:
+            playing = self._track.playing
+        self._tick_id = self.win.after(120 if playing and motion.enabled() else 500, self._tick)
 
     def _draw_progress_only(self, position: float) -> None:
         """Update only the timeline; artwork is retained between polls."""
@@ -636,25 +638,57 @@ class MediaWidget(BaseWidget):
 
     # ── Motion ─────────────────────────────────────────────
 
+    HERO = (15, 1, W_FIXED - 15, 171)     # artwork card inside the body image (inner edge)
+
     def _show_body(self, item, image, song) -> None:
-        """Cross-fade the artwork card when the song changes; otherwise swap instantly."""
+        """On a new song the old artwork card slides out left and the new one
+        slides in from the right; any other redraw swaps instantly."""
         previous, previous_song = getattr(self, '_body_image', None), getattr(self, '_body_song', None)
         self._body_image, self._body_song = image, song
-        fade = (motion.enabled() and previous is not None and previous_song != song
-                and previous.size == image.size and song[0])
-        if not fade:
+        slide = (motion.enabled() and previous is not None and previous_song != song
+                 and previous.size == image.size and song[0])
+        if not slide:
             self._body_photo = ImageTk.PhotoImage(image, master=self.cv)
             self.cv.itemconfigure(item, image=self._body_photo)
             return
-        start = previous.convert('RGBA')
-        end = image.convert('RGBA')
+        x1, y1, x2, y2 = self.HERO
+        old = previous.convert('RGBA').crop(self.HERO)
+        new = image.convert('RGBA').crop(self.HERO)
+        size = new.size
+        mask = Image.new('L', size)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=7, fill=255)
+        base = image.convert('RGBA')
+        under = new.getpixel((size[0] // 2, size[1] - 3))          # the card's own colour
+        travel = 46
         def step(t, e):
             if not self.cv.type(item):           # redrawn meanwhile: that draw wins
                 return
-            self._body_photo = ImageTk.PhotoImage(Image.blend(start, end, e), master=self.cv)
+            card = Image.new('RGBA', size, under)
+            out_img = old.copy(); out_img.putalpha(old.getchannel('A').point(lambda a: int(a * (1 - e))))
+            in_img = new.copy(); in_img.putalpha(new.getchannel('A').point(lambda a: int(a * e)))
+            card.alpha_composite(out_img, (-round(travel * e), 0))
+            card.alpha_composite(in_img, (round(travel * (1 - e)), 0))
+            frame = base.copy()
+            frame.paste(card, (x1, y1), mask)
+            self._body_photo = ImageTk.PhotoImage(frame, master=self.cv)
             self.cv.itemconfigure(item, image=self._body_photo)
         step(0, 0)
-        motion.animate(self.cv, 220, step)
+        motion.animate(self.cv, 320, step)
+
+    def _ripple(self, cmd) -> None:
+        """A ring that spreads from a pressed control."""
+        if not motion.enabled() or cmd not in self._ctrl_hitboxes:
+            return
+        from desktop_widgets.theme import mix
+        x1, y1, x2, y2 = self._ctrl_hitboxes[cmd]
+        cx, cy, r0 = (x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2
+        t = self._theme()
+        ring = self.cv.create_oval(cx - r0, cy - r0, cx + r0, cy + r0, outline=t.accent, width=3)
+        def step(p, e):
+            r = r0 + 18 * e
+            self.cv.coords(ring, cx - r, cy - r, cx + r, cy + r)
+            self.cv.itemconfigure(ring, outline=mix(t.accent, t.bg, e), width=max(1, 3 - 2 * e))
+        motion.animate(self.cv, 380, step, lambda: self.cv.delete(ring))
 
     def _paint_equalizer(self, t) -> None:
         """Three bouncing bars before "Playing", like a music app's live indicator."""
@@ -711,6 +745,7 @@ class MediaWidget(BaseWidget):
         cmd = getattr(self, "_pending_cmd", None)
         self._pending_cmd = None
         if cmd and not self._moved:
+            self._ripple(cmd)
             self._send_command(cmd)
 
     def _on_cursor(self, e: tk.Event) -> None:
