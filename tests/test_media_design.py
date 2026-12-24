@@ -93,6 +93,13 @@ class MediaDesignTests(unittest.TestCase):
             self.assertEqual(image.getpixel((0, image.height-1))[:3], (1, 2, 3))   # keyed out
             self.assertEqual(image.getpixel((60, 60))[3], 255)
 
+    def test_old_mascotte_settings_are_dropped(self):
+        data = config._default()
+        data.update(mascot='ghost', mascot_offered=True)
+        migrated = config._migrate(data)
+        self.assertNotIn('mascot', migrated)
+        self.assertNotIn('mascot_offered', migrated)
+
     def test_song_colour_reads_well_on_every_theme(self):
         from desktop_widgets.widgets import media_widget as mw
         covers = ['#e0101c', '#ffe600', '#050a30', '#40a0a0', '#ff80c0', '#2ecc40']

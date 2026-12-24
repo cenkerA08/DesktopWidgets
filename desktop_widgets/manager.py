@@ -111,8 +111,6 @@ class Manager:
         from desktop_widgets.services.screens import work_areas
         self._screen_areas = work_areas(self.root)
         self.root.after(2000, self._check_screens)
-        from desktop_widgets.ui.mascots import Companion
-        self.companion = Companion(self)      # the mascotte holding the media widget
         self._wall_sig = None
         self.root.after(3000, self._check_wallpaper)
 

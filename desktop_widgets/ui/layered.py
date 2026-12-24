@@ -3,7 +3,7 @@
 Tk's -transparentcolor can only hide one exact colour, so soft edges get dark
 fringes. A layered window shows a PIL RGBA image as-is: glows, shadows and
 antialiased edges blend straight onto whatever is behind it (the wallpaper).
-Used for the New Year fireworks and the mascottes.
+Used for the widgets' soft shadows and the New Year fireworks.
 """
 from __future__ import annotations
 

@@ -211,7 +211,7 @@ PRESETS: dict[str, Theme] = {
     "Mist":     _light("#eef2f6", "#f9fbfd", "#2167d1", txt2="#5a6472"),
     "Sand":     _light("#f4f0ea", "#fcfaf6", "#a35a14", txt2="#6b6158", ok="#4f7a28",
                        dn_col="#4f7a28"),
-    # Playful palettes (pair them with a mascotte in Settings, if you like).
+    # Playful palettes.
     "Spooky":   _dark("#15111b", "#211a29", "#ff8a2b", txt2="#b0a3bd", txt3="#e2d8ec",
                       ok="#9be15d", dn_col="#9be15d", up_col="#ff8a2b"),
     "Cyberpunk": _dark("#0d0b14", "#17132a", "#ff2bd6", txt2="#a59bc4", txt3="#e3dcff",

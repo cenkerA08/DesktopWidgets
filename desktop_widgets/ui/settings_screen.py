@@ -264,10 +264,6 @@ class SettingsScreen:
         current = self.mgr.data.get("theme_preset", "Dark")
         _preset_swatch_row(pf, t, current, self._apply_preset)
 
-        p = self._section(page, t, "Mascotte")
-        self._caption(p, t, "A little character that holds on to your media player. Works with any theme.")
-        self._mascot_picker(p, t)
-
         def choices(parent, options, selected, choose, width=150, cols=4, height=56):
             frame = tk.Frame(parent, bg=t.bg)
             frame.pack(fill='x', padx=16, pady=(4, 14))
@@ -750,33 +746,6 @@ class SettingsScreen:
             from desktop_widgets.services import wallpaper
             return wallpaper.theme() or PRESETS["Dark"]
         return PRESETS[name]
-
-    def _mascot_picker(self, parent, t):
-        """Cards with each mascotte (and None), like the theme thumbnails."""
-        from desktop_widgets.ui.drawing import rounded_rect
-        from desktop_widgets.ui.mascots import MASCOTS, paint_mascot
-        current = self.mgr.data.get("mascot", "")
-        row = tk.Frame(parent, bg=t.bg)
-        row.pack(fill="x", padx=16, pady=(6, 14))
-        W, H = 112, 112
-        for i, (key, label) in enumerate(MASCOTS):
-            chosen = key == current
-            cv = tk.Canvas(row, width=W, height=H, bg=t.bg, highlightthickness=0, cursor="hand2")
-            cv.grid(row=i // 5, column=i % 5, padx=(0, 8), pady=(0, 6))
-            rounded_rect(cv, 0, 0, W, 86, 8, fill=t.btn, outline=t.accent if chosen else t.border,
-                         width=2 if chosen else 1)
-            if key:
-                paint_mascot(cv, W // 2, 44, key, 72)
-            else:
-                cv.create_text(W // 2, 43, text="No mascotte", fill=t.txt2, font=TYPE["caption"])
-            cv.create_text(2, 100, text=label, anchor="w", fill=t.txt if chosen else t.txt3,
-                           font=TYPE["caption"])
-            cv.bind("<ButtonRelease-1>", lambda e, k=key: self._set_mascot(k))
-
-    def _set_mascot(self, key: str) -> None:
-        self.mgr.data["mascot"] = key
-        config.save(self.mgr.data)
-        self._rebuild()          # the companion picks the change up on its next frame
 
     def _apply_preset(self, name: str) -> None:
         preset = self._preset_theme(name)

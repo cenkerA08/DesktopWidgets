@@ -83,6 +83,8 @@ def _default() -> dict:
 
 def _migrate(d: dict) -> dict:
     """Bring old data format up to current version."""
+    for old in ("mascot", "mascot_offered"):      # mascottes were removed after 1.1.4
+        d.pop(old, None)
     if not d.get("design_revision"):
         d["corner_radius"] = 16
         d["design_revision"] = 1
