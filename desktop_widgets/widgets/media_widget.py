@@ -251,7 +251,12 @@ def _render_media(w: int, h: int, tr: "_Track", t,
                            method=Image.Resampling.LANCZOS)
     else:
         art = Image.new("RGBA", (art_size*S, art_size*S), mix(t.btn, t.txt, 0.06))
-        icon = widget_icon('media', t.txt2, size=40*S)
+        if getattr(t, 'mascot', ''):
+            # Character themes: the mascot keeps the empty player company.
+            from desktop_widgets.ui.mascots import mascot_image
+            icon = mascot_image(t.mascot, 84*S // 2).resize((84*S, 84*S), Image.Resampling.LANCZOS)
+        else:
+            icon = widget_icon('media', t.txt2, size=40*S)
         art.alpha_composite(icon, ((art_size*S-icon.width)//2, (art_size*S-icon.height)//2))
     mask = Image.new("L", art.size)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, art.width-1, art.height-1), radius=6*S, fill=255)
