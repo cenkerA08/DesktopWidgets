@@ -93,6 +93,29 @@ class MediaDesignTests(unittest.TestCase):
             self.assertEqual(image.getpixel((0, image.height-1))[:3], (1, 2, 3))   # keyed out
             self.assertEqual(image.getpixel((60, 60))[3], 255)
 
+    def test_song_colour_reads_well_on_every_theme(self):
+        from desktop_widgets.widgets import media_widget as mw
+        covers = ['#e0101c', '#ffe600', '#050a30', '#40a0a0', '#ff80c0', '#2ecc40']
+        for theme in PRESETS.values():
+            for colour in covers:
+                art = Image.new('RGB', (40, 40), colour)
+                accent = mw._hex(mw._song_accent(art, theme))
+                self.assertGreater(mw._contrast(accent, mw._hex(theme.bg)), 3, (theme.bg, colour))
+            for grey in ('#000000', '#808080', '#ffffff'):     # no colour to take: the theme's own
+                self.assertEqual(mw._song_accent(Image.new('RGB', (40, 40), grey), theme), theme.accent)
+            self.assertEqual(mw._song_accent(None, theme), theme.accent)
+
+    def test_text_stays_readable_on_the_cover_wash(self):
+        from desktop_widgets.widgets import media_widget as mw
+        size = (W_FIXED, FIXED_H-HDR_H)
+        for theme in PRESETS.values():
+            for colour in ('#000000', '#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00'):
+                wash = mw._wash(Image.new('RGB', (40, 40), colour), size, theme)
+                behind = wash.getpixel((W_FIXED//2, size[1]-10))[:3]
+                self.assertGreater(mw._contrast(mw._hex(theme.txt), behind), 4.5, (theme.bg, colour))
+                # nothing at the top, so the header has no seam
+                self.assertEqual(wash.getpixel((W_FIXED//2, 0))[:3], mw._hex(theme.bg))
+
     def test_controls_and_seek_reset_for_empty_and_collapsed_states(self):
         root = tk.Tk()
         root.withdraw()

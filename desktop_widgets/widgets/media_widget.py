@@ -1,6 +1,7 @@
 """
 media_widget.py — Now Playing widget.
-PIL-rendered layout: large album art, clean text, progress bar, controls.
+PIL-rendered layout: album art, title, progress bar and controls on a soft wash
+of the cover's own colours.
 Uses Windows WinRT GlobalSystemMediaTransportControls API (pip install winsdk).
 """
 from __future__ import annotations
@@ -38,7 +39,7 @@ W_FIXED  = 360     # fixed widget width
 SCALE    = 3       # PIL render scale for antialiasing
 
 # Computed fixed height — must match _render_media layout exactly
-_BODY_H  = 300
+_BODY_H  = 266
 FIXED_H  = HDR_H + _BODY_H
 
 
@@ -185,9 +186,9 @@ def _best_font(text: str, preferred_name: str, size: int):
 
 def _layout(w):
     """Body coordinates shared by rendering, seeking and playback hit targets."""
-    return {"progress": (26, 200, w-26, 204), "controls_y": 258,
-            "controls": {"prev": (w//2-70, 19),
-                         "play_pause": (w//2, 24), "next": (w//2+70, 19)}}
+    return {"progress": (24, 176, w-24, 180), "controls_y": 226,
+            "controls": {"prev": (w//2-66, 19),
+                         "play_pause": (w//2, 23), "next": (w//2+66, 19)}}
 
 
 def _time_label(seconds):
@@ -196,27 +197,102 @@ def _time_label(seconds):
     return f"{minutes}:{seconds:02d}"
 
 
-_backdrop_cache: dict = {}
+def _rgb_luminance(rgb):
+    def channel(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126*channel(rgb[0]) + 0.7152*channel(rgb[1]) + 0.0722*channel(rgb[2])
 
 
-def _backdrop(art, size, tint, S):
-    """Blurred, tinted album art for the hero card (cached: the blur is slow,
-    and the artwork only changes when the song does)."""
-    from PIL import ImageOps
-    key = (id(art), size, tint)
-    if key not in _backdrop_cache:
+def _contrast(a, b):
+    """WCAG contrast ratio of two RGB colours."""
+    a, b = sorted((_rgb_luminance(a), _rgb_luminance(b)), reverse=True)
+    return (a + 0.05) / (b + 0.05)
+
+
+def _icon_on(color):
+    """Black or white, whichever reads better on this colour."""
+    rgb = _hex(color)
+    return '#000000' if _contrast(rgb, (0, 0, 0)) > _contrast(rgb, (255, 255, 255)) * 1.6 else '#ffffff'
+
+
+# The last few covers' colours. The cover itself is kept beside each result, so
+# its id() cannot be reused by another image while the entry lives.
+_song_colours: dict = {}
+
+
+def _remember(kind, art, extra, make):
+    key = (kind, id(art), extra)
+    if key not in _song_colours:
+        while len(_song_colours) > 7:
+            _song_colours.pop(next(iter(_song_colours)))
+        _song_colours[key] = (art, make())
+    return _song_colours[key][1]
+
+
+def _song_accent(art, t) -> str:
+    """The cover's main colour, light or dark enough to stand out on the widget.
+    Covers without a real colour (black and white, grey) keep the theme's accent."""
+    from desktop_widgets.theme import is_light
+    if art is None:
+        return t.accent
+    light = is_light(t)
+
+    def pick():
+        import colorsys
+        small = art.convert('RGB').resize((32, 32), Image.Resampling.BOX)
+        votes: dict = {}                       # hue bucket -> [weight, r, g, b]
+        for y in range(32):
+            for x in range(32):
+                r, g, b = small.getpixel((x, y))
+                chroma = (max(r, g, b) - min(r, g, b)) / 255
+                if chroma < 0.12:
+                    continue
+                hue = colorsys.rgb_to_hsv(r/255, g/255, b/255)[0]
+                vote = votes.setdefault(int(hue*12 + 0.5) % 12, [0.0, 0.0, 0.0, 0.0])
+                weight = chroma ** 2
+                for i, v in enumerate((1, r, g, b)):
+                    vote[i] += weight * v
+        if not votes or sum(v[0] for v in votes.values()) < 4:
+            return t.accent
+        weight, *total = max(votes.values(), key=lambda v: v[0])
+        h, l, sat = colorsys.rgb_to_hls(*(v / weight / 255 for v in total))
+        sat = max(0.5, min(0.8, sat))
+        l = 0.42 if light else 0.68
+        bg = _hex(t.bg)
+        while True:                            # step away from the card until it reads well
+            rgb = tuple(round(v*255) for v in colorsys.hls_to_rgb(h, l, sat))
+            if _contrast(rgb, bg) >= 4 or not 0.2 < l < 0.85:
+                return '#%02x%02x%02x' % rgb
+            l += -0.03 if light else 0.03
+    return _remember('accent', art, (t.bg, t.accent), pick)
+
+
+def _wash(art, size, t):
+    """The cover, blurred into soft light and toned to the theme so text on it
+    stays easy to read: it starts clear under the header and deepens downward."""
+    from PIL import ImageEnhance, ImageOps
+    from desktop_widgets.theme import is_light
+
+    def make():
         w, h = size
-        small = ImageOps.fit(art.convert('RGBA'), (w//2, h//2), method=Image.Resampling.BILINEAR)
-        small = small.filter(ImageFilter.GaussianBlur(10))
-        small = Image.blend(small, Image.new('RGBA', small.size, tint), 0.8)
-        _backdrop_cache.clear()
-        _backdrop_cache[key] = small.resize((w*S, h*S), Image.Resampling.BILINEAR)
-    return _backdrop_cache[key]
+        small = ImageOps.fit(art.convert('RGB'), (64, 48), method=Image.Resampling.BILINEAR)
+        small = ImageEnhance.Color(small.filter(ImageFilter.GaussianBlur(10))).enhance(1.35)
+        if is_light(t):
+            small = small.point(lambda v: round(255 - (255 - v)*0.42))
+        else:
+            small = small.point(lambda v: round(v*0.42))
+        colour = small.resize((w, h), Image.Resampling.BICUBIC)
+        fade = Image.linear_gradient('L').resize((w, h), Image.Resampling.BILINEAR)
+        fade = fade.point(lambda v: round(255*0.46*motion.ease_in_out(min(1.0, v/255/0.7))))
+        return Image.composite(colour, Image.new('RGB', (w, h), t.bg), fade).convert('RGBA')
+    return _remember('wash', art, (size, t.bg), make)
 
 
-ART_X, ART_Y, ART_SIZE = 30, 22, 128       # album art inside the body
+ART_X, ART_Y, ART_SIZE = 22, 14, 136       # album art inside the body
+ART_RADIUS = 10
 ART_PAD = 14                                 # room around it for the shadow and the bounce
-VINYL_OUT = 26                               # how far the record slides out while playing
+VINYL_OUT = 30                               # how far the record slides out while playing
 VINYL_D = ART_SIZE - 6                       # record diameter
 
 
@@ -269,7 +345,9 @@ def _vinyl_sprite(tr, active, S=3):
     shine.putalpha(gloss)
     size = (VINYL_D, VINYL_D)
     return disc.resize(size, Image.Resampling.LANCZOS), shine.resize(size, Image.Resampling.LANCZOS)
-STRIP = (W_FIXED//2 - 110, 226, W_FIXED//2 + 110, 290)   # body area holding the controls
+
+
+STRIP = (W_FIXED//2 - 110, 194, W_FIXED//2 + 110, 258)   # body area holding the controls
 
 
 def _art_sprite(tr, t, active, S):
@@ -287,14 +365,14 @@ def _art_sprite(tr, t, active, S):
         icon = widget_icon('media', t.txt2, size=40*S)
         art.alpha_composite(icon, ((size-icon.width)//2, (size-icon.height)//2))
     mask = Image.new("L", art.size)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size-1, size-1), radius=6*S, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size-1, size-1), radius=ART_RADIUS*S, fill=255)
     art.putalpha(mask)
     sprite = Image.new("RGBA", (size + 2*pad,)*2)
     if real:      # a soft shadow lifts the cover off the card
         shadow = Image.new("L", sprite.size)
         ImageDraw.Draw(shadow).rounded_rectangle((pad+2*S, pad+4*S, pad+size-2*S, pad+size+1*S),
-                                                 radius=8*S, fill=80)
-        shadow = shadow.filter(ImageFilter.GaussianBlur(5*S))
+                                                 radius=ART_RADIUS*S, fill=95)
+        shadow = shadow.filter(ImageFilter.GaussianBlur(4.5*S))
         dark = Image.new("RGBA", sprite.size, (0, 0, 0, 255))
         dark.putalpha(shadow)
         sprite.alpha_composite(dark)
@@ -386,14 +464,16 @@ def _icon_font(px):
     return _font_cache[px]
 
 
-def _render_controls(w, t, active, morph, hover, press, S=SCALE):
-    """Transport controls (prev, play/pause, next) for the STRIP area, at scale S.
+def _render_controls(w, t, active, morph, hover, press, S=SCALE, accent=None):
+    """Transport controls (prev, play/pause, next) for the STRIP area, at scale S,
+    on a transparent background. accent: the song's colour (default: the theme's).
 
     morph 0..1 turns the play icon into pause; hover/press map a command to
     0..1 and make its button light up, grow a touch or sink when pressed."""
-    from desktop_widgets.theme import ICON, mix, on_color, is_light
+    from desktop_widgets.theme import ICON, mix, is_light
     x0, y0, x1, y1 = STRIP
-    img = Image.new("RGBA", ((x1-x0)*S, (y1-y0)*S), t.bg)
+    accent = accent or t.accent
+    img = Image.new("RGBA", ((x1-x0)*S, (y1-y0)*S), _hex_rgba(t.bg, 0))
     d = ImageDraw.Draw(img)
     layout = _layout(w)
     cy = layout['controls_y'] - y0
@@ -419,17 +499,17 @@ def _render_controls(w, t, active, morph, hover, press, S=SCALE):
         scale = 1 + (0.05 if primary else 0.0)*h - 0.12*p
         r = radius*scale
         if primary:
-            fill = mix(t.accent, '#000000' if is_light(t) else '#ffffff', 0.12*h) if active \
+            fill = mix(accent, '#000000' if is_light(t) else '#ffffff', 0.12*h) if active \
                 else mix(t.btn, t.txt, 0.08)
             d.ellipse(((cx-r)*S, (cy-r)*S, (cx+r)*S, (cy+r)*S), fill=fill)
-            color = on_color(t.accent) if active else t.txt2
+            color = _icon_on(accent) if active else t.txt2
             for name, amount in (('play', 1-morph), ('pause', morph)):
                 if amount > 0.02:      # one icon shrinks and fades as the other grows in
                     symbol(cx, name, 17*scale*(0.55 + 0.45*amount), color, amount)
         else:
             if h > 0.01 or p > 0.01:
                 d.ellipse(((cx-r)*S, (cy-r)*S, (cx+r)*S, (cy+r)*S),
-                          fill=mix(t.bg, t.btn_h, min(1.0, h + p)))
+                          fill=_hex_rgba(t.txt, round(26*min(1.0, h + p))))
             symbol(cx, command, 14*scale, t.txt if active else t.txt2)
     return img
 
@@ -439,73 +519,63 @@ def _render_media(w: int, h: int, tr: "_Track", t,
                   controls=True) -> "Image.Image":
     """The widget body as one antialiased image: artwork card, timeline and controls.
     The widget itself passes art=False, controls=False and animates those as overlays."""
-    from PIL import ImageOps
-    from desktop_widgets.ui.drawing import widget_icon, key_out
-    from desktop_widgets.theme import PIL_FONT, PIL_SEMI, PIL_ICONS, ICON, mix, on_color, is_light
+    from desktop_widgets.ui.drawing import card_image, key_out
+    from desktop_widgets.theme import PIL_FONT, PIL_SEMI, mix
     S = SCALE
-    img = Image.new("RGBA", (w*S, h*S), t.bg)
-    d = ImageDraw.Draw(img)
-    def box(coords):
-        return tuple(int(v*S) for v in coords)
-    def text(x, y, value, size, color, semibold=False, anchor="lt", max_width=None):
-        font = _best_font(value, PIL_SEMI if semibold else PIL_FONT, size*S)
-        if max_width is not None:
-            value = _truncate(value, font, int(max_width*S))
-        d.text((int(x*S), int(y*S)), value, fill=color, font=font, anchor=anchor)
-
     active = bool(tr.title) and available
-    R = 8
-    # Artwork card: the album art, blurred and dimmed, ties the card to the song.
-    hero = box((14, 0, w-14, 172))
-    hw, hh = w-28, 172
-    if tr.art_img is not None and active:
-        backdrop = _backdrop(tr.art_img, (hw, hh), t.btn, S)
-        hero_mask = Image.new('L', backdrop.size)
-        ImageDraw.Draw(hero_mask).rounded_rectangle((0, 0, backdrop.width-1, backdrop.height-1),
-                                                    radius=R*S, fill=255)
-        img.paste(backdrop, (14*S, 0), hero_mask)
-    else:
-        d.rounded_rectangle(hero, radius=R*S, fill=t.btn)
-    d.rounded_rectangle(hero, radius=R*S, outline=t.border, width=S)
-    art_size = ART_SIZE
-    ax, ay = ART_X, ART_Y
+    cover = tr.art_img if active else None
+    img = Image.new("RGBA", (w*S, h*S), t.bg)
+    if cover is not None:
+        img.paste(_wash(cover, (w, h), t).resize(img.size, Image.Resampling.BILINEAR), (0, 0))
+    d = ImageDraw.Draw(img)
     if art:
-        img.alpha_composite(_art_sprite(tr, t, active, S), ((ax-ART_PAD)*S, (ay-ART_PAD)*S))
+        img.alpha_composite(_art_sprite(tr, t, active, S), ((ART_X-ART_PAD)*S, (ART_Y-ART_PAD)*S))
 
-    tx = ax + art_size + VINYL_OUT + 14         # room for the record peeking out
-    tw = w - tx - 28
-    text(tx, 26, (tr.source or 'Now playing') if active else 'Media', 9, t.txt2, max_width=tw)
-    title = tr.title if active else ('Nothing playing' if available else 'Media unavailable')
-    title_font = _best_font(title, PIL_SEMI, 15*S)
-    lines = _wrap(title, title_font, tw*S)
-    for i, line in enumerate(lines[:2]):
-        if i == 1 and len(lines) > 2:
-            line += '\u2026'
-        text(tx, 46+i*22, line, 15, t.txt, semibold=True, max_width=tw)
-    artist = tr.artist or tr.album or 'Unknown artist'
+    # Text block, centred against the cover. (room for the record while a song is on)
+    tx = ART_X + ART_SIZE + (VINYL_OUT + 18 if active else 20)
+    tw = w - tx - 18
+    rows = []                                   # (text, size, colour, semibold, line height)
+    def add(value, size, color, semibold, line, limit):
+        font = _best_font(value, PIL_SEMI if semibold else PIL_FONT, size*S)
+        lines = _wrap(value, font, tw*S)
+        if len(lines) > limit:                  # the last line we show says there is more
+            lines[limit-1:] = [' '.join(lines[limit-1:])]
+        rows.extend((_truncate(l, font, tw*S), font, color, line) for l in lines)
+    quiet = mix(t.txt2, t.txt3, 0.5)            # a little stronger than usual: it sits on colour
     if active:
-        artist_y = 50 + 22*min(2, len(lines)) + 6
-        text(tx, artist_y, artist, 10, t.txt3, max_width=tw)
-        if tr.album and tr.album != tr.title and tr.album != artist:
-            text(tx, artist_y+18, tr.album, 9, t.txt2, max_width=tw)
+        artist = tr.artist or tr.album or 'Unknown artist'
+        add(tr.title, 17, t.txt, True, 23, 2)
+        rows.append(('', None, None, 5))
+        add(artist, 12, t.txt3, False, 18, 1)
+        if tr.album and tr.album not in (tr.title, artist):
+            add(tr.album, 11, quiet, False, 17, 1)
+        if tr.source:
+            add(tr.source, 11, quiet, False, 17, 1)
     else:
-        hint = 'Play something in your music app.' if available else 'Media integration could not start.'
-        font = _best_font(hint, PIL_FONT, 10*S)
-        for i, line in enumerate(_wrap(hint, font, tw*S)[:3]):
-            text(tx, 74+i*16, line, 10, t.txt2, max_width=tw)
+        add('Nothing playing' if available else 'Media unavailable', 17, t.txt, True, 23, 2)
+        rows.append(('', None, None, 5))
+        add('Play something in your music app.' if available else 'Media integration could not start.',
+            12, t.txt2, False, 18, 3)
+    y = ART_Y + (ART_SIZE - sum(row[3] for row in rows)) / 2
+    for value, font, color, line in rows:
+        if value:
+            d.text((tx*S, round((y + line/2)*S)), value, fill=color, font=font, anchor='lm')
+        y += line
 
     if controls:
         strip = _render_controls(w, t, active, 1.0 if tr.playing and active else 0.0,
-                                 {hover: 1.0} if hover else {}, {}, S)
-        img.paste(strip, (STRIP[0]*S, STRIP[1]*S))
-    # Cut only the outer bottom corners so the card's rounded edge continues.
+                                 {hover: 1.0} if hover else {}, {}, S, _song_accent(cover, t))
+        img.alpha_composite(strip, (STRIP[0]*S, STRIP[1]*S))
+    # Lay the body inside the widget's own card, so its soft border carries on
+    # around the wash and the bottom corners stay round.
+    card = card_image(w, h + HDR_H, corner_r, t.bg, t.border).crop((0, HDR_H, w, h + HDR_H))
     mask = Image.new('L', img.size)
-    md = ImageDraw.Draw(mask)
     radius = max(0, corner_r-1)*S
-    md.rounded_rectangle((S, 0, (w-1)*S-1, (h-1)*S-1), radius=radius, fill=255)
-    md.rectangle((S, 0, (w-1)*S-1, max(0, h*S-radius-2*S)), fill=255)
-    img.putalpha(mask)
-    return key_out(img.resize((w, h), Image.Resampling.LANCZOS))
+    md = ImageDraw.Draw(mask)
+    md.rounded_rectangle((S, -radius-S, (w-1)*S-1, (h-1)*S-1), radius=radius, fill=255)
+    card.paste(img.resize((w, h), Image.Resampling.LANCZOS), (0, 0),
+               mask.resize((w, h), Image.Resampling.LANCZOS))
+    return key_out(card)
 
 
 def _wrap(text: str, font, max_px: int) -> list[str]:
@@ -689,6 +759,9 @@ class MediaWidget(BaseWidget):
         self._press = {c: motion.Spring(0.0, stiffness=900, damping=0.5) for c in ('prev', 'play_pause', 'next')}
         self._fx_items: dict = {}
         self._fx_painted: dict = {}
+        self._fx_active = False
+        self._strip_look = None
+        self._strip_layer = None
         self._fx_after = None
         self._fx_last = 0.0
         self._sprite = None
@@ -796,21 +869,22 @@ class MediaWidget(BaseWidget):
         with self._lock:
             tr = self._track
         known = bool(tr.title) and tr.duration > 0
+        accent = self._accent(t)
         fraction = max(0, min(1, position)) if known else 0
         items = getattr(self, '_prog_items', None)
         if not items or not self.cv.type(items['track']):
             self.cv.delete('prog_tick')
+            # the empty part is a step away from the wash behind it, whatever its colour
+            under = '#%02x%02x%02x' % self._body_shown.getpixel((self.W//2, y1 - HDR_H))[:3]
             items = self._prog_items = {
-                'track': rounded_rect(self.cv, x1, y1, x2, y2, 2, fill=mix(t.bg, t.txt, 0.18)),
+                'track': rounded_rect(self.cv, x1, y1, x2, y2, 2, fill=mix(under, t.txt, 0.18)),
                 'fill': None, 'fill_w': -1,
-                'ring': self.cv.create_oval(0, 0, 0, 0, fill=t.btn_h, outline=t.border,
-                                            state='normal' if known else 'hidden'),
-                'dot': self.cv.create_oval(0, 0, 0, 0, fill=t.accent, outline='',
-                                           state='normal' if known else 'hidden'),
-                'left': self.cv.create_text(x1, y2+17, text='', fill=t.txt2, font=TYPE['caption'], anchor='w'),
-                'right': self.cv.create_text(x2, y2+17, text='', fill=t.txt2, font=TYPE['caption'], anchor='e'),
+                'dot': rounded_rect(self.cv, 0, 0, 12, 12, 6, fill=accent),
+                'left': self.cv.create_text(x1, y2+17, text='', fill=t.txt3, font=TYPE['caption'], anchor='w'),
+                'right': self.cv.create_text(x2, y2+17, text='', fill=t.txt3, font=TYPE['caption'], anchor='e'),
             }
-            for item in ('track', 'ring', 'dot', 'left', 'right'):
+            self.cv.itemconfigure(items['dot'], state='normal' if known else 'hidden')
+            for item in ('track', 'dot', 'left', 'right'):
                 self.cv.addtag_withtag('prog_tick', items[item])
         fill_w = int((x2-x1)*fraction)
         if fill_w != items['fill_w']:              # a new fill image only when it grows a pixel
@@ -818,14 +892,12 @@ class MediaWidget(BaseWidget):
                 self.cv.delete(items['fill'])
             items['fill'] = None
             if fill_w >= 4:
-                items['fill'] = rounded_rect(self.cv, x1, y1, x1+fill_w, y2, 2, fill=t.accent)
+                items['fill'] = rounded_rect(self.cv, x1, y1, x1+fill_w, y2, 2, fill=accent)
                 self.cv.addtag_withtag('prog_tick', items['fill'])
-                self.cv.tag_raise(items['ring'])
                 self.cv.tag_raise(items['dot'])
             items['fill_w'] = fill_w
         tx = x1 + (x2 - x1) * fraction
-        self.cv.coords(items['ring'], tx-7, y1-5, tx+7, y2+5)
-        self.cv.coords(items['dot'], tx-3, y1-1, tx+3, y2+1)
+        self.cv.coords(items['dot'], tx-6, (y1+y2)/2-6)
         left = _time_label(fraction*tr.duration) if known else '0:00'
         right = _time_label(tr.duration) if known else '0:00'
         if self.cv.itemcget(items['left'], 'text') != left:
@@ -877,6 +949,12 @@ class MediaWidget(BaseWidget):
         return config.get_theme(self.mgr.data,
                                 self.mgr.data.get("media", {}).get("theme_override"))
 
+    def _accent(self, t) -> str:
+        """The play button and timeline take the cover's colour."""
+        with self._lock:
+            tr = self._track
+        return _song_accent(tr.art_img if tr.title and WINSDK_OK else None, t)
+
     # ── Draw ───────────────────────────────────────────────
 
     def _draw(self) -> None:
@@ -916,7 +994,7 @@ class MediaWidget(BaseWidget):
                 pad, size = ART_PAD*2, ART_SIZE*2
                 self._cover_mask = Image.new('L', full.size)
                 ImageDraw.Draw(self._cover_mask).rounded_rectangle(
-                    (pad, pad, pad + size - 1, pad + size - 1), radius=12, fill=255)
+                    (pad, pad, pad + size - 1, pad + size - 1), radius=ART_RADIUS*2, fill=255)
             n = ART_SIZE + 2*ART_PAD
             self._sprite = full                                # 2x, scaled down per frame
             self._vinyl = _vinyl_sprite(tr, active)
@@ -936,8 +1014,8 @@ class MediaWidget(BaseWidget):
             'art': self.cv.create_image(ART_X-ART_PAD, HDR_H+ART_Y-ART_PAD, anchor='nw'),
             'strip': self.cv.create_image(STRIP[0], HDR_H+STRIP[1], anchor='nw')}
         self._fx_painted = {}
-        self._paint_fx()
         self._show_body(body_item, self._body_base, song)
+        self._paint_fx()
         self._fx_kick()
         layout = _layout(self.W)
         if tr.title and WINSDK_OK:
@@ -967,14 +1045,22 @@ class MediaWidget(BaseWidget):
             return
         old = previous.convert('RGB')
         new = image.convert('RGB')
+        def show(photo, base):
+            # The cover and buttons are drawn over a piece of the body: give them
+            # the same moment of the fade, or they stand out as rectangles.
+            self.cv.itemconfigure(item, image=photo)
+            self._body_base = base
+            self._fx_painted = {}
+            self._paint_fx()
         def step(t, e):
             if not self.cv.type(item):           # redrawn meanwhile: that draw wins
                 return
-            self._fade_photo = ImageTk.PhotoImage(Image.blend(old, new, e), master=self.cv)
-            self.cv.itemconfigure(item, image=self._fade_photo)
+            frame = Image.blend(old, new, e)
+            self._fade_photo = ImageTk.PhotoImage(frame, master=self.cv)
+            show(self._fade_photo, frame.convert('RGBA'))
         def done():
             if self.cv.type(item):
-                self.cv.itemconfigure(item, image=self._body_photo)
+                show(self._body_photo, image)
         step(0, 0)
         motion.animate(self.cv, 360, step, done, ease=motion.ease_in_out)
 
@@ -1085,10 +1171,17 @@ class MediaWidget(BaseWidget):
         if self._fx_painted.get('strip') != state:
             self._fx_painted['strip'] = state
             t = self._theme()
-            strip = _render_controls(self.W, t, getattr(self, '_fx_active', False),
-                                     max(0.0, min(1.0, self._morph.value)), hover, press)
             x0, y0, x1, y1 = STRIP
-            strip = strip.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS).convert('RGB')
+            accent = self._accent(t)
+            look = (state, accent, t.bg, t.txt, self._fx_active)
+            if self._strip_look != look:         # while the body fades only the backdrop changes
+                self._strip_look = look
+                self._strip_layer = _render_controls(
+                    self.W, t, self._fx_active, max(0.0, min(1.0, self._morph.value)),
+                    hover, press, accent=accent).resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
+            strip = self._body_base.crop(STRIP)
+            strip.alpha_composite(self._strip_layer)
+            strip = strip.convert('RGB')
             self._strip_photo = ImageTk.PhotoImage(strip, master=self.cv)
             self.cv.itemconfigure(items['strip'], image=self._strip_photo)
 
@@ -1142,11 +1235,15 @@ class MediaWidget(BaseWidget):
         x1, y1, x2, y2 = self._ctrl_hitboxes[cmd]
         cx, cy, r0 = (x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2
         t = self._theme()
-        ring = self.cv.create_oval(cx - r0, cy - r0, cx + r0, cy + r0, outline=t.accent, width=3)
+        accent = self._accent(t)
+        # fades into the wash beside the button, not into the plain card colour
+        around = '#%02x%02x%02x' % self._body_base.getpixel(
+            (int(min(self.W - 3, cx + r0 + 8)), int(cy - HDR_H)))[:3]
+        ring = self.cv.create_oval(cx - r0, cy - r0, cx + r0, cy + r0, outline=accent, width=3)
         def step(p, e):
             r = r0 + 14 * e
             self.cv.coords(ring, cx - r, cy - r, cx + r, cy + r)
-            self.cv.itemconfigure(ring, outline=mix(t.accent, t.bg, e), width=max(1, 3 - 2 * e))
+            self.cv.itemconfigure(ring, outline=mix(accent, around, e), width=max(1, 3 - 2 * e))
         motion.animate(self.cv, 380, step, lambda: self.cv.delete(ring))
 
     def _paint_equalizer(self, t) -> None:
@@ -1154,8 +1251,9 @@ class MediaWidget(BaseWidget):
         import math
         right = self._meta_left - 7
         base = HDR_H // 2 + 6
+        accent = self._accent(t)
         bars = [self.cv.create_rectangle(right - 19 + i * 5, base - 2, right - 16 + i * 5, base,
-                                         fill=t.accent, outline='', tags='eq')
+                                         fill=accent, outline='', tags='eq')
                 for i in range(4)]
         if not motion.enabled():
             for i, bar in enumerate(bars):
