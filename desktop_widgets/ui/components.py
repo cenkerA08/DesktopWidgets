@@ -88,7 +88,7 @@ def close_button(cv, x, y, theme, command, size=32):
 def paint_shell(cv, width, height, theme, title, close, eyebrow='', glows=None, title_y=58):
     """A screen's window: rounded Mica surface, hairline border, a small
     caption above a large title, and a close button in the corner."""
-    motion.appear(cv.winfo_toplevel(), rise=12, ms=200)   # once per window
+    motion.appear(cv.winfo_toplevel())   # once per window, before its first paint
     _rounded_rect(cv, 0, 0, width, height, R_WIN, fill=theme.bg, outline=theme.border, hard=True)
     if eyebrow:
         cv.create_text(28, 30, text=eyebrow, anchor='w', fill=theme.txt2, font=TYPE['caption'])

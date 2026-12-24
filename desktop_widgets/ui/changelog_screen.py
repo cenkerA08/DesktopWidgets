@@ -4,6 +4,7 @@ from desktop_widgets import config
 from desktop_widgets.theme import CHROMA, TYPE
 from desktop_widgets.services.screens import area_for
 from desktop_widgets.ui.components import paint_shell, RoundedButton, release_notes_view
+from desktop_widgets.ui import motion
 
 
 class ChangelogScreen:
@@ -43,5 +44,5 @@ class ChangelogScreen:
 
     def _close(self):
         self.win.grab_release()
-        self.win.destroy()
-        self.bg.destroy()
+        motion.vanish(self.win)
+        motion.vanish(self.bg)

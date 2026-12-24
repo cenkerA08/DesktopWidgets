@@ -6,6 +6,7 @@ emoji is shown as the matching Segoe Fluent Icons glyph.
 """
 from __future__ import annotations
 import tkinter as tk
+from desktop_widgets.ui import motion
 
 ITEM_H = 32
 SEP_H  = 9
@@ -71,6 +72,7 @@ class ContextMenu:
         self._win.configure(bg=CHROMA)
         self._win.attributes("-transparentcolor", CHROMA)
         self._win.geometry(f"{w}x{h}+{x}+{y}")
+        motion.appear(self._win, ms=110)          # quick fade, like Windows menus
 
         cv = tk.Canvas(self._win, width=w, height=h, bg=CHROMA, highlightthickness=0)
         cv.pack(fill="both", expand=True)
@@ -169,6 +171,6 @@ class ContextMenu:
         except: pass
         try:
             self._win.grab_release()
-            self._win.destroy()
+            motion.vanish(self._win, ms=110)
             self._win = None
         except: pass

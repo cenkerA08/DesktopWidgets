@@ -65,25 +65,24 @@ def _position(win):
     return win.winfo_x(), win.winfo_y()
 
 
-def appear(win, rise: int = 10, ms: int = 180, alpha: float = 1.0) -> None:
-    """Fade a window in while it rises a few pixels into place."""
+def appear(win, rise: int = 0, ms: int = 220, alpha: float = 1.0) -> None:
+    """Fade a window in. Call before the window is first drawn: it starts fully
+    invisible, so there is no flash. (rise is accepted for old callers; the window
+    no longer moves, which made see-through windows stutter.)"""
     if getattr(win, "_motion_shown", False):
         return
     win._motion_shown = True
     if not enabled():
         return
-    win.update_idletasks()
-    x, y = _position(win)
     win.attributes("-alpha", 0.0)
-    win.geometry(f"+{x}+{y + rise}")
     def step(t, e):
         win.attributes("-alpha", alpha * e)
-        win.geometry(f"+{x}+{y + round(rise * (1 - e))}")
-    animate(win, ms, step, lambda: win.attributes("-alpha", alpha))
+    # Start one frame later, so the first paint happens fully invisible.
+    win.after(FRAME_MS, lambda: animate(win, ms, step, lambda: win.attributes("-alpha", alpha)))
 
 
-def vanish(win, then=None, drop: int = 6, ms: int = 140) -> None:
-    """Fade a window out (sinking slightly), then destroy it and call then()."""
+def vanish(win, then=None, drop: int = 0, ms: int = 170) -> None:
+    """Fade a window out, then destroy it and call then()."""
     def finish():
         try:
             win.destroy()
@@ -105,11 +104,13 @@ def vanish(win, then=None, drop: int = 6, ms: int = 140) -> None:
         start = float(win.attributes("-alpha"))
     except (tk.TclError, ValueError):
         start = 1.0
-    x, y = _position(win)
     win.attributes("-disabled", True)        # no clicks on a window that is going away
+    try:
+        win.grab_release()
+    except tk.TclError:
+        pass
     def step(t, e):
-        win.attributes("-alpha", start * (1 - e))
-        win.geometry(f"+{x}+{y + round(drop * e)}")
+        win.attributes("-alpha", start * (1 - t) ** 1.5)
     animate(win, ms, step, finish)
 
 

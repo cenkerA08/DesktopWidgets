@@ -100,7 +100,7 @@ class BaseWidget:
         self.win.geometry(f"{self.W}x{self.H}+{x}+{y}")
         self.cv.config(width=self.W, height=self.H)
         self.redraw()
-        motion.appear(self.win, rise=8)          # first placement only
+        motion.appear(self.win)                  # first placement only
 
     def redraw(self) -> None:
         """Full redraw. Calls subclass _draw()."""

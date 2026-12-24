@@ -5,6 +5,7 @@ from desktop_widgets.theme import CHROMA, TYPE, on_color
 from desktop_widgets.services import telemetry
 from desktop_widgets.services.screens import area_for
 from desktop_widgets.ui.components import paint_shell, RoundedButton
+from desktop_widgets.ui import motion
 
 RATINGS = ((1, 'Not great'), (2, 'Meh'), (3, 'Okay'), (4, 'Good'), (5, 'Love it'))
 
@@ -88,4 +89,4 @@ class FeedbackScreen:
     def _finish(self, never=False):
         telemetry.mark_asked(self.mgr.data, never=never)
         config.save(self.mgr.data)
-        self.win.destroy()
+        motion.vanish(self.win)

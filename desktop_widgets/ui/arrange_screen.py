@@ -16,6 +16,7 @@ from desktop_widgets.services import arrange
 from desktop_widgets.services.screens import area_for
 from desktop_widgets.ui.components import paint_shell, RoundedButton
 from desktop_widgets.ui.drawing import rounded_rect
+from desktop_widgets.ui import motion
 
 THUMB_W = 224
 CARD_GAP = 12
@@ -207,7 +208,7 @@ class ArrangeScreen:
         if self.chosen is None and self.started:
             self.mgr.data.pop("arrange_undo", None)        # back where it started: nothing to undo
             config.save(self.mgr.data)
-        self.win.destroy()
+        motion.vanish(self.win)
 
     def cancel(self):
         if self.started and self.chosen is not None:
@@ -215,7 +216,7 @@ class ArrangeScreen:
         elif self.started:
             self.mgr.data.pop("arrange_undo", None)
             config.save(self.mgr.data)
-        self.win.destroy()
+        motion.vanish(self.win)
 
     def _drag(self, cv):
         def press(e):

@@ -5,6 +5,7 @@ Shown once when the user launches the app for the very first time.
 from __future__ import annotations
 import tkinter as tk
 from typing import TYPE_CHECKING
+from desktop_widgets.ui import motion
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
@@ -164,8 +165,6 @@ class WelcomeScreen:
     def _finish(self):
         try: self.win.grab_release()
         except: pass
-        try: self.bg.destroy()
-        except: pass
-        try: self.win.destroy()
-        except: pass
+        motion.vanish(self.bg)
+        motion.vanish(self.win)
         self.on_done()
