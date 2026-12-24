@@ -133,6 +133,10 @@ class SettingsScreen:
                 cv.create_window(W - SIDE - 16, y + ROW_H // 2, window=holder, anchor="e")
         cv.create_text(SIDE, H - 26, anchor="w", font=TYPE["caption"], fill=t.txt2,
                        text=f"DesktopWidget {VERSION}  ·  Updates are checked at startup, you choose when to install")
+        news = cv.create_text(W - SIDE, H - 26, anchor="e", font=TYPE["caption"], fill=t.accent, text="What’s new")
+        cv.tag_bind(news, "<ButtonRelease-1>", lambda e: self._leave(mgr.open_tour))
+        cv.tag_bind(news, "<Enter>", lambda e: (cv.itemconfigure(news, fill=t.txt), cv.config(cursor="hand2")))
+        cv.tag_bind(news, "<Leave>", lambda e: (cv.itemconfigure(news, fill=t.accent), cv.config(cursor="")))
 
     def _grab(self, e) -> None:
         x, y = motion._position(self.win)

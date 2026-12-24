@@ -19,10 +19,16 @@ _SAMPLES = ("Browser", "Music", "Photos", "Mail", "Chat", "Games", "Videos", "Ma
 class Stage:
     """A piece of plain desktop to draw a widget on, in widget pixels."""
 
-    def __init__(self, w, h, t):
-        self.t, self.light = t, th.is_light(t)
+    def __init__(self, w, h, t, back=None):
+        self.t, self.light, self.back = t, th.is_light(t), None
         self.im = Image.new("RGBA", (round(w * K), round(h * K)), "#d5dde9" if self.light else "#2c3a55")
         self.w, self.h = w, h
+        if back is not None:                    # a wallpaper: widgets on it are glass
+            from desktop_widgets.ui import glass
+            wall = back.convert("RGB").resize(self.im.size, Image.Resampling.BILINEAR)
+            self.im.paste(wall)
+            soft = wall.reduce(8).filter(ImageFilter.GaussianBlur(5)).resize(wall.size, Image.Resampling.BILINEAR)
+            self.back = glass._tint(soft)["light" if self.light else "dark"]
 
     def rect(self, x, y, w, h, r, fill):
         """A rounded shape; fill may be see-through (RGBA)."""
@@ -38,14 +44,32 @@ class Stage:
     def paste(self, image, x, y):
         self.im.alpha_composite(image, (max(0, round(x * K)), max(0, round(y * K))))
 
-    def panel(self, w, h):
+    def surface(self, x, y, w, h):
+        """What a widget at this spot is made of (RGB)."""
+        if self.back is None:
+            return Image.new("RGB", (round(w * K), round(h * K)), self.t.bg)
+        left, top = round(x * K), round(y * K)
+        return self.back.crop((left, top, left + round(w * K), top + round(h * K)))
+
+    def panel(self, w, h, dx=0):
         """The widget itself, in the middle. Returns its top left corner."""
-        x, y = round((self.w - w) / 2), round((self.h - h) / 2)
-        shade = Image.new("L", self.im.size)
-        ImageDraw.Draw(shade).rounded_rectangle([v * K for v in (x, y + 5, x + w, y + h + 5)], radius=20 * K, fill=90)
-        self.im.paste((0, 0, 0, 255), (0, 0), shade.filter(ImageFilter.GaussianBlur(10 * K)))
-        self.rect(x, y, w, h, 20, self.t.bg)
+        x, y = round((self.w - w) / 2 + dx), round((self.h - h) / 2)
+        self.glass(x, y, w, h, 20)
         return x, y
+
+    def glass(self, x, y, w, h, r):
+        shade = Image.new("L", self.im.size)
+        ImageDraw.Draw(shade).rounded_rectangle([v * K for v in (x, y + 5, x + w, y + h + 5)], radius=r * K, fill=90)
+        self.im.paste((0, 0, 0, 255), (0, 0), shade.filter(ImageFilter.GaussianBlur(10 * K)))
+        if self.back is None:
+            self.rect(x, y, w, h, r, self.t.bg)
+            return
+        self.rect(x, y, w, h, r, (255, 255, 255, 60))           # a fine light edge
+        face = self.surface(x + 0.5, y + 0.5, w - 1, h - 1).convert("RGBA")
+        mask = Image.new("L", (face.width * 2, face.height * 2))
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height - 1), radius=r * K * 2, fill=255)
+        face.putalpha(mask.reduce(2))
+        self.paste(face, x + 0.5, y + 0.5)
 
     def text(self, x, y, value, size, color=None, semi=False, anchor="lm", room=0):
         from desktop_widgets.widgets.media_widget import _best_font, _truncate
@@ -157,7 +181,7 @@ def _media(look):
         track = mw._Track()
         track.title, track.artist, track.art_img = "Midnight Coastline", "Harbour Lights", _sunset()
         accent = mw._song_accent(track.art_img, s.t)
-        body = mw._body(Image.new("RGB", (w * K, geo.height * K), s.t.bg), geo, track, s.t, mw._text_layer(geo, track, s.t, k=K))
+        body = mw._body(s.surface(x, y, w, geo.height), geo, track, s.t, mw._text_layer(geo, track, s.t, k=K))
         mask = Image.new("L", body.size)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, body.width - 1, body.height - 1), radius=20 * K, fill=255)
         body.putalpha(mask)

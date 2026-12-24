@@ -765,12 +765,19 @@ class Manager:
             traceback.print_exc()
             self.settings_screen = None
 
-    def show_add_picker(self) -> None:
+    def show_add_picker(self, kind: str = "apps", look: str | None = None) -> None:
         if self._add_picker and self._add_picker.winfo_exists():
             self._add_picker.lift()
             return
         from desktop_widgets.ui.add_widget_screen import AddWidgetScreen
-        self._add_picker = AddWidgetScreen(self).win
+        self._add_picker = AddWidgetScreen(self, kind, look).win
+
+    def open_tour(self) -> None:
+        """What's new in the last release that had something to show."""
+        from desktop_widgets.services.release_notes import load_notes
+        from desktop_widgets.ui import tour
+        version = tour.latest()
+        tour.Tour(self, version, notes=load_notes(version, config.DATA_DIR))
 
     def edit_widget(self, widget) -> None:
         from desktop_widgets.ui.edit_widget import EditWidget

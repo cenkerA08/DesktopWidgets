@@ -1,0 +1,510 @@
+"""tour.py — What's new, in pictures: one new thing per page, and how to use it.
+
+For a release worth showing, add its pages to TOURS and put its opening picture
+(16:9) in assets/whats_new/<version>.jpg. The other pictures are drawn with the
+user's own apps and wallpaper. Keep it to a title, one or two short sentences and
+three steps; everything else belongs in release_notes/<version>.md.
+"""
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageTk
+
+from desktop_widgets import config
+from desktop_widgets import theme as th
+from desktop_widgets.services.release_notes import _version_key
+from desktop_widgets.theme import ICON, R_WIN, TYPE
+from desktop_widgets.ui import glass, motion, previews, scaled as tk
+from desktop_widgets.ui.components import RoundedButton, close_button, open_window
+from desktop_widgets.ui.drawing import rounded_rect
+
+W, H, SIDE = 880, 634, 28
+COVER_H, PIC_H = 495, 288           # the opening picture (16:9), and the ones of the other pages
+STEP_W, STEP_H, STEP_PIC = 264, 184, 128
+
+
+@dataclass(frozen=True)
+class Page:
+    title: str
+    text: str
+    picture: str                    # "cover", or a painter: a widget type ("apps/dock") or one from _SCENES
+    zoom: float = 1.0
+    steps: tuple = ()               # ((picture, caption), ...)
+    action: tuple = field(default=())   # (button text, what it opens)
+
+
+TOURS = {
+    "1.1.5": [
+        Page("A whole new look", "Your widgets are made of glass now, in the colours of your wallpaper. Dark or light.",
+             "cover"),
+        Page("The dock", "Your favourite apps in one slim bar. One click opens them, and a dot shows what is running.",
+             "apps/dock", 1.85,
+             (("bar:add", "Click + in the corner bar"), ("cards:0", "Choose Apps, then Dock"),
+              ("picker", "Pick your apps")), ("Add a dock", "apps/dock")),
+        Page("Tiles", "The app you use most gets the biggest tile, and every tile has its app's colour.",
+             "apps/tiles", 0.94,
+             (("menu:apps", "Right-click an apps widget"), ("menu:edit", "Click Edit widget"),
+              ("types", "Choose Tiles")), ("Add tiles", "apps/tiles")),
+        Page("Music in colour", "The player takes on the colours of the album cover. There is a slim one too.",
+             "media/player", 1.0,
+             (("bar:add", "Click + in the corner bar"), ("nav:media", "Choose Media"),
+              ("players", "Player or Compact")), ("Choose a player", "media/player")),
+        Page("Make it yours", "Type, name, width: everything about a widget is in one small panel next to it.",
+             "edit", 1.04,
+             (("menu:apps", "Right-click any widget"), ("menu:edit", "Click Edit widget"),
+              ("width", "Changes show right away"))),
+        Page("The right size", "Widgets grow with your screen now. Too small or too large? Change them all at once.",
+             "sizes", 1.06,
+             (("bar:settings", "Click the gear in the corner bar"), ("size", "Pick a widget size"),
+              ("layout", "Your layout moves along")), ("Open Settings", "settings")),
+    ],
+}
+
+
+def pages_since(version: str, since: str = "") -> list:
+    """The pages of every release after `since`, up to and with `version`, newest first."""
+    now, before = _version_key(version), _version_key(since)
+    found = [v for v in TOURS if _version_key(v) <= now and (_version_key(v) > before if before else v == version)]
+    return [(v, page) for v in sorted(found, key=_version_key, reverse=True) for page in TOURS[v]]
+
+
+def latest() -> str:
+    return max(TOURS, key=_version_key)
+
+
+def cover_path(version: str) -> Path:
+    base = Path(getattr(sys, "_MEIPASS", "")) if hasattr(sys, "_MEIPASS") else Path(__file__).resolve().parents[2]
+    return base / "desktop_widgets" / "assets" / "whats_new" / f"{version}.jpg"
+
+
+# ── Pictures ───────────────────────────────────────────────
+
+class Scene(previews.Stage):
+    """A stage with what the small how-to pictures are made of."""
+
+    def icon(self, name, cx, cy, size, color=None):
+        from desktop_widgets.widgets.media_widget import _icon_font
+        k = previews.K
+        ImageDraw.Draw(self.im).text((cx * k, cy * k), ICON[name], fill=color or self.t.txt,
+                                     font=_icon_font(round(size * k)), anchor="mm")
+
+    def card(self, x, y, w, h, r=10, fill=None):
+        """A piece of the app itself: a panel with a hairline and a soft shadow."""
+        k = previews.K
+        shade = Image.new("L", self.im.size)
+        ImageDraw.Draw(shade).rounded_rectangle([v * k for v in (x, y + 3, x + w, y + h + 3)], radius=r * k, fill=70)
+        self.im.paste((0, 0, 0, 255), (0, 0), shade.filter(ImageFilter.GaussianBlur(6 * k)))
+        self.rect(x, y, w, h, r, self.t.border)
+        self.rect(x + 1, y + 1, w - 2, h - 2, r - 1, fill or self.t.bg)
+
+    def cursor(self, x, y):
+        k, shape = previews.K * 2, ((0, 0), (0, 17), (4, 13.3), (7, 19.5), (9.8, 18.3), (7, 12.3), (12.5, 12.3))
+        size = 24 * k
+        mark = Image.new("RGBA", (size, size))
+        points = [((px + 3) * k, (py + 2) * k) for px, py in shape]
+        d = ImageDraw.Draw(mark)
+        d.line(points + points[:2], fill="#101114", width=round(2.6 * k), joint="curve")
+        d.polygon(points, fill="#ffffff")
+        self.paste(mark.reduce(2), x - 3, y - 2)
+
+    def segments(self, x, y, w, names, on, h=34):
+        t = self.t
+        self.rect(x, y, w, h, 10, t.border)
+        self.rect(x + 1, y + 1, w - 2, h - 2, 9, t.btn)
+        step = (w - 6) / len(names)
+        for i, name in enumerate(names):
+            if i == on:
+                self.rect(x + 3 + i * step, y + 3, step, h - 6, 8, t.accent)
+            self.text(x + 3 + (i + 0.5) * step, y + h / 2, name, 12, th.on_color(t.accent) if i == on else t.txt,
+                      semi=i == on, anchor="mm")
+        return x + 3 + (on + 0.5) * step
+
+
+def _bar(s, _data, which):
+    """The corner bar with one of its buttons lit."""
+    t, w, h = s.t, 150, 46
+    x, y = (s.w - w) / 2, (s.h - h) / 2 - 4
+    s.card(x, y, w, h, 16)
+    for i, name in enumerate(("search", "add", "settings")):
+        cx = x + 27 + i * 48
+        if name == which:
+            s.rect(cx - 18, y + 5, 36, 36, 11, t.accent)
+            s.icon(name, cx, y + h / 2, 17, th.on_color(t.accent))
+            at = cx + 6, y + h / 2 + 7
+        else:
+            s.icon(name, cx, y + h / 2, 17)
+    s.cursor(*at)
+
+
+def _cards(s, data, on):
+    """Add widget: four types, one of them chosen."""
+    t, on = s.t, int(on)
+    x, y = 14, 10
+    s.card(x, y, s.w - 28, s.h + 20, 12)
+    s.rect(x + 1, y + 1, 62, s.h + 18, 11, th.mix(t.bg, t.txt, 0.05))
+    s.rect(x + 8, y + 12, 48, 18, 5, th.mix(t.bg, t.txt, 0.14))
+    s.text(x + 14, y + 21, "Apps", 9.5)
+    for i, name in enumerate(("Media", "Steam", "System")):
+        s.text(x + 14, y + 43 + i * 22, name, 9.5, t.txt2)
+    cw, ch = 78, 54
+    for i, name in enumerate(("Dock", "Icons", "Tiles", "Tabs")):
+        cx, cy = x + 72 + i % 2 * (cw + 7), y + 10 + i // 2 * (ch + 6)
+        s.rect(cx, cy, cw, ch, 8, t.accent if i == on else t.border)
+        edge = 2 if i == on else 1
+        s.rect(cx + edge, cy + edge, cw - 2 * edge, ch - 2 * edge, 8 - edge, t.btn)
+        s.text(cx + 8, cy + ch - 10, name, 9.5, semi=True)
+        tint = th.mix(t.btn, t.txt, 0.2)
+        shapes = {0: [(12, 14, 54, 14)], 1: [(14 + a * 13, 8 + b * 13, 9, 9) for a in range(4) for b in range(2)],
+                  2: [(14, 7, 24, 24), (41, 7, 24, 11), (41, 20, 11, 11), (54, 20, 11, 11)],
+                  3: [(14, 7, 20, 7)] + [(14 + a * 13, 20, 9, 9) for a in range(4)]}[i]
+        for n, (a, b, sw, sh) in enumerate(shapes):
+            s.rect(cx + a, cy + b, sw, sh, 3, t.accent if i == on and n == 0 else tint)
+    s.cursor(x + 72 + on % 2 * (cw + 7) + 56, y + 10 + on // 2 * (ch + 6) + 32)
+
+
+def _nav(s, _data, which):
+    t = s.t
+    x, y, w = 60, 10, 144
+    s.card(x, y, w, s.h + 20, 12)
+    s.text(x + 14, y + 19, "Add widget", 12.5, semi=True)
+    for i, (key, name, icon) in enumerate((("apps", "Apps", "apps"), ("media", "Media", "music"),
+                                           ("steam", "Steam", "game"))):
+        top = y + 36 + i * 28
+        if key == which:
+            s.rect(x + 8, top, w - 16, 26, 7, th.mix(t.bg, t.txt, 0.14))
+            s.rect(x + 8, top + 6, 3, 14, 1, t.accent)
+            at = x + 92, top + 14
+        s.icon(icon, x + 24, top + 13, 13)
+        s.text(x + 42, top + 13, name, 11.5)
+    s.cursor(*at)
+
+
+def _picker(s, data):
+    t = s.t
+    x, y, w = 36, 10, s.w - 72
+    s.card(x, y, w, s.h + 20, 12)
+    for i, app in enumerate(previews.sample_apps(data)[:3]):
+        top = y + 9 + i * 35
+        if i < 2:
+            s.rect(x + 8, top, w - 16, 32, 7, th.mix(t.bg, t.accent, 0.16))
+        s.app(app, x + 27, top + 16, 22)
+        s.text(x + 47, top + 16, app["name"], 11.5, room=w - 92)
+        s.rect(x + w - 34, top + 8, 16, 16, 5, t.accent if i < 2 else t.border)
+        if i < 2:
+            s.icon("check", x + w - 26, top + 16, 9, th.on_color(t.accent))
+        else:
+            s.rect(x + w - 33, top + 9, 14, 14, 4, t.bg)
+    s.cursor(x + w - 23, y + 9 + 70 + 20)
+
+
+def _menu(s, data, which):
+    """A widget with its right-click menu."""
+    t = s.t
+    x, y = 26, 14
+    s.card(x, y, 118, 90, 14)
+    for i, app in enumerate(previews.sample_apps(data)[:4]):
+        s.app(app, x + 34 + i % 2 * 50, y + 26 + i // 2 * 38, 26)
+    if which == "apps":
+        s.cursor(x + 74, y + 48)
+        s.rect(x + 134, y + 28, 78, 26, 13, th.mix(t.bg, t.txt, 0.12))
+        s.text(x + 173, y + 41, "Right-click", 10.5, anchor="mm")
+        return
+    mx, my, w = x + 74, y + 8, 134
+    s.card(mx, my, w, 98, 10)
+    s.rect(mx + 5, my + 36, w - 10, 27, 6, t.accent)
+    for i, (icon, name) in enumerate((("add", "Add apps"), ("edit", "Edit widget"), ("delete", "Remove"))):
+        color = th.on_color(t.accent) if i == 1 else t.danger if i == 2 else t.txt
+        s.icon(icon, mx + 20, my + 21 + i * 28.5, 12, color)
+        s.text(mx + 38, my + 21 + i * 28.5, name, 11.5, color)
+    s.cursor(mx + 106, my + 50)
+
+
+def _types(s, _data):
+    x, w = 14, s.w - 28
+    s.card(x, 26, w, 78, 12)
+    s.text(x + 13, 43, "Type", 11, s.t.txt2)
+    s.cursor(s.segments(x + 11, 56, w - 22, ("Dock", "Icons", "Tiles", "Tabs"), 2) + 15, 81)
+
+
+def _size(s, _data):
+    x, w = 14, s.w - 28
+    s.card(x, 26, w, 78, 12)
+    s.text(x + 13, 43, "Widget size", 11, s.t.txt2)
+    s.cursor(s.segments(x + 11, 56, w - 22, ("Small", "Normal", "Large"), 1) + 22, 81)
+
+
+def _width(s, _data):
+    t = s.t
+    x, w = 14, s.w - 28
+    s.card(x, 32, w, 64, 12)
+    s.text(x + 16, 64, "Width", 12.5)
+    bx = x + w - 122
+    s.rect(bx, 47, 108, 34, 9, t.border)
+    s.rect(bx + 1, 48, 106, 32, 8, t.btn)
+    s.rect(bx + 74, 50, 31, 28, 7, t.btn_h)
+    s.icon("remove", bx + 18, 64, 10)
+    s.text(bx + 54, 64, "3", 13, semi=True, anchor="mm")
+    s.icon("add", bx + 89, 64, 10)
+    s.cursor(bx + 92, 67)
+
+
+def _players(s, _data):
+    t, art = s.t, previews._sunset()
+    def cover(x, y, n):
+        s.rect(x, y, n, n, 6, "#000000")
+        k = previews.K
+        mask = Image.new("L", (round(n * k * 2),) * 2)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height - 1), radius=12 * k, fill=255)
+        image = art.resize((round(n * k),) * 2).convert("RGBA")
+        image.putalpha(mask.resize(image.size))
+        s.paste(image, x, y)
+    pink = "#f2a07b"
+    s.card(18, 14, 96, 100, 12, th.mix(t.bg, "#a35a5a", 0.35))
+    cover(28, 24, 42)
+    s.rect(28, 76, 76, 3, 1, th.mix(t.bg, t.txt, 0.3))
+    s.rect(28, 76, 34, 3, 1, pink)
+    s.rect(57, 86, 18, 18, 9, pink)
+    s.card(126, 42, 120, 44, 12, th.mix(t.bg, "#a35a5a", 0.35))
+    cover(133, 49, 30)
+    s.rect(171, 56, 38, 4, 2, t.txt)
+    s.rect(171, 71, 44, 3, 1, th.mix(t.bg, t.txt, 0.3))
+    s.rect(171, 71, 20, 3, 1, pink)
+    s.rect(220, 55, 18, 18, 9, pink)
+    s.cursor(100, 98)
+
+
+def _layout(s, _data):
+    """The same arrangement, a size larger."""
+    t = s.t
+    for x, k in ((14, 0.8), (142, 1.1)):
+        s.rect(x, 28, 108, 68, 8, th.mix(t.bg, "#3a6ea5", 0.4))
+        for right, y, w, h in ((False, 8, 18, 12), (False, 24, 18, 14), (True, 8, 18, 20), (True, 32, 18, 14)):
+            s.rect(x + 108 - 5 - w * k if right else x + 5, 28 + y * k, w * k, h * k, 3, t.txt3)
+        s.rect(x + 54 - 25 * k, 90 - 9 * k, 50 * k, 9 * k, 3, t.txt3)
+    s.icon("chevron_right", 132, 62, 11, t.txt2)
+
+
+def _edit(s, data):
+    """A widget with its Edit widget panel."""
+    t = s.t
+    x, y = s.panel(360, 206, dx=-172)
+    s.text(x + 16, y + 23, "Apps", 13, semi=True)
+    s.icons(x, y + 44, 360, previews.sample_apps(data), 5)
+    px, py, w = x + 376, y - 10, 330
+    s.card(px, py, w, 226, 14)
+    s.text(px + 20, py + 28, "Edit widget", 15, semi=True)
+    s.text(px + 20, py + 56, "Name", 11, t.txt2)
+    s.rect(px + 20, py + 67, w - 40, 34, 9, t.border)
+    s.rect(px + 21, py + 68, w - 42, 32, 8, t.btn)
+    s.text(px + 32, py + 84, "Apps", 12.5)
+    s.text(px + 20, py + 121, "Type", 11, t.txt2)
+    s.cursor(s.segments(px + 20, py + 132, w - 40, ("Dock", "Icons", "Tiles", "Tabs"), 1) + 20, py + 157)
+    s.text(px + 20, py + 197, "Width", 12.5)
+    s.rect(px + w - 122, py + 181, 102, 32, 9, t.btn)
+    s.icon("remove", px + w - 104, py + 197, 10)
+    s.text(px + w - 71, py + 197, "2", 13, semi=True, anchor="mm")
+    s.icon("add", px + w - 38, py + 197, 10)
+
+
+def _sizes(s, data):
+    """One dock in the three sizes."""
+    apps = previews.sample_apps(data)[:5]
+    y = 18
+    for name, k in (("Small", 0.85), ("Normal", 1.05), ("Large", 1.3)):
+        w, h = (5 * 58 + 24) * k, 58 * k
+        x = (s.w - w) / 2
+        s.glass(x, y, w, h, 16 * k)
+        for i, app in enumerate(apps):
+            s.app(app, x + (12 + 58 * (i + 0.5)) * k, y + h / 2, 40 * k)
+        s.text(x - 18, y + h / 2, name, 13.5, "#ffffff" if not s.light or s.back else s.t.txt, semi=True, anchor="rm")
+        y += h + 18
+
+
+_SCENES = {"bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types, "size": _size,
+           "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}
+
+
+def paint(what: str, data: dict, t, w: int, h: int, zoom: float = 1.0, back=None) -> Image.Image:
+    """A picture at previews.K times w x h."""
+    k = previews.K
+    stage = Scene(w / zoom, h / zoom, t, back)
+    if "/" in what:
+        previews._PAINTERS[tuple(what.split("/"))][0](stage, data)
+    else:
+        if back is None:
+            stage.im.paste(th.mix(t.btn, "#3a6ea5", 0.10 if stage.light else 0.16), (0, 0, *stage.im.size))
+        name, _, detail = what.partition(":")
+        _SCENES[name](stage, data, *([detail] if detail else []))
+    return stage.im.convert("RGB").resize((w * k, h * k), Image.Resampling.LANCZOS)
+
+
+# ── The window ─────────────────────────────────────────────
+
+class Tour:
+    def __init__(self, mgr, version: str, since: str = "", notes=()):
+        self.mgr, self.notes, self.version = mgr, notes, version
+        self.pages = pages_since(version, since) or pages_since(version)
+        self.t, self.at, self.closed = config.get_theme(mgr.data), 0, False
+        self._images: dict = {}
+        self.win, self.cv = open_window(mgr, W, H, self.t)
+        self.k = tk.scale_of(self.win)
+        for key, step in (("<Right>", 1), ("<Return>", 1), ("<Left>", -1)):
+            self.win.bind(key, lambda e, s=step: self.go(self.at + s))
+        self.win.bind("<Escape>", lambda e: self.close())
+        self.cv.bind("<ButtonPress-1>", self._grab, add="+")
+        self.cv.bind("<B1-Motion>", self._drag, add="+")
+        self.show()
+        self.win.focus_force()
+
+    # ── Pictures, ready for the screen ─────────────────────
+
+    def _wallpaper(self):
+        """The user's own wallpaper, softly out of focus."""
+        rects = glass.monitors()
+        if not rects:
+            return None
+        x, y = motion._position(self.win)
+        rect = next((r for r in rects if r[0] <= x + 40 < r[2] and r[1] <= y + 40 < r[3]), rects[0])
+        w = W * previews.K
+        h = round(w * (rect[3] - rect[1]) / (rect[2] - rect[0]))
+        image = glass.wallpaper(rect, (w, h), self.t)
+        top = max(0, (h - PIC_H * previews.K) // 2)
+        return image.crop((0, top, w, top + PIC_H * previews.K)).filter(ImageFilter.GaussianBlur(3))
+
+    def _photo(self, key, make, w, h, radius=0, top_only=False):
+        if key not in self._images:
+            size = tk.px(w * self.k), tk.px(h * self.k)
+            try:
+                image = make().convert("RGB").resize(size, Image.Resampling.LANCZOS)
+            except Exception as exc:                # a picture must never stop the tour
+                print(f"[tour] {key}: {exc}")
+                image = Image.new("RGB", size, self.t.btn_h)
+            mask = Image.new("L", (size[0] * 3, size[1] * 3))
+            below = radius * self.k * 3 if top_only else 0
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height - 1 + below),
+                                                   radius=radius * self.k * 3, fill=255)
+            image.putalpha(mask.reduce(3))
+            self._images[key] = ImageTk.PhotoImage(image, master=self.cv)
+        return self._images[key]
+
+    def _big(self, version, page):
+        if page.picture == "cover":
+            return self._photo(("cover", version), lambda: Image.open(cover_path(version)), W - 2, COVER_H,
+                               R_WIN - 1, True)
+        return self._photo((page.picture, "big"), lambda: paint(page.picture, self.mgr.data, self.t, W - 2, PIC_H,
+                                                                page.zoom, self._wallpaper()),
+                           W - 2, PIC_H, R_WIN - 1, True)
+
+    def _step(self, picture):
+        return self._photo(picture, lambda: paint(picture, self.mgr.data, self.t, STEP_W - 2, STEP_PIC),
+                           STEP_W - 2, STEP_PIC, 12, True)
+
+    # ── Pages ──────────────────────────────────────────────
+
+    def go(self, index: int) -> None:
+        if index >= len(self.pages):
+            self.close()
+        elif index >= 0 and index != self.at:
+            self.at = index
+            self.show()
+
+    def show(self) -> None:
+        t, cv = self.t, self.cv
+        version, page = self.pages[self.at]
+        big, steps = self._big(version, page), [self._step(p) for p, _c in page.steps]
+        for child in cv.winfo_children():
+            child.destroy()
+        cv.delete("all")
+        rounded_rect(cv, 0, 0, W, H, R_WIN, fill=t.bg, outline=t.border, hard=True)
+        cv.create_image(1, 1, image=big, anchor="nw")
+        y = COVER_H if page.picture == "cover" else PIC_H
+        cv.create_text(SIDE, y + 32, text=page.title, anchor="w", font=TYPE["display"], fill=t.txt)
+        cv.create_text(SIDE, y + 61, text=page.text, anchor="w", font=TYPE["body"], fill=t.txt2)
+        for i, ((_picture, caption), photo) in enumerate(zip(page.steps, steps)):
+            x, top = SIDE + i * (STEP_W + 16), y + 86
+            rounded_rect(cv, x, top, x + STEP_W, top + STEP_H, 13, fill=t.btn, outline=t.border)
+            cv.create_image(x + 1, top + 1, image=photo, anchor="nw")
+            cy = top + STEP_PIC + (STEP_H - STEP_PIC) // 2
+            rounded_rect(cv, x + 14, cy - 11, x + 36, cy + 11, 11, fill=t.accent)
+            cv.create_text(x + 25, cy, text=str(i + 1), font=TYPE["strong"], fill=th.on_color(t.accent))
+            cv.create_text(x + 46, cy, text=caption, anchor="w", font=TYPE["strong"], fill=t.txt, width=STEP_W - 56)
+        self._footer(page)
+        if page.picture == "cover":                 # nothing on top of the picture itself
+            close_button(cv, W - SIDE - 32, COVER_H + 16, t, self.close)
+        else:
+            self._close_mark()
+        if self.at + 1 < len(self.pages):
+            self.win.after(60, self._prepare, self.at + 1)      # so the next page is there at once
+
+    def _prepare(self, index: int) -> None:
+        if not self.closed:
+            version, page = self.pages[index]
+            self._big(version, page)
+            for picture, _caption in page.steps:
+                self._step(picture)
+
+    def _footer(self, page) -> None:
+        t, cv, y = self.t, self.cv, H - 34 if page.picture != "cover" else H - 32
+        last = self.at == len(self.pages) - 1
+        x = W - SIDE
+        buttons = [("Done" if last else "Next", lambda: self.go(self.at + 1), True)]
+        if page.action:
+            buttons.append((page.action[0], lambda: self._open(page.action[1]), False))
+        for text, command, accent in buttons:
+            button = RoundedButton(cv, text, command, t, accent=accent, height=36, padx=20)
+            cv.create_window(x, y, window=button, anchor="e")
+            x -= int(button.cget("width")) + 8
+        n = len(self.pages)
+        for i in range(n):
+            cx, tag = SIDE + 5 + i * 18, f"dot{i}"
+            if i == self.at:
+                rounded_rect(cv, cx - 5, y - 4, cx + 9, y + 4, 4, fill=t.accent)
+            else:
+                shift = 4 if i > self.at else 0
+                cv.addtag_withtag(tag, rounded_rect(cv, cx - 4 + shift, y - 4, cx + 4 + shift, y + 4, 4,
+                                                    fill=th.mix(t.bg, t.txt, 0.25)))
+                cv.tag_bind(tag, "<ButtonRelease-1>", lambda e, i=i: self.go(i))
+        if self.notes:
+            link = cv.create_text(SIDE + n * 18 + 18, y, text="All changes", anchor="w", font=TYPE["body"], fill=t.txt2)
+            cv.tag_bind(link, "<ButtonRelease-1>", lambda e: self._all_changes())
+            cv.tag_bind(link, "<Enter>", lambda e: (cv.itemconfigure(link, fill=t.txt), cv.config(cursor="hand2")))
+            cv.tag_bind(link, "<Leave>", lambda e: (cv.itemconfigure(link, fill=t.txt2), cv.config(cursor="")))
+
+    def _close_mark(self) -> None:
+        """The cross, on a dark dot so it shows on any picture."""
+        cv, x, y = self.cv, W - 28, 28
+        cv.create_oval(x - 15, y - 15, x + 15, y + 15, fill="#1c1d22", outline="#55575e", tags=("x", "x-dot"))
+        cv.create_text(x, y, text=ICON["close"], font=(th.ICON_FONT, -10), fill="#ffffff", tags="x")
+        cv.tag_bind("x", "<ButtonRelease-1>", lambda e: self.close())
+        cv.tag_bind("x", "<Enter>", lambda e: (cv.itemconfigure("x-dot", fill="#c42b1c"), cv.config(cursor="hand2")))
+        cv.tag_bind("x", "<Leave>", lambda e: (cv.itemconfigure("x-dot", fill="#1c1d22"), cv.config(cursor="")))
+
+    # ── Leaving ────────────────────────────────────────────
+
+    def _open(self, what: str) -> None:
+        self.close()
+        if what == "settings":
+            self.mgr.open_settings()
+        else:
+            self.mgr.show_add_picker(*what.split("/"))
+
+    def _all_changes(self) -> None:
+        from desktop_widgets.ui.changelog_screen import ChangelogScreen
+        self.close()
+        ChangelogScreen(self.mgr, self.version, self.notes)
+
+    def _grab(self, e) -> None:
+        x, y = motion._position(self.win)
+        self._from = (e.x_root - x, e.y_root - y) if e.y < PIC_H and e.x < W - 60 else None
+
+    def _drag(self, e) -> None:
+        if getattr(self, "_from", None):
+            self.win.geometry(f"+{e.x_root - self._from[0]}+{e.y_root - self._from[1]}")
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            motion.vanish(self.win)

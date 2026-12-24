@@ -22,6 +22,8 @@ API_URL     = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 TIMEOUT     = 8
 UPDATE_FLAG = "--updated"
 
+PICTURE_LIMIT = 3 * 1024 * 1024
+
 
 def _fetch_latest() -> dict | None:
     try:
@@ -67,6 +69,21 @@ def _download(url: str, dest: str, progress=None) -> None:
                 progress('Downloading update', received / total if total else None)
     if not os.path.isfile(dest) or os.path.getsize(dest) <= 0:
         raise RuntimeError("Downloaded update is empty.")
+
+
+def _fetch_picture(release: dict) -> bytes | None:
+    """The opening picture of the new version, for the update window. Optional."""
+    url = next((a.get("browser_download_url") for a in release.get("assets", [])
+                if a.get("name") == "whats-new.jpg"), None)
+    if not url:
+        return None
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "DesktopWidget-Updater"})
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
+            data = response.read(PICTURE_LIMIT + 1)
+        return data if len(data) <= PICTURE_LIMIT else None
+    except Exception:
+        return None
 
 
 def _download_text(url: str) -> str:
@@ -169,7 +186,8 @@ def check_for_update() -> dict | None:
         _log_update_error("Release has no SHA-256 checksum asset; refusing automatic update.")
         return
 
-    return release
+    picture = _fetch_picture(release)
+    return dict(release, picture=picture) if picture else release
 
 
 def start_update_check(root, before_install=lambda: None, theme=None) -> None:

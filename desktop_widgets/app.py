@@ -147,8 +147,12 @@ def main() -> None:
             from desktop_widgets.services.release_notes import load_notes
             notes = load_notes(VERSION, config.DATA_DIR, since=last_seen)
             if notes and last_seen:  # only show changelog if this is an UPDATE not first run
+                from desktop_widgets.ui import tour
                 from desktop_widgets.ui.changelog_screen import ChangelogScreen
-                ChangelogScreen(app, VERSION, notes)
+                if tour.pages_since(VERSION, last_seen):
+                    tour.Tour(app, VERSION, last_seen, notes)
+                else:                    # a small release: just its few lines
+                    ChangelogScreen(app, VERSION, notes)
 
         # ── Welcome (first ever launch) ───────────────────
         wel_flag = os.path.join(appdata, "DesktopWidget", "welcomed.json")

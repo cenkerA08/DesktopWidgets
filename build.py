@@ -168,6 +168,7 @@ def notes_history(limit: int = 25) -> list:
 def write_spec(tcl_dir: Path | None, tk_dir: Path | None, version: str) -> None:
     notes_path = write_release_notes(version)
     data_lines: list[str] = [f"        (r'{notes_path}', '.'),"]
+    data_lines.append(f"        (r'{PROJECT_DIR / 'desktop_widgets' / 'assets'}', 'desktop_widgets/assets'),")
     if tcl_dir and tcl_dir.is_dir():
         data_lines.append(f"        (r'{tcl_dir}', '_tcl_data'),")
     if tk_dir and tk_dir.is_dir():
@@ -388,12 +389,15 @@ def github_release(version: str, zip_path: Path) -> None:
 
     upload_url = release_response.json()["upload_url"].split("{")[0]
     assets = [zip_path, zip_path.with_name("DesktopWidget.sha256")]
+    cover = PROJECT_DIR / "desktop_widgets" / "assets" / "whats_new" / f"{version}.jpg"
+    if cover.exists():                       # the update window shows it before installing
+        assets.append(Path(shutil.copy(cover, BUILD_DIR / "whats-new.jpg")))
     for asset in assets:
         for previous in release_response.json().get("assets", []):
             if previous.get("name") == asset.name:
                 deleted = requests.delete(previous['url'], headers=headers, timeout=(8, 30))
                 deleted.raise_for_status()
-        content_type = "application/zip" if asset.suffix.lower() == ".zip" else "text/plain"
+        content_type = {".zip": "application/zip", ".jpg": "image/jpeg"}.get(asset.suffix.lower(), "text/plain")
         with open(asset, "rb") as f:
             upload_response = requests.post(
                 upload_url,

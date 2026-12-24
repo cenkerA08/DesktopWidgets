@@ -52,7 +52,7 @@ def current_look(mgr, kind: str) -> str | None:
 
 
 class AddWidgetScreen:
-    def __init__(self, mgr, kind: str = "apps"):
+    def __init__(self, mgr, kind: str = "apps", look: str | None = None):
         self.mgr = mgr
         self.t = t = config.get_theme(mgr.data)
         self.win, cv = open_window(mgr, W, H, t)
@@ -80,6 +80,8 @@ class AddWidgetScreen:
         self.win.bind("<Escape>", lambda e: self.close())
         self.win.bind("<Destroy>", self._destroyed)
         self.show(kind)
+        if look in self.boxes:
+            self._point(look)
         self.win.focus_force()
 
     def show(self, kind: str) -> None:

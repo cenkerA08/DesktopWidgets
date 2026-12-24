@@ -1,7 +1,10 @@
 """Release notes and responsive update progress; Tk stays on its own thread."""
+import io
 import queue
 from desktop_widgets.ui import scaled as tk
 from concurrent.futures import ThreadPoolExecutor
+
+from PIL import Image, ImageOps, ImageTk
 
 from desktop_widgets.theme import Theme
 from desktop_widgets.ui.components import RoundedButton, centred, release_notes_view
@@ -16,7 +19,8 @@ class UpdateScreen:
         self.busy = False
         self._poll_id = None
         self.events = queue.SimpleQueue()
-        k, w, h, x, y = centred(root, 620, 620, margin=20)
+        picture = self._open_picture(release.get('picture'))
+        k, w, h, x, y = centred(root, 720 if picture else 620, 640 if picture else 620, margin=20)
         self.win = tk.Toplevel(root, scale=k)
         self.win.title('DesktopWidget update')
         self.win.configure(bg=t.bg)
@@ -24,16 +28,24 @@ class UpdateScreen:
         self.win.protocol('WM_DELETE_WINDOW', self.close)
         self.win.bind('<Escape>', lambda e: self.close())
         from desktop_widgets.theme import TYPE
+        self.stage = None
+        if picture:
+            size = tk.px(w * k), tk.px(w * k * 9 / 16)
+            self._photo = ImageTk.PhotoImage(ImageOps.fit(picture, size, Image.Resampling.LANCZOS), master=self.win)
+            self.stage = tk.Label(self.win, image=self._photo, bg=t.bg, bd=0)
+            self.stage.pack(fill='x')
         tk.Label(self.win, text='An update is ready', font=TYPE['display'],
                  bg=t.bg, fg=t.txt).pack(anchor='w', padx=24, pady=(24, 4))
         tk.Label(self.win, text=f'Version {updater.VERSION}  →  {release["tag_name"]}',
                  font=TYPE['body'], bg=t.bg, fg=t.txt2).pack(anchor='w', padx=24)
-        tk.Label(self.win, text='What’s new', font=TYPE['strong'],
-                 bg=t.bg, fg=t.txt).pack(anchor='w', padx=24, pady=(20, 8))
-        notes_frame = release_notes_view(self.win, release.get('body') or
-                                         'Improvements and fixes for DesktopWidget.', t)
-        notes_frame.pack(fill='both', expand=True, padx=24)
-        self.status = tk.Label(self.win, text='Your widgets and settings will be kept. The app will restart.',
+        self.notes = release_notes_view(self.win, release.get('body') or
+                                        'Improvements and fixes for DesktopWidget.', t)
+        if not picture:
+            tk.Label(self.win, text='What’s new', font=TYPE['strong'],
+                     bg=t.bg, fg=t.txt).pack(anchor='w', padx=24, pady=(20, 8))
+            self.notes.pack(fill='both', expand=True, padx=24)
+        self.status = tk.Label(self.win, text=('A short tour shows what is new after the update. ' if picture else '') +
+                               'Your widgets and settings will be kept. The app will restart.',
                                bg=t.bg, fg=t.txt2, font=TYPE['caption'], wraplength=w-48,
                                justify='left', anchor='w')
         self.status.pack(fill='x', padx=24, pady=(16, 8))
@@ -45,9 +57,30 @@ class UpdateScreen:
         self.win.grab_set()
         self.win.lift()
 
+    @staticmethod
+    def _open_picture(data):
+        """The release's picture, or None: without it the notes are shown."""
+        if not data:
+            return None
+        try:
+            image = Image.open(io.BytesIO(data), formats=('JPEG',))
+            return image.convert('RGB') if max(image.size) <= 4000 else None
+        except Exception:
+            return None
+
+    def _swap(self):
+        """The picture, or every change in words."""
+        if self.notes.winfo_manager():
+            self.notes.place_forget()
+        else:
+            self.notes.place(in_=self.stage, x=0, y=0, relwidth=1, relheight=1)
+            self.notes.tkraise()
+
     def show_actions(self, label):
         for child in self.actions.winfo_children(): child.destroy()
         RoundedButton(self.actions, 'Later', self.close, self.theme).pack(side='left')
+        if self.stage:
+            RoundedButton(self.actions, 'All changes', self._swap, self.theme).pack(side='left', padx=(8, 0))
         RoundedButton(self.actions, label, self.start, self.theme, accent=True).pack(side='right')
 
     def close(self):
