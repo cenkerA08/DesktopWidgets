@@ -40,14 +40,15 @@ def shadow_image(w: int, h: int, r: int, strength: int = 70) -> Image.Image:
     def part(box, size, at):
         if size[0] > 0 and size[1] > 0:
             mask.paste(small.crop(box).resize(size, Image.Resampling.BILINEAR), at)
+    # Corners as they are; edges and middle stretched from a 1 px strip.
     part((0, 0, c, c), (c, c), (0, 0))
-    part((c, 0, side - c, c), (W - 2 * c, c), (c, 0))
+    part((c, 0, c + 1, c), (W - 2 * c, c), (c, 0))
     part((side - c, 0, side, c), (c, c), (W - c, 0))
-    part((0, c, c, side - c), (c, H - 2 * c), (0, c))
-    part((c, c, side - c, side - c), (W - 2 * c, H - 2 * c), (c, c))
-    part((side - c, c, side, side - c), (c, H - 2 * c), (W - c, c))
+    part((0, c, c, c + 1), (c, H - 2 * c), (0, c))
+    part((c, c, c + 1, c + 1), (W - 2 * c, H - 2 * c), (c, c))
+    part((side - c, c, side, c + 1), (c, H - 2 * c), (W - c, c))
     part((0, side - c, c, side), (c, c), (0, H - c))
-    part((c, side - c, side - c, side), (W - 2 * c, c), (c, H - c))
+    part((c, side - c, c + 1, side), (W - 2 * c, c), (c, H - c))
     part((side - c, side - c, side, side), (c, c), (W - c, H - c))
     image = Image.new("RGBA", (W, H), (0, 0, 0, 255))
     image.putalpha(mask)
