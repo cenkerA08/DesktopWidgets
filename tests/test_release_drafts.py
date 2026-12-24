@@ -74,7 +74,8 @@ class ReleaseDraftTests(unittest.TestCase):
         with patch.object(build.subprocess, 'run', side_effect=OSError):
             output = build.write_release_notes('1.0.47')
         data = json.loads(output.read_text())
-        self.assertEqual(data, {'version': '1.0.47', 'body': '## Fixed\n- Multiple monitors'})
+        self.assertEqual((data['version'], data['body']), ('1.0.47', '## Fixed\n- Multiple monitors'))
+        self.assertIn('history', data)          # earlier versions' notes travel along
 
     def test_placeholder_cannot_be_released(self):
         build.prepare_release()

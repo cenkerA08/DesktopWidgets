@@ -139,8 +139,30 @@ def write_release_notes(version: str) -> Path:
         body = archived.read_text(encoding='utf-8').partition('\n')[2].strip()
     path = BUILD_DIR / 'release_notes.json'
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({'version': version, 'body': body}), encoding='utf-8')
+    path.write_text(json.dumps({'version': version, 'body': body, 'history': notes_history()}),
+                    encoding='utf-8')
     return path
+
+
+def _version_key(version: str) -> tuple:
+    try:
+        return tuple(int(part) for part in version.split('.'))
+    except ValueError:
+        return ()
+
+
+def notes_history(limit: int = 25) -> list:
+    """Every archived release's notes (newest first), so someone who skipped an
+    update still sees what it brought in "What's new"."""
+    entries = []
+    for note in NOTES_DIR.glob('*.md'):
+        if note.stem == 'next' or not _version_key(note.stem):
+            continue
+        body = note.read_text(encoding='utf-8').partition(chr(10))[2].strip()
+        if body:
+            entries.append({'version': note.stem, 'body': body})
+    entries.sort(key=lambda e: _version_key(e['version']), reverse=True)
+    return entries[:limit]
 
 
 def write_spec(tcl_dir: Path | None, tk_dir: Path | None, version: str) -> None:

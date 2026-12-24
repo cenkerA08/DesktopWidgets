@@ -145,7 +145,7 @@ def main() -> None:
             atomic_write_json(ver_flag, {"version": VERSION})
             import desktop_widgets.config as config
             from desktop_widgets.services.release_notes import load_notes
-            notes = load_notes(VERSION, config.DATA_DIR)
+            notes = load_notes(VERSION, config.DATA_DIR, since=last_seen)
             if notes and last_seen:  # only show changelog if this is an UPDATE not first run
                 from desktop_widgets.ui.changelog_screen import ChangelogScreen
                 ChangelogScreen(app, VERSION, notes)

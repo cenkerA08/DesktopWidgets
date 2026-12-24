@@ -104,3 +104,25 @@ class UpdateTests(unittest.TestCase):
             path.write_text(json.dumps({'version': '99.0.0', 'body': '- New feature\n- Fix'}))
             self.assertEqual(load_notes('99.0.0', tmp), ['- New feature', '- Fix'])
             self.assertEqual(load_notes('98.0.0', tmp), [])
+
+    def test_skipped_versions_are_included_newest_first(self):
+        from unittest.mock import patch as _patch
+        from desktop_widgets.services import release_notes
+        with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as bundle:
+            # What the updater saved from GitHub (may say more than we want to show)...
+            Path(data, 'release_notes.json').write_text(json.dumps(
+                {'version': '99.0.3', 'body': '- Secret surprise\n- Steam widget'}))
+            # ...and what the build bundled: the source of truth, with history.
+            Path(bundle, 'release_notes.json').write_text(json.dumps({
+                'version': '99.0.3', 'body': '## New\n- Steam widget',
+                'history': [{'version': '99.0.3', 'body': '## New\n- Steam widget'},
+                            {'version': '99.0.2', 'body': '## New\n- Mascottes'},
+                            {'version': '99.0.1', 'body': '## New\n- Old news'}]}))
+            with _patch.object(release_notes.sys, '_MEIPASS', bundle, create=True):
+                lines = load_notes('99.0.3', data, since='99.0.1')
+                self.assertEqual(lines[0], "# What's new in 99.0.3")
+                self.assertIn("# What's new in 99.0.2", lines)
+                self.assertIn('- Mascottes', lines)
+                self.assertNotIn('- Old news', lines)                    # already seen
+                self.assertNotIn('- Secret surprise', lines)             # the bundle wins
+                self.assertEqual(load_notes('99.0.3', data, since='99.0.2'), ['## New', '- Steam widget'])
