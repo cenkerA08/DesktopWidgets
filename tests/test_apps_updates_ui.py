@@ -230,10 +230,10 @@ class NewUiTests(unittest.TestCase):
         picker.win.destroy()
 
     def test_bar_sits_above_hidden_taskbar(self):
-        with patch('desktop_widgets.services.screens.area_for', return_value=(0, 0, 2560, 1392)):
+        with patch('desktop_widgets.ui.tray_bar.area_for', return_value=(0, 0, 1900, 1000)):
             bar = TrayBar(self.mgr)
             self.root.update_idletasks()
-            self.assertEqual(bar.win.geometry(), '140x44+2396+1324')
+            self.assertEqual(bar.win.geometry(), '140x44+1736+932')
             self.mgr.data['tray_corner'] = 'top_left'
             bar.reposition()
             self.root.update_idletasks()
