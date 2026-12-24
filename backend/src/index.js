@@ -132,24 +132,43 @@ async function stats(request, env) {
   const since = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r.results);
   const onlineSince = new Date(Date.now() - ONLINE_MINUTES * 6e4).toISOString();
-  const [countries, versions, totals, ratings, recent, online, widgetRows] = await Promise.all([
+  const [countries, versions, totals, ratings, recent, online, widgetRows, daily, people, reviewers] =
+    await Promise.all([
     all(`SELECT country, COUNT(*) AS installs,
-                SUM(last_seen >= ?1) AS active_30d
-         FROM installs GROUP BY country ORDER BY installs DESC`, since(30)),
+                SUM(last_seen >= ?1) AS active_30d, SUM(last_online >= ?2) AS online
+         FROM installs GROUP BY country ORDER BY installs DESC`, since(30), onlineSince),
     all(`SELECT version, COUNT(*) AS installs FROM installs
          WHERE last_seen >= ?1 GROUP BY version ORDER BY installs DESC`, since(30)),
     all(`SELECT COUNT(*) AS installs, SUM(last_seen >= ?1) AS active_7d,
-                SUM(last_seen >= ?2) AS active_30d FROM installs`, since(7), since(30)),
+                SUM(last_seen >= ?2) AS active_30d, SUM(last_seen >= ?3) AS active_today,
+                SUM(first_seen >= ?1) AS new_7d FROM installs`, since(7), since(30), since(0)),
     all(`SELECT rating, COUNT(*) AS n FROM feedback GROUP BY rating ORDER BY rating`),
-    all(`SELECT created_at, version, country, rating, text FROM feedback
-         ORDER BY created_at DESC LIMIT 50`),
+    all(`SELECT created_at, version, country, rating, text, substr(install_id, 1, 8) AS who FROM feedback
+         ORDER BY created_at DESC LIMIT 60`),
     all(`SELECT country, COUNT(*) AS n FROM installs WHERE last_online >= ?1
          GROUP BY country ORDER BY n DESC`, onlineSince),
     all(`SELECT widgets FROM installs WHERE last_seen >= ?1 AND widgets IS NOT NULL
          LIMIT 20000`, since(30)),
+    all(`SELECT first_seen AS day, COUNT(*) AS n FROM installs WHERE first_seen >= ?1
+         GROUP BY first_seen ORDER BY first_seen`, since(29)),
+    // One row per installation, most recently seen first, with its latest review.
+    // Only a short, anonymous id leaves the database (never the full install id).
+    all(`SELECT substr(i.install_id, 1, 8) AS who, i.country, i.version, i.first_seen, i.last_seen,
+                i.last_online, i.widgets, f.rating, f.text AS review, f.created_at AS reviewed_at,
+                (SELECT COUNT(*) FROM feedback x WHERE x.install_id = i.install_id) AS reviews
+         FROM installs i
+         LEFT JOIN feedback f ON f.id = (SELECT id FROM feedback y WHERE y.install_id = i.install_id
+                                          ORDER BY created_at DESC LIMIT 1)
+         ORDER BY COALESCE(i.last_online, i.last_seen) DESC LIMIT 1000`),
+    all(`SELECT COUNT(DISTINCT install_id) AS n FROM feedback`),
   ]);
   const onlineNow = online.reduce((sum, row) => sum + row.n, 0);
-  return Response.json({ totals: { ...totals[0], online_now: onlineNow }, online_countries: online,
-                         countries, versions, ratings, recent_feedback: recent,
-                         widgets: widgetStats(widgetRows) });
+  for (const p of people) {
+    p.online = !!p.last_online && p.last_online >= onlineSince;
+    try { p.widgets = p.widgets ? JSON.parse(p.widgets) : null; } catch (e) { p.widgets = null; }
+  }
+  return Response.json({ now: new Date().toISOString(),
+                         totals: { ...totals[0], online_now: onlineNow, reviewers: reviewers[0]?.n || 0 },
+                         online_countries: online, countries, versions, ratings, recent_feedback: recent,
+                         daily, people, widgets: widgetStats(widgetRows) });
 }
