@@ -757,7 +757,7 @@ class SettingsScreen:
         for i, (key, label) in enumerate(MASCOTS):
             chosen = key == current
             cv = tk.Canvas(row, width=W, height=H, bg=t.bg, highlightthickness=0, cursor="hand2")
-            cv.grid(row=0, column=i, padx=(0, 8))
+            cv.grid(row=i // 5, column=i % 5, padx=(0, 8), pady=(0, 6))
             rounded_rect(cv, 0, 0, W, 86, 8, fill=t.btn, outline=t.accent if chosen else t.border,
                          width=2 if chosen else 1)
             if key:

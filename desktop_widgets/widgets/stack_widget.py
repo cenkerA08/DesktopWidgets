@@ -15,7 +15,9 @@ import tkinter as tk
 import tkinter.font as tkfont
 from typing import TYPE_CHECKING
 
+import time
 import desktop_widgets.config as config
+from desktop_widgets.ui import motion
 import desktop_widgets.theme as _th
 from desktop_widgets.theme import HDR_H
 from desktop_widgets.widgets.group_widget import GroupWidget
@@ -33,9 +35,12 @@ class StackWidget(GroupWidget):
     def __init__(self, mgr: "Manager", stack: dict) -> None:
         self.stack = stack
         self.mgr = mgr
-        self._slide = 0
+        self._slide = 0                     # (old frame-by-frame slide, no longer used)
         self._slide_job = None
         self._tab_hov: int | None = None
+        self._flip_token = None             # the running switch animation
+        self._tab_centers: list = []
+        self._indicator = None
         super().__init__(mgr, self.group)
         self.cv.bind("<MouseWheel>", self._wheel)
         self._tile_wheel_bound = True       # the stack routes the wheel itself
@@ -98,30 +103,69 @@ class StackWidget(GroupWidget):
         old = self.active_index
         if index == old:
             return
+        old_x = self._tab_centers[old] if old < len(self._tab_centers) else None
         self.stack["active"] = index
         self._row_offset = 0
         self._hov = None
+        if self._motion is not None:
+            self._motion.springs.clear()
         config.save(self.mgr.data)
-        if animate:
-            self._slide = 18 if index > old else -18
-            self._animate()
-        else:
-            self.redraw()
+        self._flip_token = None
+        self.redraw()                        # one redraw; the animation only moves items
+        if animate and motion.enabled():
+            self._play_flip(1 if index > old else -1, old_x)
 
     def flip(self, step: int) -> None:
         self.flip_to(self.active_index + step)
 
-    def _animate(self) -> None:
-        if self._slide_job:
-            self.win.after_cancel(self._slide_job)
-        def frame():
-            self.redraw()
-            if self._slide:
-                self._slide = int(self._slide * 0.55)
-                self._slide_job = self.win.after(16, frame)
-            else:
-                self._slide_job = None
-        frame()
+    def _play_flip(self, direction: int, old_x) -> None:
+        """The new folder's tiles glide in one after another from the side they
+        come from, while the tab underline slides over to the new tab."""
+        cv = self.cv
+        tiles = sorted(self._motion.items.items()) if self._motion is not None else []
+        shift = 30 * direction
+        parts = []
+        for order, (_idx, (item, label, _render)) in enumerate(tiles):
+            for it in (item, label):
+                if it and cv.type(it):
+                    cv.move(it, shift, 0)
+                    cv.itemconfigure(it, state="hidden")
+            parts.append([min(order, 12), item, label, float(shift), False])
+        indicator = self._indicator
+        new_x = None
+        if indicator and cv.type(indicator) and old_x is not None:
+            new_x = cv.coords(indicator)[0] + 8
+            cv.move(indicator, old_x - new_x, 0)
+        token = object()
+        self._flip_token = token
+        each, stagger = 240, 24
+        total = each + stagger * (parts[-1][0] if parts else 0)
+
+        def step(t, _e):
+            if self._flip_token is not token:
+                return                          # a newer flip or redraw took over
+            elapsed = t * total
+            for part in parts:
+                order, item, label, offset, shown = part
+                p = max(0.0, min(1.0, (elapsed - order * stagger) / each))
+                if p <= 0:
+                    continue
+                target = shift * (1 - motion.ease_out(p))
+                for it in (item, label):
+                    if it and cv.type(it):
+                        if not shown:
+                            cv.itemconfigure(it, state="normal")
+                        cv.move(it, target - offset, 0)
+                part[3], part[4] = target, True
+            if new_x is not None and cv.type(indicator):
+                q = motion.ease_out(min(1.0, elapsed / each))
+                x = old_x + (new_x - old_x) * q
+                cv.move(indicator, x - (cv.coords(indicator)[0] + 8), 0)
+
+        def done():
+            if self._flip_token is token:
+                self._flip_token = None
+        motion.animate(cv, total, step, done, ease=lambda t: t)
 
     def _wheel(self, e) -> str | None:
         if self._collapsed or self._mode or not e.delta:
@@ -163,6 +207,7 @@ class StackWidget(GroupWidget):
 
     def _draw_tabs(self, t) -> None:
         tabs, overflow, (left, right) = self._tab_layout()
+        self._tab_centers = [(x1 + x2) / 2 for x1, x2, _name in tabs]
         y1, y2 = HDR_H, HDR_H + TAB_H - 6
         font = _th.TYPE["body"]
         active = self.active_index
@@ -178,7 +223,7 @@ class StackWidget(GroupWidget):
                                 fill=t.txt if i == active else t.txt2)
             if i == active:
                 cx = (x1 + x2) // 2
-                rounded_rect(self.cv, cx - 8, y2 - 3, cx + 8, y2, 1, fill=t.accent)
+                self._indicator = rounded_rect(self.cv, cx - 8, y2 - 3, cx + 8, y2, 1, fill=t.accent)
             self._spots.append({"x1": max(x1, left), "y1": y1, "x2": min(x2, right), "y2": y2,
                                 "click": lambda k=i: self.flip_to(k), "tab": i})
         if overflow:
@@ -201,7 +246,7 @@ class StackWidget(GroupWidget):
             if spot and "click" in spot:
                 self.cv.config(cursor="hand2")
                 tab = spot.get("tab")
-        if tab != self._tab_hov:
+        if tab != self._tab_hov and self._flip_token is None:
             self._tab_hov = tab
             self.redraw()
         if HDR_H <= e.y <= HDR_H + TAB_H and not self._mode:
@@ -211,7 +256,7 @@ class StackWidget(GroupWidget):
         super()._on_hover_direct(e)
 
     def _on_leave(self, e) -> None:
-        if self._tab_hov is not None and not self._mode:
+        if self._tab_hov is not None and not self._mode and self._flip_token is None:
             self._tab_hov = None
             self.redraw()
         super()._on_leave(e)

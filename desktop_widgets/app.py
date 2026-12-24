@@ -180,8 +180,17 @@ def main() -> None:
             if app.root.grab_current() is not None:      # wait for welcome / what's new
                 app.root.after(2000, _celebrate)
                 return
-            maybe_celebrate(app, force="--fireworks" in sys.argv)
+            shown = maybe_celebrate(app, force="--fireworks" in sys.argv)
+            app.root.after(12000 if shown else 800, _offer_mascot)
         app.root.after(1500, _celebrate)
+
+        def _offer_mascot():
+            """Once: would you like a mascotte? (after welcome / what's new / fireworks)"""
+            if app.root.grab_current() is not None:
+                app.root.after(2000, _offer_mascot)
+                return
+            from desktop_widgets.ui.mascot_offer import maybe_offer_mascot
+            maybe_offer_mascot(app)
 
         from desktop_widgets.services.updater import start_update_check
         start_update_check(app.root, before_install=lambda: config.save(app.data),

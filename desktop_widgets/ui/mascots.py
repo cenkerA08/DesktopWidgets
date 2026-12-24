@@ -346,10 +346,123 @@ def _astronaut(blink):
     return body, hands
 
 
-_DRAW = {"ghost": _ghost, "robot": _robot, "snowman": _snowman, "astronaut": _astronaut}
+def _cat(blink):
+    body, hands = Image.new("RGBA", _size()), Image.new("RGBA", _size())
+    fur, fur2, line = (252, 184, 104), (220, 132, 62), (170, 100, 50, 150)
+    cream = (255, 244, 228)
+    shoulders = _above_edge(_mask(lambda d: d.rounded_rectangle(_b(32, 66, 84, EDGE + 14), radius=_b(16)[0], fill=255)))
+    _paint(body, shoulders, fur, fur2, outline=line, shine=(38, 70, 58, 78))
+    for sign in (-1, 1):                                                               # ears
+        ear = _mask(lambda d, sg=sign: d.polygon([_b(58 + sg * 14, 30), _b(58 + sg * 31, 8), _b(58 + sg * 33, 38)], fill=255))
+        _paint(body, ear.filter(ImageFilter.MaxFilter(9)), fur, fur2, outline=line, rim=0.3)
+        inner = _mask(lambda d, sg=sign: d.polygon([_b(58 + sg * 19, 30), _b(58 + sg * 29, 15), _b(58 + sg * 30, 34)], fill=255))
+        _paint(body, inner.filter(ImageFilter.MaxFilter(5)), (255, 170, 180), (240, 130, 150), rim=0)
+    head = _mask(lambda d: d.ellipse(_b(24, 20, 92, 76), fill=255))
+    _paint(body, head, fur, fur2, outline=line, shine=(32, 24, 58, 40))
+    stripes = _mask(lambda d: [d.line(_b(58 + dx, 21, 58 + dx * 0.6, 31), fill=150, width=_w(2.6)) for dx in (-7, 0, 7)])
+    body.alpha_composite(_tint((196, 110, 48), ImageChops.multiply(_blur(stripes, 0.5), head)))
+    muzzle = _mask(lambda d: (d.ellipse(_b(44, 50, 60, 66), fill=255), d.ellipse(_b(56, 50, 72, 66), fill=255)))
+    _paint(body, muzzle, cream, (240, 226, 210), rim=0.15)
+    _eyes(body, (45, 71), 44, 4.4, 5.4, blink, (46, 40, 36, 255))
+    _cheeks(body, (35, 81), 54)
+    d = ImageDraw.Draw(body)
+    d.polygon([_b(55, 52), _b(61, 52), _b(58, 56)], fill=(236, 120, 140, 255))         # nose
+    for cx in (55, 61):                                                                # "w" mouth
+        d.arc(_b(cx - 3, 54, cx + 3, 60), 20, 160, fill=(90, 60, 50, 255), width=_w(1.3))
+    for sign in (-1, 1):                                                               # whiskers
+        for dy in (-1.5, 2):
+            d.line(_b(58 + sign * 14, 57 + dy, 58 + sign * 27, 55 + dy * 2), fill=(120, 80, 60, 170), width=_w(0.9))
+    _hand_shadows(hands, HANDS)
+    for x in HANDS:                                                                     # paws with toe lines
+        _disc(hands, x, EDGE + 1, 8.5, 7, cream, (236, 214, 196), outline=line)
+        hd = ImageDraw.Draw(hands)
+        for f in (-3, 3):
+            hd.line(_b(x + f, EDGE + 3, x + f, EDGE + 7), fill=(200, 160, 140, 220), width=_w(1))
+    return body, hands
+
+
+def _penguin(blink):
+    body, hands = Image.new("RGBA", _size()), Image.new("RGBA", _size())
+    ink, ink2, line = (64, 74, 100), (30, 34, 50), (20, 22, 34, 150)
+    snow = (255, 255, 255)
+    shape = _above_edge(_mask(lambda d: (d.ellipse(_b(26, 12, 90, 78), fill=255),
+                                         d.rounded_rectangle(_b(24, 46, 92, EDGE + 16), radius=_b(24)[0], fill=255))))
+    _paint(body, shape, ink, ink2, outline=line, shine=(34, 16, 56, 34), shine_alpha=110)
+    face = _mask(lambda d: (d.ellipse(_b(32, 28, 60, 62), fill=255), d.ellipse(_b(56, 28, 84, 62), fill=255),
+                            d.ellipse(_b(36, 44, 80, 80), fill=255)))
+    belly = _above_edge(_mask(lambda d: d.ellipse(_b(36, 56, 80, EDGE + 30), fill=255)))
+    _paint(body, ImageChops.lighter(face, belly), snow, (222, 228, 240), rim=0.3)
+    _eyes(body, (47, 69), 44, 4.2, 5.2, blink, (30, 32, 44, 255))
+    _cheeks(body, (38, 78), 55)
+    beak = _mask(lambda d: d.polygon([_b(51, 52), _b(65, 52), _b(58, 61)], fill=255))
+    _paint(body, beak.filter(ImageFilter.MaxFilter(5)), (255, 186, 70), (240, 130, 40), rim=0.2)
+    _hand_shadows(hands, HANDS)
+    for x in HANDS:                                                                     # flippers
+        _disc(hands, x, EDGE + 1, 9, 6.5, ink, ink2, outline=line)
+    return body, hands
+
+
+def _pumpkin(blink):
+    body, hands = Image.new("RGBA", _size()), Image.new("RGBA", _size())
+    orange, orange2, line = (255, 160, 60), (220, 100, 30), (160, 70, 20, 150)
+    vine, vine2 = (120, 180, 90), (70, 130, 60)
+    for x0, x in ((40, HANDS[0]), (76, HANDS[1])):                                     # vine arms
+        _stroke(body, [(x0, 74), ((x0 + x) / 2, 84), (x, EDGE + 1)], 4, vine, vine2)
+    for cx, w in ((40, 34), (76, 34), (58, 38)):                                       # three lobes
+        lobe = _mask(lambda d, cx=cx, w=w: d.ellipse(_b(cx - w / 2 - 6, 22, cx + w / 2 + 6, 82), fill=255))
+        _paint(body, lobe, orange, orange2, outline=line, rim=0.5, shine=(cx - 12, 28, cx, 44), shine_alpha=90)
+    _stroke(body, [(58, 24), (60, 14), (66, 9)], 5, (130, 160, 80), (90, 110, 50))     # stem
+    leaf = _mask(lambda d: d.ellipse(_b(64, 12, 82, 22), fill=255))
+    _paint(body, leaf, vine, vine2, rim=0.3)
+    d = ImageDraw.Draw(body)
+    glow = (255, 214, 96, 255)
+    for x in (45, 71):                                                                  # carved eyes
+        if blink:
+            d.line(_b(x - 6, 46, x + 6, 46), fill=(70, 30, 10, 255), width=_w(2.4))
+        else:
+            d.polygon([_b(x - 7, 51), _b(x + 7, 51), _b(x, 39)], fill=(70, 30, 10, 255))
+            d.polygon([_b(x - 4, 50), _b(x + 4, 50), _b(x, 44)], fill=glow)
+    mouth = [(40, 60), (46, 66), (52, 61), (58, 67), (64, 61), (70, 66), (76, 60), (70, 71), (58, 74), (46, 71)]
+    d.polygon([_b(x, y) for x, y in mouth], fill=(70, 30, 10, 255))
+    d.polygon([_b(x, y + 2) for x, y in mouth[1:6]] + [_b(58, 70)], fill=(255, 190, 80, 200))
+    _hand_shadows(hands, HANDS)
+    for x in HANDS:                                                                     # leafy mitts
+        _disc(hands, x, EDGE + 1, 8.5, 6.5, vine, vine2, outline=(60, 100, 50, 150))
+    return body, hands
+
+
+def _frog(blink):
+    body, hands = Image.new("RGBA", _size()), Image.new("RGBA", _size())
+    green, green2, line = (150, 220, 110), (84, 170, 80), (60, 120, 60, 150)
+    shape = _above_edge(_mask(lambda d: (d.ellipse(_b(20, 34, 96, 86), fill=255),
+                                         d.rounded_rectangle(_b(26, 60, 90, EDGE + 14), radius=_b(18)[0], fill=255))))
+    for x in (40, 76):                                                                  # eye bumps
+        _disc(body, x, 32, 14, 13, green, green2, outline=line)
+    _paint(body, shape, green, green2, outline=line, shine=(30, 38, 56, 52))
+    for x in (40, 76):
+        bump = _mask(lambda d, x=x: d.ellipse(_b(x - 14, 19, x + 14, 45), fill=255))
+        _paint(body, bump, green, green2, rim=0.2, shine=(x - 9, 22, x, 30))
+        _disc(body, x, 31, 9, 9, (255, 255, 255), (230, 236, 230), rim=0.2, shine=False)
+    _eyes(body, (40, 76), 32, 5, 6, blink, (30, 40, 30, 255))
+    belly = _above_edge(_mask(lambda d: d.ellipse(_b(38, 66, 78, EDGE + 22), fill=255)))
+    _paint(body, belly, (230, 246, 190), (204, 230, 160), rim=0.2)
+    _cheeks(body, (32, 84), 58)
+    ImageDraw.Draw(body).arc(_b(36, 40, 80, 64), 30, 150, fill=(40, 90, 40, 255), width=_w(1.8))   # big smile
+    _hand_shadows(hands, HANDS)
+    for x in HANDS:                                                                     # webbed feet
+        _disc(hands, x, EDGE + 1, 9, 6, green, green2, outline=line)
+        hd = ImageDraw.Draw(hands)
+        for f in (-5, 0, 5):
+            hd.ellipse(_b(x + f - 2, EDGE + 4, x + f + 2, EDGE + 8), fill=(120, 200, 96, 255))
+    return body, hands
+
+
+_DRAW = {"ghost": _ghost, "robot": _robot, "snowman": _snowman, "astronaut": _astronaut,
+         "cat": _cat, "penguin": _penguin, "pumpkin": _pumpkin, "frog": _frog}
 # Settings order and names.
-MASCOTS = [("", "None"), ("ghost", "Ghost"), ("robot", "Robot"), ("snowman", "Snowman"),
-           ("astronaut", "Astronaut")]
+MASCOTS = [("", "None"), ("ghost", "Ghost"), ("cat", "Cat"), ("robot", "Robot"),
+           ("penguin", "Penguin"), ("snowman", "Snowman"), ("pumpkin", "Pumpkin"),
+           ("astronaut", "Astronaut"), ("frog", "Frog")]
 
 
 def mascot_parts(name: str, blink: bool = False):
@@ -396,6 +509,36 @@ def paint_mascot(canvas, x, y, name: str, size: int, bob: bool = False, tag: str
 
 
 TOP = 34                    # room above the mascot in its window (hops, music notes)
+HIDE = 92                   # sunk this far, the mascot is fully behind the widget
+PEEK = 34                   # sunk this far, only the top of its head and eyes show
+QUIET_S = 3.0               # music stopped this long: duck down behind the player
+
+
+def wave(p: float) -> tuple[float, float]:
+    """(lift in px, tilt in degrees) of a waving hand at progress p 0..1."""
+    if not 0 <= p <= 1:
+        return 0.0, 0.0
+    up = min(1.0, p / 0.18, (1 - p) / 0.18)                # raise, wave, lower
+    up = up * up * (3 - 2 * up)
+    return -24 * up, math.sin(p * math.pi * 7) * 26 * up
+
+
+def slip(p: float) -> tuple[float, float, float, float]:
+    """An almost-fall at progress p 0..1: (body tilt, body drop, hand drop, hand
+    opacity). One hand slips off the edge, it dangles and flails, then scrambles
+    back up with a little bounce."""
+    from desktop_widgets.ui.motion import ease_out, ease_back
+    if not 0 <= p <= 1:
+        return 0.0, 0.0, 0.0, 1.0
+    if p < 0.12:
+        k = ease_out(p / 0.12)
+        return -15 * k, 8 * k, 11 * k, 1 - k
+    if p < 0.62:
+        return -15 + 4 * math.sin((p - 0.12) * 42), 8, 11, 0.0
+    k = (p - 0.62) / 0.38
+    e = ease_back(k)
+    grab = min(1.0, k * 2.2)
+    return -15 * (1 - e), 8 * (1 - e), 11 * (1 - grab), grab
 NOTE_LIFE = 2.2             # seconds a music note floats
 
 
@@ -439,6 +582,18 @@ class Companion:
         self._notes: list = []
         self._next_note = 0.0
         self._font = None
+        # Antics: it hides behind the player when the music stops, peeks over
+        # now and then, waves when it comes up and sometimes almost falls.
+        from desktop_widgets.ui.motion import Spring
+        self.sink = Spring(HIDE, stiffness=70, damping=0.5)
+        self._quiet_since = self._t0 - QUIET_S     # starts out tucked away
+        self._peek_at = self._t0 + random.uniform(2.5, 5)
+        self._peek_until = 0.0
+        self._wave_t0 = None
+        self._slip_t0 = None
+        self._slip_side = 1
+        self._next_slip = self._t0 + random.uniform(25, 50)
+        self._clock = self._t0
         self._tick()
 
     def _host(self):
@@ -468,8 +623,9 @@ class Companion:
             self._update(motion.enabled())
         except Exception as exc:          # never let a decoration break the app
             print(f"[mascot] {exc}")
-        # Idle and still: no need to redraw 30 times a second.
-        fast = self.window is not None and (self.energy > 0 or motion.enabled())
+        # Hidden and still behind the player: check 4 times a second, not 30.
+        resting = self.sink.target == HIDE and self.sink.value >= HIDE - 0.5
+        fast = self.window is not None and motion.enabled() and not resting
         self._after = self.mgr.root.after(self.FRAME_MS if fast else 250, self._tick)
 
     @staticmethod
@@ -514,6 +670,44 @@ class Companion:
             y = TOP + 26 - p * 44
             draw.text((x, y), glyph, font=self._note_font(), fill=rgb + (alpha,), anchor="mm")
 
+    def _antics(self, host, now, playing, animate):
+        """Decide where the mascot should be and start waves, peeks and slips."""
+        dt, self._clock = min(0.1, now - self._clock), now
+        media = hasattr(host, "_track")
+        if playing or not media:
+            self._quiet_since = None
+            up = True
+        else:
+            if self._quiet_since is None:
+                self._quiet_since = now
+            up = now - self._quiet_since < QUIET_S
+        if not animate:
+            self.sink.snap(0.0 if up else HIDE)
+            self._wave_t0 = self._slip_t0 = None
+            return
+        if up:
+            if self.sink.target != 0.0 and self.sink.value > 30:
+                self._wave_t0 = now + 0.5                # say hi once it is up
+            self.sink.target = 0.0
+            busy = self._wave_t0 is not None or self._slip_t0 is not None
+            if not busy and self.sink.value < 2 and now >= self._next_slip:
+                self._slip_t0, self._slip_side = now, random.choice((-1, 1))
+                self._next_slip = now + random.uniform(35, 80)
+        else:
+            peeking = now < self._peek_until
+            if not peeking and self.sink.value > HIDE - 2 and now >= self._peek_at:
+                self._peek_until = now + random.uniform(2.2, 3.6)
+                self._peek_at = self._peek_until + random.uniform(8, 18)
+                peeking = True
+            if self.sink.target == 0.0:          # just ducked: wait a bit before peeking
+                self._peek_at = max(self._peek_at, now + random.uniform(5, 10))
+            self.sink.target = PEEK if peeking else HIDE
+        self.sink.step(dt)
+        if self._wave_t0 is not None and now - self._wave_t0 > 1.7:
+            self._wave_t0 = None
+        if self._slip_t0 is not None and now - self._slip_t0 > 1.6:
+            self._slip_t0 = None
+
     def _update(self, animate: bool):
         name, host = self._mascot_name(), self._host()
         if not name or host is None:
@@ -537,10 +731,16 @@ class Companion:
         self.energy += (target - self.energy) * 0.07       # ease into and out of dancing
         if abs(target - self.energy) < 0.01:
             self.energy = target
+        self._antics(host, now, playing, animate)
+        sink = self.sink.value
+        lift_l = lift_r = 0.0
+        wave_lift = wave_tilt = 0.0
+        hands_alpha = (1.0, 1.0)
         if animate:
             self._music(host, now, playing)
             angle, dy = pose(now - self._t0, self.energy)
             taps = drum(now - self._t0, self.energy)
+            lift_l, lift_r = taps
             hop = 0.0
             if self._hop_t0 is not None:
                 p = (now - self._hop_t0) / 0.5
@@ -548,34 +748,66 @@ class Companion:
                     self._hop_t0 = None
                 else:
                     hop = -11 * math.sin(math.pi * p) * (1 - p * 0.3)
+            if sink > PEEK - 4:                         # peeking: look left and right
+                angle += math.sin(now * 2.4) * 4
+            if self._wave_t0 is not None:
+                wave_lift, wave_tilt = wave((now - self._wave_t0) / 1.6)
+                lift_r = 0.0
+            if self._slip_t0 is not None:
+                tilt, drop, hand_drop, alpha = slip((now - self._slip_t0) / 1.6)
+                angle += tilt * self._slip_side
+                dy += drop
+                if self._slip_side > 0:
+                    lift_l, hands_alpha = hand_drop, (alpha, 1.0)
+                else:
+                    lift_r, hands_alpha = hand_drop, (1.0, alpha)
         else:
-            self._notes, angle, dy, taps, hop = [], 0.0, 0.0, (0.0, 0.0), 0.0
+            self._notes, angle, dy, hop = [], 0.0, 0.0, 0.0
+        if not playing:
+            self._notes = [n for n in self._notes if now - n[0] < NOTE_LIFE] if animate else []
+        # Hands let go as the body sinks below the edge (gone when hidden).
+        grip = max(0.0, min(1.0, (62 - sink) / 14))
         notes = tuple((round(now - n[0], 2)) for n in self._notes)
-        state = (name, round(angle, 2), round(dy, 2), blink, x, y,
-                 tuple(round(t, 1) for t in taps), round(hop, 1), notes)
+        state = (name, round(angle, 2), round(dy + sink, 2), blink, x, y, round(lift_l, 1), round(lift_r, 1),
+                 round(hop, 1), notes, round(grip, 2), round(wave_lift, 1), round(wave_tilt, 1),
+                 tuple(round(a, 2) for a in hands_alpha))
         if state != self._last:
-            body, hands = mascot_parts(name, blink)
-            if angle or dy:
-                # Sway the body around the point between the hands (sub-pixel smooth,
-                # premultiplied so the soft edges don't darken).
-                body = body.convert("RGBa").rotate(angle, resample=Image.Resampling.BICUBIC,
-                                                   center=(W / 2, EDGE), translate=(0, dy)).convert("RGBA")
-                body.paste((0, 0, 0, 0), (0, EDGE, W, H))    # nothing of the body over the widget
-            frame = Image.new("RGBA", (W, H + TOP))
-            hy = round(hop)
-            frame.alpha_composite(body, (0, TOP + hy))
-            if any(taps):
-                # Drumming on the widget: each hand lifts in turn on the beat.
-                half = W // 2
-                frame.alpha_composite(hands.crop((0, 0, half, H)), (0, TOP + hy + round(taps[0])))
-                frame.alpha_composite(hands.crop((half, 0, W, H)), (half, TOP + hy + round(taps[1])))
-            else:
-                frame.alpha_composite(hands, (0, TOP + hy))
+            frame = self._compose(name, blink, angle, dy + sink, hop, lift_l, lift_r, grip,
+                                  wave_lift, wave_tilt, hands_alpha)
             if self._notes:
                 self._paint_notes(frame, now)
             self.window.show(frame, x, y)
             self._last = state
         self._keep_above(host)
+
+    def _compose(self, name, blink, angle, dy, hop, lift_l, lift_r, grip, wave_lift, wave_tilt, hands_alpha):
+        """One frame: body (swayed, sunk, cut at the edge) and both hands."""
+        body, hands = mascot_parts(name, blink)
+        if angle or dy:
+            # Sway around the point between the hands (sub-pixel smooth,
+            # premultiplied so the soft edges don't darken).
+            body = body.convert("RGBa").rotate(angle, resample=Image.Resampling.BICUBIC,
+                                               center=(W / 2, EDGE), translate=(0, dy)).convert("RGBA")
+            body.paste((0, 0, 0, 0), (0, EDGE, W, H))        # nothing of the body over the widget
+        frame = Image.new("RGBA", (W, H + TOP))
+        hy = round(hop)
+        frame.alpha_composite(body, (0, TOP + hy))
+        if grip <= 0.01:
+            return frame
+        half = W // 2
+        for side, lift, alpha in ((0, lift_l, hands_alpha[0]), (1, lift_r, hands_alpha[1])):
+            hand = hands.crop((side * half, 0, W if side else half, H))
+            offset = round(lift)
+            if side == 1 and wave_lift:
+                # Waving hello: the hand comes off the edge and swings
+                hand = hand.convert("RGBa").rotate(wave_tilt, resample=Image.Resampling.BICUBIC,
+                                                   center=(HANDS[1] - half, EDGE)).convert("RGBA")
+                offset = round(wave_lift)
+            a = alpha * grip
+            if a < 0.99:
+                hand.putalpha(hand.getchannel("A").point(lambda v, a=a: round(v * a)))
+            frame.alpha_composite(hand, (side * half, max(0, TOP + hy + offset)))
+        return frame
 
     def _watch(self, host):
         """Follow the host the moment it moves (drag, glide, reflow), not on

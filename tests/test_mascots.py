@@ -35,6 +35,40 @@ class MascotteTests(unittest.TestCase):
         idle = [mascots.pose(i / 30, 0.0) for i in range(90)]
         self.assertTrue(all(a == 0 and abs(dy) <= 1.0 for a, dy in idle))
 
+    def test_hides_when_quiet_and_comes_up_for_music(self):
+        from desktop_widgets.ui.motion import Spring
+        companion = mascots.Companion.__new__(mascots.Companion)
+        now = 100.0
+        companion._t0 = companion._clock = now
+        companion.sink = Spring(mascots.HIDE)
+        companion._quiet_since = now - mascots.QUIET_S
+        companion._peek_at, companion._peek_until = now + 60, 0.0
+        companion._wave_t0 = companion._slip_t0 = None
+        companion._next_slip = now + 60
+        host = SimpleNamespace(_track=SimpleNamespace(title='x', playing=False))
+        companion._antics(host, now, False, True)
+        self.assertEqual(companion.sink.target, mascots.HIDE)        # quiet: stays tucked away
+        companion._antics(host, now + 0.1, True, True)
+        self.assertEqual(companion.sink.target, 0.0)                 # music: up it comes...
+        self.assertIsNotNone(companion._wave_t0)                     # ...and says hi
+        companion._antics(host, now + 0.2, True, False)
+        self.assertEqual(companion.sink.value, 0.0)                  # reduced motion: no tweening
+
+    def test_wave_and_slip_return_to_rest(self):
+        self.assertEqual(mascots.wave(0.0)[0], 0.0)
+        self.assertLess(mascots.wave(0.5)[0], -20)
+        self.assertEqual(mascots.wave(1.0), (0.0, 0.0))
+        tilt, drop, hand_drop, alpha = mascots.slip(0.4)
+        self.assertLess(tilt, -10)
+        self.assertEqual(alpha, 0.0)                                 # the hand slipped off
+        self.assertEqual(mascots.slip(1.0), (0.0, 0.0, 0.0, 1.0))
+
+    def test_offer_is_shown_once_and_never_over_a_choice(self):
+        from desktop_widgets.ui import mascot_offer
+        self.assertTrue(mascot_offer.should_offer({}))
+        self.assertFalse(mascot_offer.should_offer({'mascot': 'cat'}))
+        self.assertFalse(mascot_offer.should_offer({'mascot_offered': True}))
+
     def test_mascotte_is_separate_from_themes(self):
         self.assertFalse(hasattr(Theme(), 'mascot'))
         for name in ('Spooky', 'Cyberpunk', 'Winter', 'Space'):
