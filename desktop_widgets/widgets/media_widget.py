@@ -371,6 +371,7 @@ class _MediaPoller:
         self._running        = True
         self._poll_time      = 0.0   # time.time() when last poll completed
         self._dirty          = False
+        self._last_art_bytes = None   # artwork is decoded again only when it changes
 
     def start(self) -> None:
         threading.Thread(target=self._poll_loop, daemon=True).start()
@@ -481,7 +482,6 @@ class MediaWidget(BaseWidget):
         self._body_photo    = None   # keep ImageTk alive
         self._hover_control = None
         self._tick_id = None
-        self._last_art_bytes = None
 
         super().__init__(mgr)
 

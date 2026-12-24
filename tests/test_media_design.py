@@ -13,6 +13,38 @@ os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no
 
 
 class MediaDesignTests(unittest.TestCase):
+    def test_poller_reads_artwork(self):
+        # _fetch swallows errors; a missing attribute once silently dropped all artwork.
+        import asyncio, io, types
+        from desktop_widgets.widgets import media_widget as mw
+        art = io.BytesIO(); Image.new('RGB', (8, 8), '#336699').save(art, 'PNG')
+        payload = art.getvalue()
+
+        class Reader:
+            def __init__(self, stream): pass
+            async def load_async(self, n): pass
+            def read_bytes(self, buf): buf[:] = payload
+
+        async def done(value):
+            return value
+        info = types.SimpleNamespace(title='Song', artist='A', album_title='',
+                                     thumbnail=types.SimpleNamespace(
+                                         open_read_async=lambda: done(types.SimpleNamespace(size=len(payload)))))
+        session = types.SimpleNamespace(
+            get_playback_info=lambda: types.SimpleNamespace(playback_status=1),
+            source_app_user_model_id='Spotify.exe',
+            get_timeline_properties=lambda: (_ for _ in ()).throw(RuntimeError()),
+            try_get_media_properties_async=lambda: done(info))
+        manager = types.SimpleNamespace(get_current_session=lambda: session)
+        fake_wmc = types.SimpleNamespace(
+            GlobalSystemMediaTransportControlsSessionManager=types.SimpleNamespace(request_async=lambda: done(manager)),
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus=types.SimpleNamespace(PLAYING=1))
+        with patch.object(mw, 'wmc', fake_wmc, create=True), \
+             patch.object(mw, 'wss', types.SimpleNamespace(DataReader=Reader), create=True):
+            track = asyncio.new_event_loop().run_until_complete(mw._MediaPoller()._fetch())
+        self.assertEqual(track.title, 'Song')
+        self.assertIsNotNone(track.art_img)
+
     def test_body_preserves_outer_corners_across_themes(self):
         track = _Track()
         track.title = 'A very long track title without enough room in a small card'
