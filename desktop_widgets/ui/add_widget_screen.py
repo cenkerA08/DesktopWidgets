@@ -32,7 +32,7 @@ class AddWidgetScreen:
         self.mgr = mgr
         t = config.get_theme(mgr.data)
         left, top, right, bottom = area_for(mgr.root, mgr.root.winfo_pointerx(), mgr.root.winfo_pointery())
-        width, height = min(640, right-left-40), min(400, bottom-top-40)
+        width, height = min(640, right-left-40), min(488, bottom-top-40)
         self.win = tk.Toplevel(mgr.root)
         self.win.overrideredirect(True)
         self.win.attributes('-transparentcolor', CHROMA)
@@ -50,15 +50,18 @@ class AddWidgetScreen:
                    ('Folder', 'See what is inside any folder', 'docs', t.accent, mgr.new_docs_dialog),
                    ('Media', 'Control what is playing', 'media', t.accent, mgr.toggle_media),
                    ('Folder stack', 'Flip through folders in one widget', 'stack', t.accent,
-                    mgr.new_stack_dialog)]
-        cw, ch = (width-60)//2, (height-128)//3
+                    mgr.new_stack_dialog),
+                   ('Steam', 'Your recent games and installed library', 'steam', t.accent,
+                    mgr.toggle_steam)]
+        rows = (len(choices) + 1) // 2
+        cw, ch = (width-60)//2, (height-128)//rows
         self._icons = []
         self.card_bounds = {}
         for i, (label, desc, key, color, command) in enumerate(choices):
             x, y = 24+(i % 2)*(cw+12), 84+(i//2)*(ch+10)
             card_width = width-48 if i == len(choices)-1 and len(choices) % 2 else cw
             self.card_bounds[key] = (x, y, card_width, ch)
-            active = key in ('notes', 'statsplus', 'media') and mgr.data.get(key, {}).get('enabled', False)
+            active = key in ('notes', 'statsplus', 'media', 'steam') and mgr.data.get(key, {}).get('enabled', False)
             tag = f'choice_{i}'
             before = set(cv.find_all())
             shape = _rounded_rect(cv, x, y, x+card_width, y+ch, R_PANEL, fill=t.btn, outline=t.border)

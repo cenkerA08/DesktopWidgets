@@ -16,6 +16,7 @@ from desktop_widgets.widgets.statsplus_widget import StatsPlusWidget
 from desktop_widgets.widgets.notes_widget import NotesWidget
 from desktop_widgets.widgets.docs_widget import DocsWidget
 from desktop_widgets.widgets.media_widget import MediaWidget
+from desktop_widgets.widgets.steam_widget import SteamWidget
 from desktop_widgets.ui.context_menu import ContextMenu
 from desktop_widgets.ui.settings_screen import SettingsScreen
 from desktop_widgets.ui.tray_bar import TrayBar
@@ -51,6 +52,7 @@ class Manager:
         self.stack_wins:   dict[int, StackWidget]  = {}
         self.statsplus_win: StatsPlusWidget | None = None
         self.notes_win:    NotesWidget | None      = None
+        self.steam_win = None
         self.docs_wins:    dict[int, DocsWidget]   = {}
         self.media_win:    MediaWidget | None      = None
         self.settings_screen: SettingsScreen | None = None
@@ -88,6 +90,10 @@ class Manager:
         if self.data.get("media", {}).get("enabled"):
             try: self.media_win = MediaWidget(self)
             except Exception as e: print(f"[manager] media error: {e}")
+
+        if self.data.get("steam", {}).get("enabled"):
+            try: self.steam_win = SteamWidget(self)
+            except Exception as e: print(f"[manager] steam error: {e}")
 
         self.tray_bar = TrayBar(self)
 
@@ -171,7 +177,7 @@ class Manager:
     def all_widgets(self) -> list:
         """Every widget window on the desktop."""
         return (list(self.wins.values()) + list(self.stack_wins.values()) +
-                [w for w in (self.statsplus_win, self.notes_win, self.media_win) if w] +
+                [w for w in (self.statsplus_win, self.notes_win, self.media_win, self.steam_win) if w] +
                 list(self.docs_wins.values()))
 
     # ── Folder stacks ──────────────────────────────────────
@@ -821,7 +827,8 @@ class Manager:
                 self.data["theme"] = live.to_dict()
         for key, widget, create in (("statsplus", self.statsplus_win, StatsPlusWidget),
                                     ("notes", self.notes_win, NotesWidget),
-                                    ("media", self.media_win, MediaWidget)):
+                                    ("media", self.media_win, MediaWidget),
+                                    ("steam", self.steam_win, SteamWidget)):
             enabled = self.data.get(key, {}).get("enabled")
             if enabled and not widget:
                 setattr(self, f"{key}_win", create(self))
@@ -1051,6 +1058,22 @@ class Manager:
         if self.notes_win:
             self.notes_win.destroy(); self.notes_win = None
         self.data.setdefault("notes", {})["enabled"] = False
+        config.save(self.data)
+
+    # ── Steam widget ───────────────────────────────────────
+
+    def toggle_steam(self) -> None:
+        if self.steam_win:
+            self.remove_steam()
+        else:
+            self.data.setdefault("steam", {})["enabled"] = True
+            config.save(self.data)
+            self.steam_win = SteamWidget(self)
+
+    def remove_steam(self) -> None:
+        if self.steam_win:
+            self.steam_win.destroy(); self.steam_win = None
+        self.data.setdefault("steam", {})["enabled"] = False
         config.save(self.data)
 
     # ── Media widget ───────────────────────────────────────

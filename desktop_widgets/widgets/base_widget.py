@@ -111,7 +111,7 @@ class BaseWidget:
 
         # One flat card whose outside is exactly the transparent key colour,
         # so the corners stay clean on any wallpaper.
-        card(self.cv, 0, 0, self.W, self.H, r, t.bg, t.border)
+        card(self.cv, 0, 0, self.W, self.H, r, t.bg, t.border, accent=t.accent, header=HDR_H)
 
         # Collapse chevron
         self.cv.create_rectangle(0, 0, HDR_H, HDR_H,

@@ -104,6 +104,7 @@ class StackWidget(GroupWidget):
         if index == old:
             return
         old_x = self._tab_centers[old] if old < len(self._tab_centers) else None
+        old_apps, old_offset = list(self.group["apps"]), self._row_offset
         self.stack["active"] = index
         self._row_offset = 0
         self._hov = None
@@ -113,24 +114,56 @@ class StackWidget(GroupWidget):
         self._flip_token = None
         self.redraw()                        # one redraw; the animation only moves items
         if animate and motion.enabled():
-            self._play_flip(1 if index > old else -1, old_x)
+            self._play_flip(1 if index > old else -1, old_x, old_apps, old_offset)
 
     def flip(self, step: int) -> None:
         self.flip_to(self.active_index + step)
 
-    def _play_flip(self, direction: int, old_x) -> None:
-        """The new folder's tiles glide in one after another from the side they
-        come from, while the tab underline slides over to the new tab."""
+    def _draw_old_tiles(self, t, apps, row_offset) -> list:
+        """The previous folder's tiles, drawn again so they can slide away."""
+        from desktop_widgets.ui.tiles import tile_photo, fit_label
+        from desktop_widgets.widgets.group_widget import TILE_GAP, TILE_PAD, TILE_R
+        cols = max(1, min(self.cols, (self.W - 2*_th.PAD) // _th.CELL_W))
+        rows = max(1, (self.H - self.body_top - _th.PAD) // _th.CELL_H)
+        tile_w, tile_h = _th.CELL_W - TILE_GAP, _th.CELL_H - TILE_GAP
+        icon_sz = min(_th.ICON_SZ, tile_h - 32)
+        items, start = [], row_offset * cols
+        for i in range(start, min(len(apps), start + rows * cols)):
+            col, row = i % cols, i // cols - row_offset
+            ax, ay = _th.PAD + col * _th.CELL_W, self.body_top + row * _th.CELL_H
+            photo = tile_photo(self.cv, apps[i], t, tile_w, tile_h, icon_sz,
+                               TILE_PAD + 2 + icon_sz // 2, "idle", TILE_R, transparent=True)
+            self._refs.append(photo)
+            items.append(self.cv.create_image(ax + TILE_GAP // 2, ay + TILE_GAP // 2,
+                                              image=photo, anchor="nw"))
+            items.append(self.cv.create_text(ax + _th.CELL_W // 2, ay + _th.CELL_H - 17,
+                                             text=fit_label(self.cv, apps[i]["name"], _th.TYPE["caption"], tile_w - 12),
+                                             font=_th.TYPE["caption"], fill=t.txt3))
+        return items
+
+    def _edge_masks(self, t) -> list:
+        """Strips over the side padding so sliding tiles disappear neatly at the
+        widget's edges instead of running over its border."""
+        r = config.get_corner_radius(self.mgr.data)
+        top, bottom = self.body_top, self.H - max(r, 2)
+        masks = [self.cv.create_rectangle(1, top, _th.PAD - 2, bottom, fill=t.bg, outline=""),
+                 self.cv.create_rectangle(self.W - _th.PAD + 2, top, self.W - 1, bottom, fill=t.bg, outline=""),
+                 self.cv.create_line(0, top, 0, bottom, fill=t.border),
+                 self.cv.create_line(self.W - 1, top, self.W - 1, bottom, fill=t.border)]
+        return masks
+
+    def _play_flip(self, direction: int, old_x, old_apps, old_offset) -> None:
+        """Swipe between folders like pages: the old apps slide out one side
+        while the new ones slide in from the other; the tab underline follows."""
         cv = self.cv
-        tiles = sorted(self._motion.items.items()) if self._motion is not None else []
-        shift = 30 * direction
-        parts = []
-        for order, (_idx, (item, label, _render)) in enumerate(tiles):
-            for it in (item, label):
-                if it and cv.type(it):
-                    cv.move(it, shift, 0)
-                    cv.itemconfigure(it, state="hidden")
-            parts.append([min(order, 12), item, label, float(shift), False])
+        t = self._theme()
+        travel = self.W - _th.PAD
+        new_items = [it for item, label, _r in (self._motion.items.values() if self._motion else ())
+                     for it in (item, label) if it and cv.type(it)]
+        old_items = self._draw_old_tiles(t, old_apps, old_offset)
+        for it in new_items:
+            cv.move(it, travel * direction, 0)
+        masks = self._edge_masks(t)
         indicator = self._indicator
         new_x = None
         if indicator and cv.type(indicator) and old_x is not None:
@@ -138,34 +171,26 @@ class StackWidget(GroupWidget):
             cv.move(indicator, old_x - new_x, 0)
         token = object()
         self._flip_token = token
-        each, stagger = 240, 24
-        total = each + stagger * (parts[-1][0] if parts else 0)
+        moved = [0.0]
 
-        def step(t, _e):
+        def step(_t, e):
             if self._flip_token is not token:
                 return                          # a newer flip or redraw took over
-            elapsed = t * total
-            for part in parts:
-                order, item, label, offset, shown = part
-                p = max(0.0, min(1.0, (elapsed - order * stagger) / each))
-                if p <= 0:
-                    continue
-                target = shift * (1 - motion.ease_out(p))
-                for it in (item, label):
-                    if it and cv.type(it):
-                        if not shown:
-                            cv.itemconfigure(it, state="normal")
-                        cv.move(it, target - offset, 0)
-                part[3], part[4] = target, True
+            delta = -travel * direction * e - moved[0]
+            moved[0] += delta
+            for it in new_items + old_items:
+                if cv.type(it):
+                    cv.move(it, delta, 0)
             if new_x is not None and cv.type(indicator):
-                q = motion.ease_out(min(1.0, elapsed / each))
-                x = old_x + (new_x - old_x) * q
+                x = old_x + (new_x - old_x) * e
                 cv.move(indicator, x - (cv.coords(indicator)[0] + 8), 0)
 
         def done():
+            for it in old_items + masks:
+                cv.delete(it)
             if self._flip_token is token:
                 self._flip_token = None
-        motion.animate(cv, total, step, done, ease=lambda t: t)
+        motion.animate(cv, 320, step, done, ease=motion.ease_in_out)
 
     def _wheel(self, e) -> str | None:
         if self._collapsed or self._mode or not e.delta:

@@ -31,13 +31,13 @@ class WidgetUiTests(unittest.TestCase):
 
     def test_add_widget_cards_form_an_even_grid(self):
         for method in ('new_group_dialog', 'new_docs_dialog', 'toggle_statsplus', 'toggle_notes',
-                       'toggle_media', 'new_stack_dialog'):
+                       'toggle_media', 'new_stack_dialog', 'toggle_steam'):
             setattr(self.mgr, method, Mock())
         screen = AddWidgetScreen(self.mgr)
         folder, stack = screen.card_bounds['folder'], screen.card_bounds['stack']
         self.assertEqual(folder[2], stack[2])                 # six cards, all the same width
         self.assertGreater(stack[1], screen.card_bounds['docs'][1])
-        self.assertEqual(len(screen._icons), 6)
+        self.assertEqual(len(screen._icons), 7)
         screen.close()
 
     def test_settings_navigation_has_uniform_dimensions(self):

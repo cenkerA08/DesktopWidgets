@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import time
 
-SINGLES = ("statsplus", "notes", "media")
+SINGLES = ("statsplus", "notes", "media", "steam")
 
 
 def snapshot(data: dict, name: str) -> dict:

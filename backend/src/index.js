@@ -54,7 +54,7 @@ async function readBody(request) {
 
 // Only these widget fields are stored, as numbers / true-false / a theme name.
 const WIDGET_COUNTS = ["folders", "apps", "stacks", "file_widgets", "layouts"];
-const WIDGET_FLAGS = ["notes", "stats", "media"];
+const WIDGET_FLAGS = ["notes", "stats", "media", "steam"];
 
 function widgetSummary(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -87,14 +87,14 @@ const ONLINE_MINUTES = 15;
 
 function widgetStats(rows) {
   const users = rows.length;
-  const uses = { folders: 0, stacks: 0, file_widgets: 0, notes: 0, stats: 0, media: 0 };
+  const uses = { folders: 0, stacks: 0, file_widgets: 0, notes: 0, stats: 0, media: 0, steam: 0 };
   const themes = {};
   let folders = 0, apps = 0;
   for (const row of rows) {
     let w;
     try { w = JSON.parse(row.widgets); } catch (e) { continue; }
     for (const k of ["folders", "stacks", "file_widgets"]) if (w[k] > 0) uses[k]++;
-    for (const k of ["notes", "stats", "media"]) if (w[k]) uses[k]++;
+    for (const k of WIDGET_FLAGS) if (w[k]) uses[k]++;
     folders += w.folders || 0; apps += w.apps || 0;
     themes[w.theme || "Custom"] = (themes[w.theme || "Custom"] || 0) + 1;
   }

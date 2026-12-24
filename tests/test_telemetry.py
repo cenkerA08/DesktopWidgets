@@ -17,7 +17,8 @@ class WidgetSummaryTests(unittest.TestCase):
                 'stacks': [], 'layouts': [{}, {}], 'theme_preset': 'Ocean'}
         summary = telemetry.widget_summary(data)
         self.assertEqual(summary, {'folders': 2, 'apps': 3, 'stacks': 0, 'file_widgets': 1, 'layouts': 2,
-                                   'notes': True, 'stats': True, 'media': False, 'theme': 'Ocean'})
+                                   'notes': True, 'stats': True, 'media': False, 'steam': False,
+                                   'theme': 'Ocean'})
         sent = repr(summary)
         for private in ('Acme', 'Games', 'Tax', 'private', 'Mail'):
             self.assertNotIn(private, sent)

@@ -92,6 +92,7 @@ def widget_summary(data: dict) -> dict:
         "notes": bool(data.get("notes", {}).get("enabled")),
         "stats": bool(data.get("statsplus", {}).get("enabled")),
         "media": bool(data.get("media", {}).get("enabled")),
+        "steam": bool(data.get("steam", {}).get("enabled")),
         # Only the built-in theme names; anything else is reported as "Custom".
         "theme": preset if preset in PRESETS or preset == "Wallpaper" else "Custom",
     }

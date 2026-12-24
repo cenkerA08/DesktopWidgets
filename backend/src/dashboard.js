@@ -348,7 +348,7 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     el('w-folders').textContent = w.users ? w.avg_folders.toFixed(1) : '-';
     el('w-apps').textContent = w.users ? Math.round(w.avg_apps) : '-';
     el('w-users').textContent = fmt(w.users);
-    var names = { folders: 'App folders', media: 'Media player', stats: 'System stats', notes: 'Notes',
+    var names = { folders: 'App folders', media: 'Media player', stats: 'System stats', notes: 'Notes', steam: 'Steam',
                   stacks: 'Stacks', file_widgets: 'File widgets' };
     var useRows = Object.keys(names).map(function (k) { return { label: names[k], value: (w.uses || {})[k] || 0 }; })
       .sort(function (a, b) { return b.value - a.value; });

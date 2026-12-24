@@ -67,6 +67,12 @@ def _default() -> dict:
             "collapsed": False,
             "theme_override": None,
         },
+        "steam": {
+            "enabled":  False,
+            "x": 140, "y": 140, "rows": 2,
+            "collapsed": False,
+            "theme_override": None,
+        },
         "corner_radius": 8,
         "theme_preset": "Dark",
         "design_revision": 2,
@@ -94,7 +100,7 @@ def _migrate(d: dict) -> dict:
         d["theme_preset"] = new_name(d.get("theme_preset", "Dark"))
         d["theme"] = PRESETS[d["theme_preset"]].to_dict()
         blocks = list(d.get("groups", [])) + list(d.get("docs_widgets", []))
-        blocks += [d[k] for k in ("statsplus", "notes", "media") if isinstance(d.get(k), dict)]
+        blocks += [d[k] for k in ("statsplus", "notes", "media", "steam") if isinstance(d.get(k), dict)]
         for blk in blocks:
             override = blk.get("theme_override")
             if override and override.get("__preset__"):
@@ -171,6 +177,8 @@ def _migrate(d: dict) -> dict:
     from desktop_widgets.services.screens import CORNERS
     if d.get("tray_corner") not in CORNERS:
         d["tray_corner"] = "bottom_right"
+    if "steam" not in d:
+        d["steam"] = _default()["steam"]
     if "media" not in d:
         d["media"] = _default()["media"]
     else:
