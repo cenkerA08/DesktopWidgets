@@ -52,18 +52,59 @@ async function readBody(request) {
   return body;
 }
 
+// Only these widget fields are stored, as numbers / true-false / a theme name.
+const WIDGET_COUNTS = ["folders", "apps", "stacks", "file_widgets", "layouts"];
+const WIDGET_FLAGS = ["notes", "stats", "media"];
+
+function widgetSummary(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const out = {};
+  for (const k of WIDGET_COUNTS) out[k] = Math.max(0, Math.min(10000, Math.floor(Number(raw[k]) || 0)));
+  for (const k of WIDGET_FLAGS) out[k] = raw[k] === true;
+  out.theme = clean(raw.theme, 30) || "Custom";
+  return JSON.stringify(out);
+}
+
 async function ping(request, env) {
   const body = await readBody(request);
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
   const country = request.cf?.country || "XX";
   await env.DB.prepare(
-    `INSERT INTO installs (install_id, country, version, os, first_seen, last_seen)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+    `INSERT INTO installs (install_id, country, version, os, first_seen, last_seen, last_online, widgets)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)
      ON CONFLICT(install_id) DO UPDATE SET
-       country = excluded.country, version = excluded.version,
-       os = excluded.os, last_seen = excluded.last_seen`
-  ).bind(body.install_id, country, clean(body.version, 20), clean(body.os, 40), today).run();
+       country = excluded.country, version = excluded.version, os = excluded.os,
+       last_seen = excluded.last_seen, last_online = excluded.last_online,
+       widgets = COALESCE(excluded.widgets, installs.widgets)`
+  ).bind(body.install_id, country, clean(body.version, 20), clean(body.os, 40), today, now,
+         widgetSummary(body.widgets)).run();
   return new Response(null, { status: 204 });
+}
+
+// "Online now": a heartbeat in the last 15 minutes (the app sends one every 10).
+const ONLINE_MINUTES = 15;
+
+function widgetStats(rows) {
+  const users = rows.length;
+  const uses = { folders: 0, stacks: 0, file_widgets: 0, notes: 0, stats: 0, media: 0 };
+  const themes = {};
+  let folders = 0, apps = 0;
+  for (const row of rows) {
+    let w;
+    try { w = JSON.parse(row.widgets); } catch (e) { continue; }
+    for (const k of ["folders", "stacks", "file_widgets"]) if (w[k] > 0) uses[k]++;
+    for (const k of ["notes", "stats", "media"]) if (w[k]) uses[k]++;
+    folders += w.folders || 0; apps += w.apps || 0;
+    themes[w.theme || "Custom"] = (themes[w.theme || "Custom"] || 0) + 1;
+  }
+  return {
+    users,
+    uses,
+    avg_folders: users ? folders / users : 0,
+    avg_apps: users ? apps / users : 0,
+    themes: Object.entries(themes).map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n),
+  };
 }
 
 async function feedback(request, env) {
@@ -90,7 +131,8 @@ async function stats(request, env) {
   }
   const since = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r.results);
-  const [countries, versions, totals, ratings, recent] = await Promise.all([
+  const onlineSince = new Date(Date.now() - ONLINE_MINUTES * 6e4).toISOString();
+  const [countries, versions, totals, ratings, recent, online, widgetRows] = await Promise.all([
     all(`SELECT country, COUNT(*) AS installs,
                 SUM(last_seen >= ?1) AS active_30d
          FROM installs GROUP BY country ORDER BY installs DESC`, since(30)),
@@ -101,6 +143,13 @@ async function stats(request, env) {
     all(`SELECT rating, COUNT(*) AS n FROM feedback GROUP BY rating ORDER BY rating`),
     all(`SELECT created_at, version, country, rating, text FROM feedback
          ORDER BY created_at DESC LIMIT 50`),
+    all(`SELECT country, COUNT(*) AS n FROM installs WHERE last_online >= ?1
+         GROUP BY country ORDER BY n DESC`, onlineSince),
+    all(`SELECT widgets FROM installs WHERE last_seen >= ?1 AND widgets IS NOT NULL
+         LIMIT 20000`, since(30)),
   ]);
-  return Response.json({ totals: totals[0], countries, versions, ratings, recent_feedback: recent });
+  const onlineNow = online.reduce((sum, row) => sum + row.n, 0);
+  return Response.json({ totals: { ...totals[0], online_now: onlineNow }, online_countries: online,
+                         countries, versions, ratings, recent_feedback: recent,
+                         widgets: widgetStats(widgetRows) });
 }

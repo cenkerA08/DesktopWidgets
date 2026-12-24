@@ -5,10 +5,13 @@ CREATE TABLE IF NOT EXISTS installs (
   version     TEXT NOT NULL DEFAULT '',
   os          TEXT NOT NULL DEFAULT '',
   first_seen  TEXT NOT NULL,             -- YYYY-MM-DD
-  last_seen   TEXT NOT NULL
+  last_seen   TEXT NOT NULL,
+  last_online TEXT,                      -- ISO timestamp of the latest heartbeat
+  widgets     TEXT                       -- JSON counts, e.g. {"folders":3,"media":true}
 );
 CREATE INDEX IF NOT EXISTS idx_installs_country   ON installs(country);
 CREATE INDEX IF NOT EXISTS idx_installs_last_seen ON installs(last_seen);
+CREATE INDEX IF NOT EXISTS idx_installs_online ON installs(last_online);
 
 CREATE TABLE IF NOT EXISTS feedback (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

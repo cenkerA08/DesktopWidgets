@@ -64,6 +64,22 @@ The same queries work in the Cloudflare dashboard under
 "Active" means the app pinged in that window. Users who switch off usage stats
 in data.json stop pinging, so treat the counts as a lower bound.
 
+## Online now and widget usage (one-time database update)
+
+Since 1.1.2 the app sends a heartbeat every 10 minutes with widget counts (no
+names). Add the two new columns to the existing database once, then deploy:
+
+```bat
+npx wrangler d1 execute desktopwidgets --remote --file=migrations/0002_widgets_online.sql
+npx wrangler deploy
+```
+
+"Online now" counts installs that sent a heartbeat in the last 15 minutes.
+Cloudflare's free plan allows 100,000 Worker requests and D1 writes a day, which
+at one heartbeat per 10 minutes is roughly 700 people with the app open all
+day. Past that, raise `HEARTBEAT_MINUTES` in `desktop_widgets/services/telemetry.py`
+(and `ONLINE_MINUTES` in `src/index.js`) or move to the $5/month Workers plan.
+
 ## When the app asks for feedback
 
 Defined in `desktop_widgets/services/telemetry.py`:

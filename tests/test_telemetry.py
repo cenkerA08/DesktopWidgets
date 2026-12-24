@@ -7,6 +7,25 @@ import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
 
 
+class WidgetSummaryTests(unittest.TestCase):
+    def test_counts_only_never_names(self):
+        data = {'groups': [{'name': 'Work - Acme Corp', 'apps': [{'name': 'Mail', 'path': 'C:/a.exe'}] * 3},
+                           {'name': 'Games', 'apps': []}],
+                'docs_widgets': [{'name': 'Tax papers', 'files': []}],
+                'notes': {'enabled': True, 'text': 'my private note'},
+                'media': {'enabled': False}, 'statsplus': {'enabled': True},
+                'stacks': [], 'layouts': [{}, {}], 'theme_preset': 'Ocean'}
+        summary = telemetry.widget_summary(data)
+        self.assertEqual(summary, {'folders': 2, 'apps': 3, 'stacks': 0, 'file_widgets': 1, 'layouts': 2,
+                                   'notes': True, 'stats': True, 'media': False, 'theme': 'Ocean'})
+        sent = repr(summary)
+        for private in ('Acme', 'Games', 'Tax', 'private', 'Mail'):
+            self.assertNotIn(private, sent)
+
+    def test_unknown_theme_names_are_reported_as_custom(self):
+        self.assertEqual(telemetry.widget_summary({'theme_preset': 'My cool theme'})['theme'], 'Custom')
+
+
 class FeedbackScheduleTests(unittest.TestCase):
     def setUp(self):
         self.url = patch.object(telemetry, 'TELEMETRY_URL', 'https://example.invalid')

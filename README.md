@@ -15,10 +15,12 @@ it. On PCs with Smart App Control turned on, unsigned apps cannot be started at 
 
 ## Privacy
 
-To count how many people use the app and in which countries, it sends one
-anonymous ping a day: a random install ID, the app version and the Windows
-version. No names, files or browsing data are collected, and the IP address is
-not stored. Now and then the app asks for optional feedback.
+To count how many people use the app, in which countries and which widgets
+they like, it sends an anonymous ping when it starts and every 10 minutes while
+it runs: a random install ID, the app version, the Windows version and counts
+of the widgets in use (for example "3 folders, 40 apps, media widget on"). No
+names, folder titles, files, notes or browsing data are collected, and the IP
+address is not stored. Now and then the app asks for optional feedback.
 
 ## Requirements
 

@@ -162,7 +162,11 @@ def main() -> None:
         from desktop_widgets.services import telemetry
         telemetry.record_version(app.data, VERSION)
         config.save(app.data)
-        telemetry.ping(app.data, VERSION)   # last_ping is saved with the next config save
+        def _heartbeat():
+            # Startup ping plus a heartbeat for "online now" on the dashboard.
+            telemetry.ping(app.data, VERSION)
+            app.root.after(telemetry.HEARTBEAT_MINUTES * 60 * 1000, _heartbeat)
+        _heartbeat()
         def _maybe_ask_feedback():
             # Wait until the desktop is settled and no modal screen is open.
             if telemetry.should_ask_feedback(app.data) and app.root.grab_current() is None:

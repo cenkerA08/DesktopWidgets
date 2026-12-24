@@ -40,8 +40,15 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
   .sub { color: var(--txt2); margin: 0 0 24px; }
   .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   .grid { display: grid; gap: 14px; }
-  .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; }
+  .tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 14px; }
+  .live { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #6ccb5f;
+          box-shadow: 0 0 0 0 rgba(108, 203, 95, .6); animation: live 2s infinite; margin-right: 6px; }
+  @keyframes live { 70% { box-shadow: 0 0 0 8px rgba(108, 203, 95, 0); } 100% { box-shadow: 0 0 0 0 rgba(108, 203, 95, 0); } }
+  @media (prefers-reduced-motion: reduce) { .live { animation: none; } }
+  .facts { display: flex; gap: 18px; flex-wrap: wrap; color: var(--txt2); margin: 10px 0 4px; }
+  .facts b { color: var(--txt); font-size: 20px; display: block; }
   .two { grid-template-columns: 1.3fr 1fr; }
+  @media (max-width: 1000px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .two { grid-template-columns: 1fr; } }
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 16px 18px; min-width: 0; }
   .tile .value { font-size: 30px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
@@ -126,6 +133,7 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     </div>
 
     <div class="grid tiles">
+      <div class="card tile"><div class="eyebrow"><span class="live"></span>Online now</div><div class="value" id="t-online">-</div><div class="note" id="t-online-note">app open in the last 15 min</div></div>
       <div class="card tile"><div class="eyebrow"><span class="dot"></span>Total installs</div><div class="value" id="t-installs">-</div><div class="note">ever seen</div></div>
       <div class="card tile"><div class="eyebrow"><span class="dot"></span>Active 7 days</div><div class="value" id="t-7d">-</div><div class="note">opened the app this week</div></div>
       <div class="card tile"><div class="eyebrow"><span class="dot"></span>Active 30 days</div><div class="value" id="t-30d">-</div><div class="note">opened the app this month</div></div>
@@ -160,6 +168,19 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
           <div class="eyebrow"><span class="dot"></span>Ratings</div>
           <div class="bars" id="ratings" style="margin-top:12px"></div>
         </div>
+      </div>
+    </div>
+
+    <div class="grid two" style="margin-top:14px">
+      <div class="card">
+        <div class="eyebrow"><span class="dot"></span>Widgets people use (active last 30 days)</div>
+        <div class="facts"><span><b id="w-folders">-</b>folders on average</span>
+          <span><b id="w-apps">-</b>apps on average</span><span><b id="w-users">-</b>users reporting</span></div>
+        <div class="bars" id="widget-use" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <div class="eyebrow"><span class="dot"></span>Popular themes</div>
+        <div class="bars" id="themes" style="margin-top:12px"></div>
       </div>
     </div>
 
@@ -262,6 +283,10 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
 
   function render() {
     var t = data.totals || {};
+    el('t-online').textContent = fmt(t.online_now);
+    var where = (data.online_countries || []).slice(0, 3).map(function (c) {
+      return countryName(c.country) + ' ' + c.n; }).join(', ');
+    el('t-online-note').textContent = where || 'app open in the last 15 min';
     el('t-installs').textContent = fmt(t.installs);
     el('t-7d').textContent = fmt(t.active_7d);
     el('t-30d').textContent = fmt(t.active_30d);
@@ -319,6 +344,17 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
       if (f.text) { text.textContent = f.text; } else { text.textContent = 'No comment'; text.className = 'none'; }
       item.appendChild(meta); item.appendChild(text); list.appendChild(item);
     });
+    var w = data.widgets || { users: 0, uses: {}, themes: [] };
+    el('w-folders').textContent = w.users ? w.avg_folders.toFixed(1) : '-';
+    el('w-apps').textContent = w.users ? Math.round(w.avg_apps) : '-';
+    el('w-users').textContent = fmt(w.users);
+    var names = { folders: 'App folders', media: 'Media player', stats: 'System stats', notes: 'Notes',
+                  stacks: 'Stacks', file_widgets: 'File widgets' };
+    var useRows = Object.keys(names).map(function (k) { return { label: names[k], value: (w.uses || {})[k] || 0 }; })
+      .sort(function (a, b) { return b.value - a.value; });
+    bars(el('widget-use'), w.users ? useRows : [], w.users, 'users');
+    bars(el('themes'), (w.themes || []).map(function (th) { return { label: th.name, value: th.n }; }), w.users, 'users');
+
     el('updated').textContent = 'Updated ' + new Date().toLocaleTimeString() + '. Countries come from Cloudflare; IP addresses are not stored.';
   }
 
@@ -338,6 +374,9 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
       if (err.message !== 'auth') el('error').textContent = 'Could not load stats (' + err.message + ').';
     });
   }
+
+  // Keep "Online now" current while the page is open.
+  setInterval(function () { if (data && !document.hidden) load(); }, 60000);
 
   el('login-form').addEventListener('submit', function (e) {
     e.preventDefault(); setToken(el('token').value.trim()); el('token').value = ''; load();

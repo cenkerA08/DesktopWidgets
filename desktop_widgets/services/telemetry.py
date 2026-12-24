@@ -1,7 +1,8 @@
 """Anonymous usage pings and occasional feedback prompts.
 
 What leaves the machine:
-  /ping      install_id (random UUID), app version, Windows version — once a day
+  /ping      install_id (random UUID), app version, Windows version and widget
+             counts (no names) — at startup and every 10 minutes while running
   /feedback  install_id, app version, rating 1–5, optional text — only when sent
 
 The server derives the country from the connection (Cloudflare does this) and
@@ -71,14 +72,40 @@ def mark_asked(data: dict, never: bool = False) -> None:
         block["feedback_never"] = True
 
 
+HEARTBEAT_MINUTES = 10      # "online now" on the dashboard = seen in the last 15 minutes
+
+
+def widget_summary(data: dict) -> dict:
+    """Which widgets someone uses, as counts and yes/no only.
+
+    Never includes names: folder titles, file names and notes are text people
+    typed themselves, so they stay on their PC."""
+    from desktop_widgets.theme import PRESETS
+    groups = data.get("groups", [])
+    preset = data.get("theme_preset", "")
+    return {
+        "folders": len(groups),
+        "apps": sum(len(g.get("apps", [])) for g in groups),
+        "stacks": len(data.get("stacks") or []),
+        "file_widgets": len(data.get("docs_widgets") or []),
+        "layouts": len(data.get("layouts") or []),
+        "notes": bool(data.get("notes", {}).get("enabled")),
+        "stats": bool(data.get("statsplus", {}).get("enabled")),
+        "media": bool(data.get("media", {}).get("enabled")),
+        # Only the built-in theme names; anything else is reported as "Custom".
+        "theme": preset if preset in PRESETS or preset == "Wallpaper" else "Custom",
+    }
+
+
 def ping(data: dict, version: str) -> None:
-    """Daily anonymous ping in the background. Silently does nothing offline."""
+    """Anonymous heartbeat in the background: at startup and every few minutes
+    while the app runs. Silently does nothing offline or when switched off."""
     block = state(data)
     today = date.today().isoformat()
-    if not block["enabled"] or not _url() or block["last_ping"] == today:
+    if not block["enabled"] or not _url():
         return
     payload = {"install_id": block["install_id"], "version": version,
-               "os": f"Windows {platform.release()}"}
+               "os": f"Windows {platform.release()}", "widgets": widget_summary(data)}
 
     def run():
         if _post("/ping", payload):
