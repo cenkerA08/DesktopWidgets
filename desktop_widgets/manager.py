@@ -452,68 +452,45 @@ class Manager:
     # ── Collapse reflow ────────────────────────────────────
 
     def reflow_after_collapse(self, changed_widget) -> None:
-        """
-        After a widget collapses or expands, shift only the widgets that are
-        directly stacked below it (touching chain), not ones far below with a gap.
-        """
+        """After a widget collapsed or expanded (H already updated), move the
+        widgets stacked directly below it at once."""
         from desktop_widgets.theme import HDR_H
-
-        # At call time toggle_collapse has already applied the new height.
-        # _full_h is always the expanded height; H is the current (new) height.
         if changed_widget._collapsed:
-            # just collapsed: shrank from _full_h to HDR_H
-            delta = HDR_H - changed_widget._full_h          # negative → move up
+            old_h, new_h = changed_widget._full_h, HDR_H
         else:
-            # just expanded: grew from HDR_H to _full_h
-            delta = changed_widget._full_h - HDR_H          # positive → move down
+            old_h, new_h = HDR_H, changed_widget._full_h
+        for w, x, _y0, y1 in self.collapse_moves(changed_widget, old_h, new_h):
+            w.win.geometry(f"+{x}+{y1}")
+            w._save_geometry()
 
+    def collapse_moves(self, changed_widget, old_h: int, new_h: int) -> list:
+        """Widgets to shift when `changed_widget` goes from old_h to new_h tall:
+        [(widget, x, y_now, y_after)]. Only the touching chain directly below it
+        moves, not widgets further down with a gap in between."""
+        delta = new_h - old_h
         if delta == 0:
-            return
-
-        cx, cy, cw, ch = changed_widget.rect()
+            return []
         from desktop_widgets.services.screens import area_for, clamp
-        area = area_for(self.root, cx, cy, cw, ch)
-
-        # Old bottom before the size change (H is already updated, delta = new−old)
-        old_bottom = cy + ch - delta
-
-        all_widgets = self.all_widgets()
-
-        # Collect candidates: x-overlapping widgets strictly below changed widget
+        cx, cy, cw, _ = changed_widget.rect()
+        area = area_for(self.root, cx, cy, cw, old_h)
         below = []
-        for w in all_widgets:
+        for w in self.all_widgets():
             if w is changed_widget:
                 continue
             rx, ry, rw, rh = w.rect()
-            x_overlap = rx < cx + cw and rx + rw > cx
-            if x_overlap and ry > cy and area_for(self.root, rx, ry, rw, rh) == area:
+            if rx < cx + cw and rx + rw > cx and ry > cy and area_for(self.root, rx, ry, rw, rh) == area:
                 below.append(w)
-
-        if not below:
-            return
-
-        # Chain cascade: walk downward, stop as soon as there's a gap.
-        # Only widgets that were touching the widget above them get moved.
         below.sort(key=lambda w: w.rect()[1])
-        chain_bottom = old_bottom
-        to_move: list = []
+        chain_bottom = cy + old_h
+        moves = []
         for w in below:
             rx, ry, rw, rh = w.rect()
-            if ry <= chain_bottom + MARGIN:
-                to_move.append(w)
-                chain_bottom = ry + rh   # advance chain to this widget's old bottom
-            else:
-                break                    # gap found — chain ends here
-
-        if not to_move:
-            return
-
-        # Moving up → top-first; moving down → bottom-first (prevents stomping)
-        for w in sorted(to_move, key=lambda w: w.rect()[1], reverse=(delta < 0)):
-            rx, ry, rw, rh = w.rect()
-            rx, ny = clamp(rx, ry + delta, rw, rh, area)
-            w.win.geometry(f"+{rx}+{ny}")
-            w._save_geometry()
+            if ry > chain_bottom + MARGIN:
+                break                    # gap found: the chain ends here
+            chain_bottom = ry + rh
+            nx, ny = clamp(rx, ry + delta, rw, rh, area)
+            moves.append((w, nx, ry, ny))
+        return moves
 
     # ── App management ─────────────────────────────────────
 

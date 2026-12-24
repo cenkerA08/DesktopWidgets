@@ -310,17 +310,35 @@ class BaseWidget:
             return                                # still animating the last toggle
         self._collapsed = not self._collapsed
         old_h = self.H
+        new_h = HDR_H if self._collapsed else self._full_h
+        # Widgets stacked right below move along with the edge, frame by frame,
+        # instead of jumping once the animation is over.
+        plan = getattr(self.mgr, "collapse_moves", None)
+        moves = plan(self, old_h, new_h) if plan else None
+
+        def follow(e):
+            for w, x, y0, y1 in moves or ():
+                try:
+                    w.win.geometry(f"+{x}+{round(y0 + (y1 - y0) * e)}")
+                except tk.TclError:
+                    pass
+
         def finish():
             self._resizing_motion = False
             self.redraw()
             self._notify_collapse_change()
-            self.mgr.reflow_after_collapse(self)
+            if moves is None:
+                self.mgr.reflow_after_collapse(self)
+            else:
+                follow(1.0)
+                for w, *_ in moves:
+                    w._save_geometry()
         self._resizing_motion = True
         if self._collapsed:
             # Shrink the full drawing down to the header, then draw the header.
             self._full_h = self.H
             self.H = HDR_H
-            motion.resize_height(self.win, self.cv, old_h, self.H, done=finish)
+            motion.resize_height(self.win, self.cv, old_h, self.H, done=finish, follow=follow)
         else:
             self.H = self._full_h
             nx, ny = self._win_x(), self._win_y()
@@ -331,7 +349,7 @@ class BaseWidget:
             self.cv.config(height=self.H)
             self.redraw()
             self.win.geometry(f"{self.W}x{old_h}")
-            motion.resize_height(self.win, self.cv, old_h, self.H, done=finish)
+            motion.resize_height(self.win, self.cv, old_h, self.H, done=finish, follow=follow)
 
     # ── Edge detection ─────────────────────────────────────
 
@@ -394,6 +412,7 @@ class BaseWidget:
         self._moved = True
 
         if self._mode == "drag":
+            self.win._motion_glide = None         # grabbed again: stop any glide
             nx = self._win_x() + dx
             ny = self._win_y() + dy
             nx, ny = clamp(nx, ny, self.W, self.H,
@@ -470,8 +489,8 @@ class BaseWidget:
             nx, ny = magnetic_snap(nx-left, ny-top, self.W, self.H,
                                    [(x-left, y-top, w, h) for x,y,w,h in others], sw=sw, sh=sh)
             nx, ny = clamp(nx+left, ny+top, self.W, self.H, area)
-            # Apply dropped position
-            self.win.geometry(f"+{nx}+{ny}")
+            # Settle into the snapped spot instead of jumping there
+            motion.glide(self.win, nx, ny, ms=160, done=self._save_geometry)
 
             # Push all overlapping widgets away — 4 directions, cascading
             from desktop_widgets.utils import reflow_push_down
@@ -483,8 +502,8 @@ class BaseWidget:
             for widget, (wx, wy) in new_positions.items():
                 ox, oy, _, _ = widget.rect()
                 if wx != ox or wy != oy:
-                    widget.win.geometry(f"+{wx}+{wy}")
-                    widget._save_geometry()
+                    # Widgets that are in the way slide aside smoothly.
+                    motion.glide(widget.win, wx, wy, ms=240, done=widget._save_geometry)
 
             self._save_geometry()
 

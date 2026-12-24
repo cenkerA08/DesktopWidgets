@@ -248,6 +248,77 @@ def _art_sprite(tr, t, active, S):
     return sprite
 
 
+def _solve_perspective(dst, src):
+    """Coefficients for Image.transform(PERSPECTIVE) mapping dst corners to src."""
+    rows, rhs = [], []
+    for (x, y), (X, Y) in zip(dst, src):
+        rows.append([x, y, 1, 0, 0, 0, -X * x, -X * y]); rhs.append(X)
+        rows.append([0, 0, 0, x, y, 1, -Y * x, -Y * y]); rhs.append(Y)
+    n = 8
+    m = [row + [v] for row, v in zip(rows, rhs)]
+    for col in range(n):                       # Gaussian elimination with pivoting
+        pivot = max(range(col, n), key=lambda r: abs(m[r][col]))
+        m[col], m[pivot] = m[pivot], m[col]
+        div = m[col][col]
+        if abs(div) < 1e-9:
+            return None
+        m[col] = [v / div for v in m[col]]
+        for r in range(n):
+            if r != col and m[r][col]:
+                factor = m[r][col]
+                m[r] = [a - factor * b for a, b in zip(m[r], m[col])]
+    return [m[r][n] for r in range(n)]
+
+
+def _perspective(img, yaw, pitch, depth=3.2):
+    """Turn a flat card in 3D: yaw around its vertical axis, pitch around its
+    horizontal one (degrees), seen with a gentle perspective."""
+    import math
+    w, h = img.size
+    a, b = math.radians(yaw), math.radians(pitch)
+    if abs(math.cos(a)) < 0.03 or abs(math.cos(b)) < 0.03:
+        return Image.new(img.mode, img.size)   # edge-on: nothing to see
+    f = depth * w
+    dst = []
+    for x, y in ((0, 0), (w, 0), (w, h), (0, h)):
+        x, y = x - w / 2, y - h / 2
+        x1, z1 = x * math.cos(a), x * math.sin(a)
+        y2, z2 = y * math.cos(b) - z1 * math.sin(b), y * math.sin(b) + z1 * math.cos(b)
+        k = f / (f + z2)
+        dst.append((x1 * k + w / 2, y2 * k + h / 2))
+    coeffs = _solve_perspective(dst, [(0, 0), (w, 0), (w, h), (0, h)])
+    if coeffs is None:
+        return img
+    # premultiplied, so the card's soft edges don't pick up dark fringes
+    return img.convert('RGBa').transform(img.size, Image.Transform.PERSPECTIVE, coeffs,
+                                         Image.Resampling.BILINEAR).convert('RGBA')
+
+
+_light_cache: dict = {}
+
+
+def _glare_image(size):
+    """A soft round highlight (L), brightest in the middle."""
+    key = ('glare', size)
+    if key not in _light_cache:
+        ramp = Image.radial_gradient('L').resize((size, size), Image.Resampling.BILINEAR)
+        _light_cache[key] = ramp.point(lambda v: round(255 * max(0.0, 1 - v / 255) ** 2))
+    return _light_cache[key]
+
+
+def _sheen_image(height):
+    """A slanted soft band of light that sweeps across a new cover (L)."""
+    key = ('sheen', height)
+    if key not in _light_cache:
+        width = height // 3
+        band = Image.new('L', (width, height * 2))
+        for x in range(width):
+            v = round(150 * (1 - abs(x / (width - 1) * 2 - 1)) ** 2)
+            band.paste(v, (x, 0, x + 1, band.height))
+        _light_cache[key] = band.rotate(-22, resample=Image.Resampling.BICUBIC, expand=True)
+    return _light_cache[key]
+
+
 _font_cache: dict = {}
 
 
@@ -555,6 +626,16 @@ class MediaWidget(BaseWidget):
         self._sprite = None
         self._sprite_key = None
         self._eq_t0 = None
+        # The cover: tilts toward the pointer with a glare, flips on a new song,
+        # then a sheen of light sweeps across it.
+        self._tilt_x = motion.Spring(0.0, stiffness=200, damping=0.75)
+        self._tilt_y = motion.Spring(0.0, stiffness=200, damping=0.75)
+        self._glare = motion.Spring(0.0, stiffness=260, damping=1.0)
+        self._glare_pos = (0.5, 0.3)
+        self._flip = None            # {'t0': start time, 'old': previous cover sprite}
+        self._sheen_t0 = None
+        self._cover_mask = None
+        self._body_song = None
 
         super().__init__(mgr)
 
@@ -567,6 +648,7 @@ class MediaWidget(BaseWidget):
             collapsed=blk.get("collapsed", False),
         )
         self.cv.bind("<Button-3>", self._right_click)
+        self.cv.bind("<Leave>", self._on_leave, add="+")
 
         if WINSDK_OK:
             self._poller.start()
@@ -701,9 +783,19 @@ class MediaWidget(BaseWidget):
         active = bool(tr.title) and WINSDK_OK
         self._fx_active = active
         sprite_key = (id(tr.art_img), active, t.bg, t.btn, t.txt, t.txt2)
+        song = (tr.title, tr.artist, id(tr.art_img))
+        if (motion.enabled() and self._sprite is not None and self._body_song is not None
+                and song != self._body_song and tr.title):
+            self._flip = {'t0': time.perf_counter(), 'old': self._sprite}
+            self._sheen_t0 = None
         if sprite_key != self._sprite_key:
             self._sprite_key = sprite_key
             full = _art_sprite(tr, t, active, 2)
+            if self._cover_mask is None:
+                pad, size = ART_PAD*2, ART_SIZE*2
+                self._cover_mask = Image.new('L', full.size)
+                ImageDraw.Draw(self._cover_mask).rounded_rectangle(
+                    (pad, pad, pad + size - 1, pad + size - 1), radius=12, fill=255)
             n = ART_SIZE + 2*ART_PAD
             self._sprite = full                                # 2x, scaled down per frame
             self._sprite_1x = full.resize((n, n), Image.Resampling.LANCZOS)
@@ -720,7 +812,7 @@ class MediaWidget(BaseWidget):
             'strip': self.cv.create_image(STRIP[0], HDR_H+STRIP[1], anchor='nw')}
         self._fx_painted = {}
         self._paint_fx()
-        self._show_body(body_item, self._body_base, (tr.title, tr.artist, id(tr.art_img)))
+        self._show_body(body_item, self._body_base, song)
         self._fx_kick()
         layout = _layout(self.W)
         if tr.title and WINSDK_OK:
@@ -736,84 +828,115 @@ class MediaWidget(BaseWidget):
 
     # ── Motion ─────────────────────────────────────────────
 
-    HERO = (15, 1, W_FIXED - 15, 171)     # artwork card inside the body image (inner edge)
-
     def _show_body(self, item, image, song) -> None:
-        """On a new song the old artwork card slides out left and the new one
-        glides in from the right; any other redraw swaps instantly."""
-        full = self._with_art(image)
-        previous, previous_song = getattr(self, '_body_full', None), getattr(self, '_body_song', None)
-        self._body_full, self._body_song = full, song
+        """On a new song the title and backdrop cross-fade while the cover flips
+        (see _paint_fx); any other redraw swaps instantly."""
+        previous, previous_song = getattr(self, '_body_shown', None), self._body_song
+        self._body_shown, self._body_song = image, song
         self._body_photo = ImageTk.PhotoImage(image, master=self.cv)
-        slide = (motion.enabled() and previous is not None and previous_song != song
-                 and previous.size == full.size and song[0])
-        if not slide:
+        fade = (motion.enabled() and previous is not None and previous_song != song
+                and previous.size == image.size and song[0])
+        if not fade:
             self.cv.itemconfigure(item, image=self._body_photo)
             return
-        x1, y1, x2, y2 = self.HERO
-        old, new = previous.crop(self.HERO), full.crop(self.HERO)
-        size = new.size
-        mask = Image.new('L', size)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=7, fill=255)
-        under = new.getpixel((size[0] // 2, size[1] - 3))          # the card's own colour
-        travel = 64
-        art_item = self._fx_items.get('art')
-        self.cv.itemconfigure(art_item, state='hidden')            # the art rides along in the frames
+        old = previous.convert('RGB')
+        new = image.convert('RGB')
         def step(t, e):
             if not self.cv.type(item):           # redrawn meanwhile: that draw wins
                 return
-            card = Image.new('RGBA', size, under)
-            out_img = old.copy(); out_img.putalpha(old.getchannel('A').point(lambda a: int(a * (1 - e) ** 2)))
-            in_img = new.copy(); in_img.putalpha(new.getchannel('A').point(lambda a: int(a * e)))
-            card.alpha_composite(out_img, (-round(travel * e), 0))
-            card.alpha_composite(in_img, (round(travel * (1 - e)), 0))
-            frame = full.copy()
-            frame.paste(card, (x1, y1), mask)
-            self._slide_photo = ImageTk.PhotoImage(frame, master=self.cv)
-            self.cv.itemconfigure(item, image=self._slide_photo)
+            self._fade_photo = ImageTk.PhotoImage(Image.blend(old, new, e), master=self.cv)
+            self.cv.itemconfigure(item, image=self._fade_photo)
         def done():
             if self.cv.type(item):
                 self.cv.itemconfigure(item, image=self._body_photo)
-                self.cv.itemconfigure(art_item, state='normal')
         step(0, 0)
-        motion.animate(self.cv, 420, step, done, ease=motion.ease_in_out)
+        motion.animate(self.cv, 360, step, done, ease=motion.ease_in_out)
 
-    def _with_art(self, body):
-        """The body with the artwork at rest (for the song-change slide)."""
-        full = body.copy()
-        full.paste(self._art_frame(self._art_scale.target), (ART_X - ART_PAD, ART_Y - ART_PAD))
-        return full
-
-    def _art_frame(self, scale):
-        """The artwork area of the body with the cover drawn at `scale`."""
+    def _art_frame(self, scale, yaw=0.0, pitch=0.0, glare=0.0, sheen=None, sprite=None):
+        """The artwork area of the body with the cover drawn at `scale`, turned
+        by yaw/pitch degrees, with an optional glare and sheen of light."""
         n = ART_SIZE + 2*ART_PAD
         x1, y1 = ART_X - ART_PAD, ART_Y - ART_PAD
         frame = self._body_base.crop((x1, y1, x1 + n, y1 + n))
         scale = max(0.5, min(1.1, scale))
-        if abs(scale - 1) < 0.002:
-            sprite = self._sprite_1x
-        else:
-            size = round(n * scale)
-            sprite = self._sprite.resize((size, size), Image.Resampling.BILINEAR)
-            if size > n:                        # bouncing past full size: keep the middle
-                cut = (size - n) // 2
-                sprite = sprite.crop((cut, cut, cut + n, cut + n))
+        plain = sprite is None and glare < 0.01 and sheen is None and abs(yaw) < 0.05 and abs(pitch) < 0.05
+        sprite = sprite or self._sprite
+        if plain and abs(scale - 1) < 0.002:
+            frame.alpha_composite(self._sprite_1x)
+            return frame
+        if (glare >= 0.01 or sheen is not None) and self._cover_mask is not None:
+            light = Image.new('L', sprite.size)
+            if glare >= 0.01:
+                size = round(sprite.width * 0.95)
+                spot = _glare_image(size).point(lambda v: round(v * 0.32 * glare))
+                gx, gy = self._glare_pos
+                cx = ART_PAD*2 + gx * ART_SIZE*2
+                cy = ART_PAD*2 + gy * ART_SIZE*2
+                light.paste(spot, (round(cx - size / 2), round(cy - size / 2)))
+            if sheen is not None:
+                band = _sheen_image(sprite.height)
+                bx = round(-band.width + (sprite.width + band.width) * sheen)
+                layer = Image.new('L', sprite.size)
+                layer.paste(band, (bx, (sprite.height - band.height) // 2))
+                light = ImageChops.add(light, layer)
+            light = ImageChops.multiply(light, self._cover_mask)
+            white = Image.new('RGBA', sprite.size, (255, 255, 255, 255))
+            white.putalpha(light)
+            sprite = sprite.copy()
+            sprite.alpha_composite(white)
+        if abs(yaw) >= 0.05 or abs(pitch) >= 0.05:
+            sprite = _perspective(sprite, yaw, pitch)
+        size = round(n * scale)
+        sprite = sprite.resize((size, size), Image.Resampling.BILINEAR)
+        if size > n:                            # bouncing past full size: keep the middle
+            cut = (size - n) // 2
+            sprite = sprite.crop((cut, cut, cut + n, cut + n))
         off = (n - sprite.width) // 2
         frame.alpha_composite(sprite, (off, off))
         return frame
 
+    def _cover_state(self, now):
+        """(sprite or None, extra yaw, sheen progress or None) for this moment."""
+        sprite, yaw, sheen = None, 0.0, None
+        if self._flip:
+            p = (now - self._flip['t0']) / 0.56
+            if p >= 1:
+                self._flip = None
+                self._sheen_t0 = now
+            elif p < 0.5:                         # old cover turns away...
+                sprite, yaw = self._flip['old'], 90 * (p * 2) ** 2
+            else:                                 # ...and the new one turns in
+                yaw = -90 * (1 - motion.ease_out((p - 0.5) * 2))
+        if self._sheen_t0 is not None:
+            q = (now - self._sheen_t0) / 0.75
+            if q >= 1:
+                self._sheen_t0 = None
+            else:
+                sheen = motion.ease_in_out(q)
+        return sprite, yaw, sheen
+
+    def _cover_busy(self):
+        return self._flip is not None or self._sheen_t0 is not None
+
     def _springs(self):
-        return [self._art_scale, self._morph, *self._hover.values(), *self._press.values()]
+        return [self._art_scale, self._morph, self._tilt_x, self._tilt_y, self._glare,
+                *self._hover.values(), *self._press.values()]
 
     def _paint_fx(self) -> None:
         """Draw the animated overlays at the springs' current values."""
         items = self._fx_items
         if not items or not self.cv.type(items['art']):
             return
+        sprite, flip_yaw, sheen = self._cover_state(time.perf_counter())
         scale = round(self._art_scale.value, 3)
-        if self._fx_painted.get('art') != scale:
-            self._fx_painted['art'] = scale
-            self._art_photo = ImageTk.PhotoImage(self._art_frame(scale), master=self.cv)
+        yaw = round(self._tilt_x.value * 9 + flip_yaw, 1)
+        pitch = round(-self._tilt_y.value * 9, 1)
+        glare = round(self._glare.value, 2)
+        key = (scale, yaw, pitch, glare, self._glare_pos, id(sprite), sheen and round(sheen, 3))
+        if self._fx_painted.get('art') != key:
+            self._fx_painted['art'] = key
+            frame = self._art_frame(scale, yaw, pitch, glare, sheen, sprite)
+            self._art_photo = ImageTk.PhotoImage(frame, master=self.cv)
             self.cv.itemconfigure(items['art'], image=self._art_photo)
         hover = {c: round(sp.value, 3) for c, sp in self._hover.items()}
         press = {c: round(sp.value, 3) for c, sp in self._press.items()}
@@ -830,9 +953,11 @@ class MediaWidget(BaseWidget):
 
     def _fx_kick(self) -> None:
         """Run the overlay animation loop until every spring has settled."""
-        if not any(sp.value != sp.target or sp.velocity for sp in self._springs()):
+        if not self._cover_busy() and not any(sp.value != sp.target or sp.velocity
+                                              for sp in self._springs()):
             return
         if not motion.enabled():
+            self._flip = self._sheen_t0 = None
             for sp in self._springs():
                 sp.snap(sp.target)
             self._paint_fx()
@@ -849,7 +974,7 @@ class MediaWidget(BaseWidget):
             dt, self._fx_last = min(0.05, now - self._fx_last), now
             moving = [sp.step(dt) for sp in self._springs()]
             self._paint_fx()
-            if any(moving) and self.win.winfo_exists():
+            if (any(moving) or self._cover_busy()) and self.win.winfo_exists():
                 self._fx_after = self.win.after(motion.FRAME_MS, self._fx_frame)
                 return
         except tk.TclError:
@@ -949,7 +1074,29 @@ class MediaWidget(BaseWidget):
             self._send_command(cmd)
         self._fx_kick()
 
+    def _tilt_to(self, e) -> None:
+        """Lean the cover toward the pointer, with the glare under it."""
+        x0, y0 = ART_X, HDR_H + ART_Y
+        inside = (self._fx_active and not self._collapsed and e is not None
+                  and x0 <= e.x <= x0 + ART_SIZE and y0 <= e.y <= y0 + ART_SIZE)
+        if inside:
+            gx, gy = (e.x - x0) / ART_SIZE, (e.y - y0) / ART_SIZE
+            self._tilt_x.target, self._tilt_y.target = gx * 2 - 1, gy * 2 - 1
+            self._glare.target = 1.0
+            self._glare_pos = (round(gx, 2), round(gy, 2))
+        else:
+            self._tilt_x.target = self._tilt_y.target = self._glare.target = 0.0
+        self._fx_kick()
+
+    def _on_leave(self, _e=None) -> None:
+        """Pointer left the widget: the cover and buttons settle back."""
+        self._hover_control = None
+        for spring in self._hover.values():
+            spring.target = 0.0
+        self._tilt_to(None)
+
     def _on_cursor(self, e: tk.Event) -> None:
+        self._tilt_to(e)
         hovered = next((cmd for cmd,(x1,y1,x2,y2) in self._ctrl_hitboxes.items()
                         if x1 <= e.x <= x2 and y1 <= e.y <= y2), None)
         if hovered != self._hover_control:

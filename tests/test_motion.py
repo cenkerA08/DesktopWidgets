@@ -61,6 +61,37 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(seen[-1], 1.0)
         self.assertEqual(motion._running, 0)     # 1 ms timer released again
 
+    def test_glide_lands_and_calls_back(self):
+        win = tk.Toplevel(self.root)
+        win.geometry('100x80+200+200')
+        self.root.update()
+        done = []
+        motion.glide(win, 260, 230, ms=80, done=lambda: done.append(motion._position(win)))
+        self.pump(200)
+        self.assertEqual(done, [(260, 230)])
+
+    def test_collapse_moves_the_touching_chain_only(self):
+        from types import SimpleNamespace
+        from desktop_widgets.manager import Manager
+        def widget(y, h):
+            return SimpleNamespace(rect=lambda y=y, h=h: (100, y, 200, h))
+        top, touching, far = widget(100, 300), widget(408, 100), widget(800, 100)
+        mgr = SimpleNamespace(root=self.root, all_widgets=lambda: [top, touching, far])
+        with patch('desktop_widgets.services.screens.area_for', return_value=(0, 0, 1920, 1080)):
+            moves = Manager.collapse_moves(mgr, top, 300, 40)
+        self.assertEqual([(w, y0, y1) for w, _x, y0, y1 in moves], [(touching, 408, 148)])
+
+    def test_spring_settles_on_its_target(self):
+        spring = motion.Spring(0.0, stiffness=300, damping=0.6)
+        spring.target = 1.0
+        peak = 0.0
+        for _ in range(200):
+            moving = spring.step(1 / 60)
+            peak = max(peak, spring.value)
+        self.assertFalse(moving)
+        self.assertEqual(spring.value, 1.0)
+        self.assertGreater(peak, 1.0)           # a little bounce on the way
+
     def test_reduced_motion_closes_instantly(self):
         os.environ['DESKTOPWIDGETS_REDUCED_MOTION'] = '1'
         win = tk.Toplevel(self.root)

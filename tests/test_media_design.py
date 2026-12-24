@@ -45,6 +45,14 @@ class MediaDesignTests(unittest.TestCase):
         self.assertEqual(track.title, 'Song')
         self.assertIsNotNone(track.art_img)
 
+    def test_cover_turns_in_3d(self):
+        from desktop_widgets.widgets import media_widget as mw
+        card = Image.new('RGBA', (100, 100), (200, 50, 50, 255))
+        self.assertEqual(mw._perspective(card, 0.01, 0).getbbox(), (0, 0, 100, 100))
+        narrow = mw._perspective(card, 60, 0).getbbox()
+        self.assertLess(narrow[2] - narrow[0], 70)          # turned: seen narrower
+        self.assertIsNone(mw._perspective(card, 90, 0).getbbox())   # edge-on
+
     def test_body_preserves_outer_corners_across_themes(self):
         track = _Track()
         track.title = 'A very long track title without enough room in a small card'

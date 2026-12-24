@@ -138,6 +138,31 @@ def _position(win):
     return win.winfo_x(), win.winfo_y()
 
 
+def glide(win, x: int, y: int, ms: int = 200, done=None) -> None:
+    """Move a window smoothly to (x, y). A newer glide of the same window wins."""
+    def land():
+        win.geometry(f"+{x}+{y}")
+        if done:
+            done()
+    try:
+        x0, y0 = _position(win)
+    except tk.TclError:
+        return
+    if not enabled() or (x0, y0) == (x, y):
+        return land()
+    token = object()
+    win._motion_glide = token
+
+    def step(t, e):
+        if getattr(win, "_motion_glide", None) is token:
+            win.geometry(f"+{round(x0 + (x - x0) * e)}+{round(y0 + (y - y0) * e)}")
+
+    def finish():
+        if getattr(win, "_motion_glide", None) is token:
+            land()
+    animate(win, ms, step, finish, ease=ease_out)
+
+
 def appear(win, rise: int = 0, ms: int = 200, alpha: float = 1.0) -> None:
     """Fade a window in. Call before the window is first drawn: it starts fully
     invisible, so there is no flash. (rise is accepted for old callers; moving
@@ -193,8 +218,9 @@ def vanish(win, then=None, drop: int = 0, ms: int = 150) -> None:
             ease=lambda t: t * t)               # accelerate away, like Windows
 
 
-def resize_height(win, canvas, h0: int, h1: int, ms: int = 180, done=None) -> None:
-    """Grow or shrink a window's height smoothly (content stays as drawn)."""
+def resize_height(win, canvas, h0: int, h1: int, ms: int = 180, done=None, follow=None) -> None:
+    """Grow or shrink a window's height smoothly (content stays as drawn).
+    follow(eased progress) runs every frame, e.g. to move the widgets below along."""
     if not enabled() or h0 == h1:
         win.geometry(f"{win.winfo_width()}x{h1}")
         canvas.config(height=h1)
@@ -210,6 +236,8 @@ def resize_height(win, canvas, h0: int, h1: int, ms: int = 180, done=None) -> No
         if h != last[0]:                      # no geometry call when nothing changed
             last[0] = h
             win.geometry(f"{width}x{h}")
+            if follow:
+                follow((h - h0) / (h1 - h0))  # exactly in step with the edge
 
     def finish():
         win.geometry(f"{width}x{h1}")

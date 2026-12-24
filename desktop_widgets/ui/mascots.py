@@ -158,18 +158,85 @@ HANDS = (30, 86)            # x of the two hands in the image
 
 # ---------------------------------------------------------------- the mascottes
 
+def _sheet_outline():
+    """Silhouette of a draped bedsheet: a round head flowing into a sheet that
+    flares out over the arms, down to the widget edge."""
+    cx, cy, r = 58, 33, 24
+    pts = [(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
+           for a in range(180, 361, 6)]                                  # the head
+    def side(sign):
+        # from the side of the head, curving out to the shoulders over the hands
+        out = []
+        for i in range(1, 21):
+            t = i / 20
+            x = cx + sign * (r + (44 - r) * t ** 1.7 - 3 * math.sin(math.pi * t) * (1 - t))
+            out.append((x, cy + (EDGE + 6 - cy) * t))
+        return out
+    return pts + side(1) + side(-1)[::-1]
+
+
+def _hem(x):
+    """A loose cloth edge hanging over the widget, with two soft, uneven waves."""
+    pts = [(x - 13, EDGE - 1)]
+    for i in range(27):
+        t = i / 26
+        px = x - 13 + 26 * t
+        py = EDGE + 5 + 3.2 * math.sin(t * math.pi * 2.3 + 0.4) + 2.5 * math.sin(t * math.pi)
+        pts.append((px, py))
+    pts.append((x + 13, EDGE - 1))
+    return pts
+
+
+def _veil(img, mask, alpha=0.93, halo=70):
+    """Make a sheet slightly see-through, with a faint ghostly halo around it."""
+    glow = _blur(mask, 3.5).point(lambda v: v * halo // 255)
+    layer = _tint((235, 240, 255), glow)
+    layer.alpha_composite(img)
+    layer.putalpha(layer.getchannel("A").point(lambda v: round(v * alpha)))
+    return layer
+
+
 def _ghost(blink):
+    """A classic bedsheet ghost: white sheet, soft folds, two hollow dark eyes."""
     body, hands = Image.new("RGBA", _size()), Image.new("RGBA", _size())
-    top, bottom, line = (255, 254, 255), (222, 218, 246), (150, 138, 196, 150)
-    shape = _above_edge(_mask(lambda d: (d.ellipse(_b(27, 10, 89, 72), fill=255),
-                                         d.rounded_rectangle(_b(25, 40, 91, EDGE + 12), radius=_b(20)[0], fill=255))))
-    _paint(body, shape, top, bottom, outline=line, shine=(34, 16, 58, 36))
-    _eyes(body, (47, 69), 45, 4.6, 5.6, blink)
-    _cheeks(body, (37, 79), 55)
-    _smile(body, 58, 54, 3.4)
+    top, bottom, line = (255, 255, 255), (206, 212, 230), (150, 156, 186, 110)
+    shape = _above_edge(_mask(lambda d: d.polygon([_b(x, y) for x, y in _sheet_outline()], fill=255)))
+    _paint(body, shape, top, bottom, rim=0.5, outline=line, shine=(38, 12, 60, 34), shine_alpha=170)
+    # Folds: soft creases falling from under the head to the edge
+    folds = Image.new("L", _size())
+    fd = ImageDraw.Draw(folds)
+    for (x0, y0), (x1, y1), width in (((47, 58), (38, EDGE), 2.4), ((58, 62), (57, EDGE), 2.0),
+                                      ((69, 58), (79, EDGE), 2.4), ((40, 70), (28, EDGE), 1.6),
+                                      ((76, 70), (88, EDGE), 1.6)):
+        fd.line(_b(x0, y0, x1, y1), fill=120, width=_w(width))
+    folds = ImageChops.multiply(_blur(folds, 1.6), shape)
+    body.alpha_composite(_tint((150, 158, 190), folds))
+    light = Image.new("L", _size())
+    ld = ImageDraw.Draw(light)
+    for (x0, y0), (x1, y1) in (((52, 62), (48, EDGE)), ((63, 62), (67, EDGE))):
+        ld.line(_b(x0, y0, x1, y1), fill=150, width=_w(2.2))
+    body.alpha_composite(_tint((255, 255, 255), ImageChops.multiply(_blur(light, 1.4), shape)))
+    # Two hollow, slightly slanted eye holes
+    eyes = Image.new("RGBA", _size())
+    for x, tilt in ((48, 10), (68, -10)):
+        hole = Image.new("RGBA", _size())
+        ry = 1.6 if blink else 7.8
+        ImageDraw.Draw(hole).ellipse(_b(x - 5, 36 - ry, x + 5, 36 + ry), fill=(22, 20, 30, 255))
+        eyes.alpha_composite(hole.rotate(tilt, resample=Image.Resampling.BICUBIC, center=_b(x, 36)))
+    body.alpha_composite(eyes)
+    body = _veil(body, shape)
+    # The sheet drapes over both hands on the edge, its hem hanging a little over
     _hand_shadows(hands, HANDS)
     for x in HANDS:
-        _disc(hands, x, EDGE + 1, 8.5, 6.5, top, bottom, outline=line)
+        drape = _mask(lambda d, x=x: (
+            d.ellipse(_b(x - 13, EDGE - 7, x + 13, EDGE + 4), fill=255),
+            d.polygon([_b(px, py) for px, py in _hem(x)], fill=255)))
+        part = Image.new("RGBA", _size())
+        _paint(part, drape, top, bottom, rim=0.5, outline=line, shine=(x - 9, EDGE - 6, x + 2, EDGE - 1))
+        crease = _mask(lambda d, x=x: [d.line(_b(x + dx, EDGE - 3, x + dx * 1.4, EDGE + 8), fill=110,
+                                              width=_w(1.4)) for dx in (-5, 4)])
+        part.alpha_composite(_tint((150, 158, 190), ImageChops.multiply(_blur(crease, 0.8), drape)))
+        hands.alpha_composite(_veil(part, drape, halo=40))
     return body, hands
 
 
@@ -402,6 +469,7 @@ class Companion:
             self._hide()
             self.name = name
         x, y = self.position(host)
+        self._watch(host)
         if self.window is None:
             from desktop_widgets.ui.layered import LayeredWindow
             self.window = LayeredWindow(self.mgr.root, x, y, W, H, click_through=True, topmost=False)
@@ -429,6 +497,20 @@ class Companion:
             self.window.show(frame, x, y)
             self._last = state
         self._keep_above(host)
+
+    def _watch(self, host):
+        """Follow the host the moment it moves (drag, glide, reflow), not on
+        the next animation frame, so the mascot never trails behind."""
+        if getattr(self, "_watched", None) is host:
+            return
+        self._watched = host
+        def moved(_event, host=host):
+            if self.window is not None and self._watched is host:
+                try:
+                    self.window.move(*self.position(host))
+                except Exception:
+                    pass
+        host.win.bind("<Configure>", moved, add="+")
 
     def _keep_above(self, host):
         """Widgets live at the bottom of the desktop; stay just above our host."""
