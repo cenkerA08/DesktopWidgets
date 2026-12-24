@@ -77,7 +77,11 @@ class LayoutManagerTests(unittest.TestCase):
     def setUp(self):
         self.patches = [patch.object(config, "save"), patch.object(config, "load", return_value=_data()),
                         patch.object(manager_mod, "TRAY_OK", False),
-                        patch("desktop_widgets.services.apps.repair_missing_shortcuts", return_value=False)]
+                        patch("desktop_widgets.services.apps.repair_missing_shortcuts", return_value=False),
+                        # A fixed 1920x1080 desktop: the build machine's screen is only 1024x768,
+                        # where widgets are (rightly) kept on screen and positions would differ.
+                        patch("desktop_widgets.services.screens.work_areas",
+                              return_value=((0, 0, 1920, 1040),))]
         for p in self.patches:
             p.start()
         self.mgr = manager_mod.Manager()
