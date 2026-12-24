@@ -14,17 +14,18 @@ class WidgetSummaryTests(unittest.TestCase):
                 'docs_widgets': [{'name': 'Tax papers', 'files': []}],
                 'notes': {'enabled': True, 'text': 'my private note'},
                 'media': {'enabled': False}, 'statsplus': {'enabled': True},
-                'stacks': [], 'layouts': [{}, {}], 'theme_preset': 'Ocean'}
+                'stacks': [], 'mode': 'dark'}
         summary = telemetry.widget_summary(data)
-        self.assertEqual(summary, {'folders': 2, 'apps': 3, 'stacks': 0, 'file_widgets': 1, 'layouts': 2,
+        self.assertEqual(summary, {'folders': 2, 'apps': 3, 'stacks': 0, 'file_widgets': 1,
                                    'notes': True, 'stats': True, 'media': False, 'steam': False,
-                                   'theme': 'Ocean'})
+                                   'theme': 'Dark'})
         sent = repr(summary)
         for private in ('Acme', 'Games', 'Tax', 'private', 'Mail'):
             self.assertNotIn(private, sent)
 
-    def test_unknown_theme_names_are_reported_as_custom(self):
-        self.assertEqual(telemetry.widget_summary({'theme_preset': 'My cool theme'})['theme'], 'Custom')
+    def test_colour_mode_is_one_of_three(self):
+        for mode, name in (('auto', 'Match Windows'), ('light', 'Light'), ('dark', 'Dark')):
+            self.assertEqual(telemetry.widget_summary({'mode': mode})['theme'], name)
 
 
 class FeedbackScheduleTests(unittest.TestCase):

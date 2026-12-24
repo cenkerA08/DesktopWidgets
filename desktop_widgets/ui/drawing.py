@@ -1,6 +1,6 @@
 """Antialiased, cached canvas shapes; geometry stays in native screen pixels."""
 from collections import OrderedDict
-from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageTk
+from PIL import Image, ImageColor, ImageDraw, ImageTk
 
 
 def rounded_image(w, h, radius, fill, outline='', border=1, corners='all', hard=False):
@@ -46,6 +46,8 @@ def rounded_image(w, h, radius, fill, outline='', border=1, corners='all', hard=
             draw.rectangle((a, max(b,d-rad), c,d), fill=color)
         if corners in ('bottom', 'none'):
             draw.rectangle((a,b,c,min(d,b+rad)), fill=color)
+        if corners == 'left':
+            draw.rectangle((max(a,c-rad),b,c,d), fill=color)
     if outline and border:
         shape(0, outline)
         shape(border, fill or (0,0,0,0))
@@ -87,67 +89,6 @@ def card(canvas, x, y, w, h, r, fill, outline, band_fill=None, band_h=0, glow=No
 
 
 _shell_base: dict = {}
-
-
-def soft_glow(w, h, shapes, blur):
-    """Blurred colour light at full size, rendered at 1/8 resolution: a soft
-    glow looks the same and costs a fraction of a full-size blur.
-    shapes: [(color, alpha, (x1, y1, x2, y2)), ...] in full-size pixels."""
-    from PIL import ImageFilter
-    k = 8
-    small = Image.new('RGBA', (max(1, w // k), max(1, h // k)))
-    draw = ImageDraw.Draw(small)
-    for color, alpha, (x1, y1, x2, y2) in shapes:
-        draw.ellipse((x1 / k, y1 / k, x2 / k, y2 / k), fill=ImageColor.getrgb(color)[:3] + (alpha,))
-    small = small.filter(ImageFilter.GaussianBlur(max(1, blur / k)))
-    return small.resize((w, h), Image.BILINEAR)
-
-
-def corner_glow(w, h, color, top=0, strength=42):
-    """The shared corner light: sized to the surface so small widgets get a
-    hint of colour, not a flood."""
-    size = min(240, w * 0.7)
-    return soft_glow(w, h, [(color, strength,
-                             (w - size * 0.8, top - size * 0.55, w + size * 0.35, top + size * 0.5))],
-                     size * 0.22)
-
-
-def panel_image(canvas, w, h, r, fill, outline, base, glow=None):
-    """An inset panel drawn over `base` colour, optionally with the corner glow."""
-    cache = canvas.__dict__.setdefault('_panel_cache', {})
-    key = (int(w), int(h), r, fill, outline, base, glow)
-    if key not in cache:
-        # Transparent around the rounded corners: panels sit on the card, so
-        # whatever is underneath (the corner glow) shows through cleanly.
-        image = Image.new('RGBA', (int(w), int(h)), ImageColor.getrgb(outline)[:3] + (0,))
-        image.alpha_composite(rounded_image(w, h, r, fill, outline))
-        cache.clear()
-        cache[key] = ImageTk.PhotoImage(image, master=canvas)
-    return cache[key]
-
-
-def shell_image(canvas, w, h, r, fill, outline, glows):
-    """Screen background with soft colour glows along the top, keyed corners.
-    glows: [(color, centre_x_fraction), ...]. Each folder's version is kept."""
-    cache = canvas.__dict__.setdefault('_shell_cache', OrderedDict())
-    key = (w, h, r, fill, outline, tuple(glows))
-    if key not in cache:
-        base_key = (w, h, r, fill, outline)
-        if base_key not in _shell_base:
-            _shell_base.clear()
-            _shell_base[base_key] = rounded_image(w, h, r, fill, outline)
-        base = _shell_base[base_key].copy()
-        light = soft_glow(w, h, [(color, 105, (w*fx - 190, -150, w*fx + 190, 95))
-                                 for color, fx in glows], 48)
-        inner = Image.new('L', (w, h))
-        ImageDraw.Draw(inner).rounded_rectangle((2, 2, w-3, h-3), radius=max(0, r-1), fill=255)
-        light.putalpha(Image.composite(light.getchannel('A'), Image.new('L', (w, h)), inner))
-        base.alpha_composite(light)
-        cache[key] = ImageTk.PhotoImage(key_out(base), master=canvas)
-        while len(cache) > 12:
-            cache.popitem(last=False)
-    cache.move_to_end(key)
-    return canvas.create_image(0, 0, image=cache[key], anchor='nw')
 
 
 def key_out(image):

@@ -1,12 +1,14 @@
 """
-notes_widget.py — Sticky note widget.
-Editable text directly on the desktop. Auto-saves on every keystroke.
+notes_widget.py — A note on the desktop. Saved while you type.
 """
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import tkinter as tk
-from desktop_widgets.theme import HDR_H, INSET, TYPE, on_color
+from PIL import Image, ImageDraw, ImageFilter
+
+import desktop_widgets.theme as _th
+from desktop_widgets.theme import HDR_H, PAD, on_color
 from desktop_widgets.widgets.base_widget import BaseWidget
 import desktop_widgets.config as config
 
@@ -15,49 +17,63 @@ if TYPE_CHECKING:
 
 
 class NotesWidget(BaseWidget):
-    MIN_W = 160
-    MIN_H = HDR_H + 60
-    MAX_W = 700
-    MAX_H = 800
+    KIND = "notes"
+    MIN_UNITS, MAX_UNITS = 1, 4
+    DEFAULT_UNITS = 1
+    RESIZE_H = True
 
     def __init__(self, mgr: "Manager") -> None:
         self._text_widget: tk.Text | None = None
         self._scrollbar = None
+        self._paper = None              # the glass behind the text, as one calm colour
         super().__init__(mgr)
-
-        blk = self.mgr.data.get("notes", {})
-        self.place(
-            x=blk.get("x", 620),
-            y=blk.get("y", 60),
-            w=blk.get("w", 240),
-            h=blk.get("h", 300),
-            collapsed=blk.get("collapsed", False),
-        )
-        self.cv.bind("<Button-3>", self._right_click)
+        blk = self._home_block()
+        self.place(blk.get("x", 620), blk.get("y", 60))
 
     def _home_block(self):
-        return self.mgr.data.get("notes")
+        return self.mgr.data.setdefault("notes", {})
 
-    def _theme(self):
-        return config.get_theme(self.mgr.data,
-                                self.mgr.data.get("notes", {}).get("theme_override"))
+    @property
+    def _natural_h(self) -> int:
+        return max(120, min(800, int(self._home_block().get("h", _th.UNIT))))
+
+    def _set_height(self, height: int) -> None:
+        # In steps that line up with a neighbour of one column.
+        step = (_th.UNIT + _th.MARGIN) // 2
+        self._home_block()["h"] = max(120, min(800, round((height + _th.MARGIN) / step) * step - _th.MARGIN))
+
+    def _text_box(self):
+        return PAD, HDR_H, self.W - PAD, self.H - PAD
+
+    def _tone(self, image, t):
+        """A text field can't be see-through: calm the glass behind it to one
+        colour, fading out around it, so the field itself is invisible."""
+        x1, y1, x2, y2 = self._text_box()
+        area = image.crop((x1, y1, x2, y2)).resize((1, 1), Image.Resampling.BOX)
+        self._paper = "#%02x%02x%02x" % area.getpixel((0, 0))
+        k = 4
+        mask = Image.new("L", (max(1, self.W // k), max(1, self.H // k)))
+        ImageDraw.Draw(mask).rectangle((x1 / k - 3, y1 / k - 3, x2 / k + 2, y2 / k + 2), fill=255)
+        mask = mask.filter(ImageFilter.GaussianBlur(1.6)).resize(image.size, Image.Resampling.BILINEAR)
+        mask.paste(255, (x1, y1, x2, y2))
+        image.paste(area.getpixel((0, 0)), (0, 0), mask)
+        return image
+
+    def _paint_glass(self) -> None:
+        super()._paint_glass()
+        for field in (self._text_widget, self._scrollbar):
+            if field is not None:
+                field.configure(bg=self._paper)
 
     def _draw(self) -> None:
-        t = self._theme()
-        self.paint_header("Notes", meta="Saved")
-        if self._collapsed:
-            self._remove_text_widget()
-            return
-        self.paint_panel(INSET, HDR_H, self.W - INSET, self.H - INSET)
-        self._ensure_text_widget(t)
+        self.paint_title("Notes")
+        self._ensure_text_widget(self._theme())
 
     def _ensure_text_widget(self, t) -> None:
         SB_W = 4
-        PAD  = INSET + 8             # text sits inside the inset panel
-        tx = PAD; ty = HDR_H + 8
-        tw = self.W - PAD * 2 - SB_W - 4
-        th = self.H - HDR_H - INSET - 16
-        SB_X = self.W - INSET - SB_W - 5
+        tx, ty, x2, y2 = self._text_box()
+        tw, th = x2 - tx - SB_W - 4, y2 - ty
+        SB_X = x2 - SB_W
 
         if self._text_widget is None:
             blk = self.mgr.data.get("notes", {})
@@ -66,17 +82,17 @@ class NotesWidget(BaseWidget):
             txt = tk.Text(
                 self.win,
                 font=(ui_font, 10),
-                bg=t.btn, fg=t.txt,
+                bg=self._paper, fg=t.txt3,
                 insertbackground=t.txt,
                 selectbackground=t.accent, selectforeground=on_color(t.accent),
                 relief="flat", bd=0, spacing1=3, spacing3=3,
                 wrap="word", undo=True,
                 highlightthickness=0,
-                padx=2, pady=2,
+                padx=2, pady=0,
             )
 
             # Canvas scrollbar — fully themed, no system widget
-            sb_cv = tk.Canvas(self.win, width=SB_W, bg=t.btn,
+            sb_cv = tk.Canvas(self.win, width=SB_W, bg=self._paper,
                               highlightthickness=0)
             sb_cv.place(x=SB_X, y=ty,
                         width=SB_W, height=th)
@@ -135,11 +151,11 @@ class NotesWidget(BaseWidget):
             self._text_widget.place(x=tx, y=ty, width=tw, height=th)
             if self._scrollbar:
                 self._scrollbar.place(x=SB_X, y=ty, width=SB_W, height=th)
-                self._scrollbar.configure(bg=t.btn)
+                self._scrollbar.configure(bg=self._paper)
             # Restyle text
             from desktop_widgets.theme import ui_font as _uf; ui_font = _uf(self.mgr.data)
             self._text_widget.configure(
-                bg=t.btn, fg=t.txt, selectforeground=on_color(t.accent),
+                bg=self._paper, fg=t.txt3, selectforeground=on_color(t.accent),
                 insertbackground=t.txt,
                 selectbackground=t.accent,
                 font=(ui_font, 10),
@@ -163,35 +179,12 @@ class NotesWidget(BaseWidget):
         config.save(self.mgr.data)
         self._text_widget.edit_modified(False)
 
-    def _on_resize_extra(self, nw: int, nh: int) -> None:
-        if self._text_widget and not self._collapsed:
-            self._ensure_text_widget(self._theme())
-
-    def _save_geometry(self) -> None:
-        blk = self.mgr.data.setdefault("notes", {})
-        blk["x"] = self._win_x(); blk["y"] = self._win_y()
-        blk["w"] = self.W;             blk["h"] = self._full_h
-        config.save(self.mgr.data)
-
-    def _notify_collapse_change(self) -> None:
-        self.mgr.data.setdefault("notes", {})["collapsed"] = self._collapsed
-        config.save(self.mgr.data)
-
-    def rect(self):
-        return (self._win_x(), self._win_y(), self.W, self.H)
-
     def destroy(self) -> None:
         self._remove_text_widget()
         super().destroy()
 
-    def _right_click(self, e) -> None:
-        self.mgr.root.focus_force()
-        m = self.mgr._menu()
-        m.add_command(label="Clear note",    command=self._clear)
-        m.add_separator()
-        m.add_command(label="Remove widget", command=self.mgr.remove_notes)
-        try: m.tk_popup(e.x_root, e.y_root)
-        finally: m.grab_release()
+    def menu_items(self) -> list:
+        return [("Clear note", "clear", self._clear)]
 
     def _clear(self) -> None:
         from desktop_widgets.utils import ask_confirm

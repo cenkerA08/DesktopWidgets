@@ -70,16 +70,18 @@ class MotionTests(unittest.TestCase):
         self.pump(200)
         self.assertEqual(done, [(260, 230)])
 
-    def test_collapse_moves_the_touching_chain_only(self):
+    def test_growing_moves_the_touching_chain_only(self):
         from types import SimpleNamespace
         from desktop_widgets.manager import Manager
-        def widget(y, h):
-            return SimpleNamespace(rect=lambda y=y, h=h: (100, y, 200, h))
-        top, touching, far = widget(100, 300), widget(408, 100), widget(800, 100)
-        mgr = SimpleNamespace(root=self.root, all_widgets=lambda: [top, touching, far])
-        with patch('desktop_widgets.services.screens.area_for', return_value=(0, 0, 1920, 1080)):
-            moves = Manager.collapse_moves(mgr, top, 300, 40)
-        self.assertEqual([(w, y0, y1) for w, _x, y0, y1 in moves], [(touching, 408, 148)])
+        def box(key, y, h):
+            return {'key': key, 'x': 100, 'y': y, 'w': 200, 'h': h}
+        grown = SimpleNamespace(rect=lambda: (100, 100, 200, 340), win=SimpleNamespace())
+        moved = {}
+        mgr = SimpleNamespace(root=self.root, _rest=Manager._rest, _move=moved.update, make_room=None,
+                              _boxes=lambda area, w: [box('touching', 412, 100), box('far', 800, 100)])
+        with patch('desktop_widgets.manager.area_for', return_value=(0, 0, 1920, 1080)):
+            Manager.after_resize(mgr, grown, (100, 100, 200, 300))
+        self.assertEqual(moved, {'touching': (100, 452)})
 
     def test_spring_settles_on_its_target(self):
         spring = motion.Spring(0.0, stiffness=300, damping=0.6)

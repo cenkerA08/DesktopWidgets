@@ -1,8 +1,8 @@
 """Search for the quick launcher: what can be found, how it ranks, and usage.
 
-Items are plain dicts: {kind, name, sub, path, app?, layout?, command?}.
+Items are plain dicts: {kind, name, sub, path, app?, command?}.
 kind is one of: app (in a folder), file (in a Files widget), installed
-(any installed app), layout, command.
+(any installed app), command.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import re
 import time
 
 MAX_RESULTS = 8
-_KIND_BONUS = {"app": 8, "layout": 6, "command": 4, "file": 3, "installed": 0}
+_KIND_BONUS = {"app": 8, "command": 4, "file": 3, "installed": 0}
 
 
 def record_launch(data: dict, path: str) -> None:
@@ -55,12 +55,8 @@ def collect(data: dict, installed: list | None = None) -> list[dict]:
         seen.update((p, n))
         items.append({"kind": "installed", "name": entry.get("name", ""), "sub": "Installed app",
                       "path": entry["path"], "app": entry})
-    for layout in data.get("layouts", []):
-        items.append({"kind": "layout", "name": layout["name"], "sub": "Switch to this layout",
-                      "path": "", "layout": layout["name"]})
     for name, sub, command in (("Settings", "Open Settings", "settings"),
-                               ("Add a widget", "Folders, stacks, notes, stats and more", "add_widget"),
-                               ("Organize folders", "Sort apps into fitting folders and clean up", "organize"),
+                               ("Add a widget", "Apps, media, Steam, system, notes and files", "add_widget"),
                                ("Auto arrange", "Tidy up or rearrange your widgets", "arrange")):
         items.append({"kind": "command", "name": name, "sub": sub, "path": "", "command": command})
     return items

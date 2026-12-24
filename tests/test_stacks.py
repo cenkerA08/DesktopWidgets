@@ -1,4 +1,4 @@
-"""Folder stacks: several folders in one widget with tabs to flip between them."""
+"""App tabs: several groups of apps in one widget."""
 import gc
 import unittest
 from unittest.mock import patch
@@ -39,44 +39,72 @@ class StackTests(unittest.TestCase):
         for p in self.patches:
             p.stop()
 
-    def test_stack_replaces_folder_widgets_and_flips(self):
-        self.mgr.create_stack("Games", [1, 2])
-        self.assertNotIn(1, self.mgr.wins)
-        self.assertNotIn(2, self.mgr.wins)
-        stack = next(iter(self.mgr.stack_wins.values()))
+    def tabs(self, *gids):
+        """A tabs widget holding these groups."""
+        stack = self.mgr.set_look(self.mgr.wins[gids[0]], "tabs")
+        for gid in gids[1:]:
+            self.mgr.add_tab(stack.stack, gid)
+        return stack
+
+    def test_tabs_replace_the_loose_widgets_and_flip(self):
+        stack = self.tabs(1, 2)
+        self.assertEqual(set(self.mgr.wins), {3})
+        self.assertEqual(self.mgr.data["stacks"][0]["groups"], [1, 2])
+        stack.flip_to(0, animate=False)
         self.assertEqual(stack.group["name"], "Racing")
         height = stack.H
         stack.flip_to(1, animate=False)
         self.assertEqual(stack.group["name"], "Shooters")
-        self.assertEqual(stack.H, height)        # sized for the biggest folder: no jump
+        self.assertEqual(stack.H, height)        # sized for the fullest tab: no jump
         stack.flip(1)                            # wraps around
         self.assertEqual(stack.group["name"], "Racing")
 
-    def test_folder_actions_refresh_the_stack(self):
-        self.mgr.create_stack("Games", [1, 2])
-        stack = self.mgr.group_widget(2)
-        self.assertIs(stack, next(iter(self.mgr.stack_wins.values())))
+    def test_added_apps_show_in_the_tab(self):
+        stack = self.tabs(1, 2)
+        self.assertIs(self.mgr.group_widget(2), stack)
         self.mgr.add_app_entries(1, [{"path": r"C:\Windows\regedit.exe", "name": "B"}])
+        stack.flip_to(0, animate=False)
         self.assertEqual(len(stack.group["apps"]), 2)
 
-    def test_take_out_and_unstack_restore_folders(self):
-        self.mgr.create_stack("Games", [1, 2])
-        self.mgr.add_to_stack(3, self.mgr.data["stacks"][0]["id"])
-        self.assertNotIn(3, self.mgr.wins)
-        self.mgr.take_out_of_stack(1)
-        self.assertIn(1, self.mgr.wins)
-        self.assertEqual(self.mgr.data["stacks"][0]["groups"], [2, 3])
-        self.mgr.unstack(self.mgr.data["stacks"][0]["id"])
-        self.assertEqual(self.mgr.data["stacks"], [])
-        self.assertEqual(set(self.mgr.wins), {1, 2, 3})
-        self.assertEqual(self.mgr.stack_wins, {})
-
-    def test_deleting_last_folder_removes_the_stack(self):
-        self.mgr.create_stack("Solo", [3])
+    def test_move_take_out_and_delete_tabs(self):
+        self.tabs(1, 2, 3)
+        self.mgr.move_tab(3, -1)
+        self.assertEqual(self.mgr.data["stacks"][0]["groups"], [1, 3, 2])
+        self.mgr.take_out_tab(1)
+        self.assertEqual(set(self.mgr.wins), {1})
         with patch.object(manager_mod, "ask_confirm", return_value=True):
-            self.mgr.delete_group(3)
-        self.assertEqual(self.mgr.data["stacks"], [])
-        self.assertEqual(self.mgr.stack_wins, {})
+            self.mgr.delete_tab(2)
+        self.assertEqual(self.mgr.data["stacks"][0]["groups"], [3])
+        self.assertEqual({g["id"] for g in self.mgr.data["groups"]}, {1, 3})
+
+    def test_removing_the_widget_removes_its_tabs(self):
+        stack = self.tabs(1, 2)
+        with patch.object(manager_mod, "ask_confirm", return_value=False):
+            self.mgr.remove_widget(stack)
+        self.assertEqual(len(self.mgr.data["stacks"]), 1)          # asked first
+        with patch.object(manager_mod, "ask_confirm", return_value=True):
+            self.mgr.remove_widget(stack)
+        self.assertEqual((self.mgr.data["stacks"], self.mgr.stack_wins), ([], {}))
+        self.assertEqual([g["id"] for g in self.mgr.data["groups"]], [3])
+
+    def test_edit_panel_opens_for_every_kind_of_widget(self):
+        stack = self.tabs(1, 2)
+        for widget in (stack, self.mgr.wins[3], self.mgr.add_widget("notes", "small"),
+                       self.mgr.add_widget("system", "graphs"), self.mgr.add_widget("media", "player")):
+            self.mgr.edit_widget(widget)
+            self.assertTrue(self.mgr._editor.win.winfo_exists())
+            self.assertGreater(len(self.mgr.widget_menu_items(widget)), 1)
+        self.mgr.close_editor()
+
+    def test_renaming_and_changing_type_in_the_edit_panel(self):
+        self.mgr.edit_widget(self.mgr.wins[2])
+        editor = self.mgr._editor
+        editor._rename("Games")
+        self.assertEqual(self.mgr.group(2)["name"], "Games")
+        editor._set_look("dock")
+        self.assertIs(editor.widget, self.mgr.wins[2])
+        self.assertEqual(self.mgr.group(2)["layout"], "dock")
+        self.mgr.close_editor()
 
 
 class StackMigrationTests(unittest.TestCase):

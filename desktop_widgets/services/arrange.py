@@ -17,7 +17,7 @@ pixels; each result is {key: {"x", "y", "rw", "rh"}}.
 """
 from __future__ import annotations
 
-GAP = 12          # space between widgets
+GAP = 12          # (theme.MARGIN) space between widgets
 MARGIN = 24       # space to the screen edges
 SNAP = 48         # edges closer than this are treated as meant to line up
 EDGE_SNAP = 140   # widgets this close to a screen edge are moved onto it
@@ -39,10 +39,10 @@ def _overlap(a, b, gap=0):
             a["y"] < b["y"] + b["h"] + gap and b["y"] < a["y"] + a["h"] + gap)
 
 
-def _clamp(b, area):
+def _clamp(b, area, margin=MARGIN):
     left, top, right, bottom = area
-    b["x"] = max(left + MARGIN, min(b["x"], right - MARGIN - b["w"]))
-    b["y"] = max(top + MARGIN, min(b["y"], bottom - MARGIN - b["h"]))
+    b["x"] = max(left + margin, min(b["x"], right - margin - b["w"]))
+    b["y"] = max(top + margin, min(b["y"], bottom - margin - b["h"]))
 
 
 def _cluster(values, tolerance):
@@ -61,7 +61,7 @@ def _cluster(values, tolerance):
 
 # ── Tidy up ────────────────────────────────────────────────
 
-def _tidy(boxes, area):
+def _tidy(boxes, area, close=SNAP):
     left, top, right, bottom = area
     for b in boxes:
         _clamp(b, area)
@@ -101,6 +101,14 @@ def _tidy(boxes, area):
             b["y"] = top + MARGIN
         elif b["anchor_b"]:
             b["y"] = bottom - MARGIN - b["h"]
+    # A widget that starts about where another one ends starts right after it.
+    for b in boxes:
+        if any(b is not a and a["x"] == b["x"] for a in boxes) or b["anchor_r"]:
+            continue
+        ends = [a["x"] + a["w"] + GAP for a in boxes if a is not b]
+        near = min(ends, key=lambda x: abs(x - b["x"]), default=b["x"])
+        if abs(near - b["x"]) < SNAP:
+            b["x"] = near
     # Even gaps between neighbours that are close (or overlapping).
     for _ in range(3):
         for a in boxes:
@@ -111,7 +119,7 @@ def _tidy(boxes, area):
                 y_overlap = a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
                 if x_overlap and a["y"] <= b["y"]:            # b below a
                     gap = b["y"] - (a["y"] + a["h"])
-                    if -a["h"] < gap < SNAP and gap != GAP:
+                    if -a["h"] < gap < close and gap != GAP:
                         if b["anchor_b"] and not a["anchor_b"]:
                             a["y"] = b["y"] - GAP - a["h"]
                         else:
@@ -129,30 +137,76 @@ def _tidy(boxes, area):
     return _result(boxes)
 
 
+def _nearest_free(b, placed, area, margin=MARGIN):
+    """The closest spot for b next to the widgets already placed, or None."""
+    spots = []
+    for p in placed:
+        spots += [(p["x"] + p["w"] + GAP, p["y"]), (p["x"] - GAP - b["w"], p["y"]),
+                  (p["x"], p["y"] + p["h"] + GAP), (p["x"], p["y"] - GAP - b["h"]),
+                  (b["x"], p["y"] + p["h"] + GAP), (b["x"], p["y"] - GAP - b["h"]),
+                  (p["x"] + p["w"] + GAP, b["y"]), (p["x"] - GAP - b["w"], b["y"]),
+                  (p["x"] + p["w"] - b["w"], p["y"] + p["h"] + GAP), (p["x"] + p["w"] - b["w"], p["y"] - GAP - b["h"])]
+    best = None
+    for x, y in spots:
+        cand = dict(b, x=x, y=y)
+        _clamp(cand, area, margin)
+        if any(_overlap(cand, p, GAP - 1) for p in placed):
+            continue
+        dist = abs(cand["x"] - b["x"]) + abs(cand["y"] - b["y"])
+        if best is None or dist < best[0]:
+            best = (dist, cand["x"], cand["y"])
+    return best and best[1:]
+
+
 def _settle_overlaps(boxes, area):
     """Last resort: move anything still overlapping to the nearest free spot,
     trying only spots right next to widgets already placed."""
     placed = []
     for b in sorted(boxes, key=lambda b: (b["y"], b["x"])):
         if any(_overlap(b, p, GAP - 1) for p in placed):
-            spots = []
-            for p in placed:
-                spots += [(p["x"] + p["w"] + GAP, p["y"]), (p["x"] - GAP - b["w"], p["y"]),
-                          (p["x"], p["y"] + p["h"] + GAP), (p["x"], p["y"] - GAP - b["h"]),
-                          (b["x"], p["y"] + p["h"] + GAP), (b["x"], p["y"] - GAP - b["h"]),
-                          (p["x"] + p["w"] + GAP, b["y"]), (p["x"] - GAP - b["w"], b["y"])]
-            best = None
-            for x, y in spots:
-                cand = dict(b, x=x, y=y)
-                _clamp(cand, area)
-                if any(_overlap(cand, p, GAP - 1) for p in placed):
-                    continue
-                dist = abs(cand["x"] - b["x"]) + abs(cand["y"] - b["y"])
-                if best is None or dist < best[0]:
-                    best = (dist, cand["x"], cand["y"])
-            if best:
-                b["x"], b["y"] = best[1], best[2]
+            b["x"], b["y"] = _nearest_free(b, placed, area) or (b["x"], b["y"])
         placed.append(b)
+
+
+def make_room(fixed: dict, boxes: list[dict], area: tuple) -> dict:
+    """`fixed` was put down or grew: the widgets it now covers move to the
+    nearest free spot. Returns only those: {key: (x, y)}."""
+    covered = [dict(b) for b in boxes if _overlap(fixed, b, GAP - 1)]
+    placed = [fixed] + [b for b in boxes if not _overlap(fixed, b, GAP - 1)]
+    moved = {}
+    for b in sorted(covered, key=lambda b: -b["w"] * b["h"]):       # the largest is hardest to fit
+        spot = _nearest_free(b, placed, area, GAP)
+        if spot:
+            b["x"], b["y"] = spot
+            moved[b["key"]] = (round(b["x"]), round(b["y"]))
+        placed.append(b)
+    return moved
+
+
+def nearest_free(box: dict, boxes: list[dict], area: tuple) -> tuple[int, int]:
+    """Where `box` can go without covering a widget: its own spot, or the closest free one."""
+    box = dict(box)
+    _clamp(box, area, GAP)
+    if not any(_overlap(box, p, GAP - 1) for p in boxes):
+        return round(box["x"]), round(box["y"])
+    x, y = _nearest_free(box, boxes, area, GAP) or (box["x"], box["y"])
+    return round(x), round(y)
+
+
+def free_spot(w: int, h: int, boxes: list[dict], area: tuple) -> tuple[int, int]:
+    """A first place for a new widget: the first free spot going down the
+    columns from the left, or the middle of a full screen."""
+    left, top, right, bottom = area
+    xs = {left + MARGIN} | {b["x"] + b["w"] + GAP for b in boxes} | {b["x"] for b in boxes}
+    ys = {top + MARGIN} | {b["y"] + b["h"] + GAP for b in boxes}
+    for x in sorted(xs):
+        for y in sorted(ys):
+            if x < left + GAP or y < top + GAP or x + w > right - GAP or y + h > bottom - GAP:
+                continue
+            spot = {"x": x, "y": y, "w": w, "h": h}
+            if not any(_overlap(spot, b, GAP - 1) for b in boxes):
+                return round(x), round(y)
+    return (left + right - w) // 2, (top + bottom - h) // 2
 
 
 # ── Column helpers (balanced) ──────────────────────────────
@@ -276,7 +330,8 @@ def _bottom(boxes, area):
 
 
 def plan_style(style: str, area: tuple, boxes: list[dict]) -> dict:
-    """Positions for one monitor. boxes: [{key, x, y, w, h}] (widget sizes are kept)."""
+    """Positions for one monitor. boxes: [{key, x, y, w, h}] (widget sizes are kept).
+    "refit" is "tidy" for widgets that became smaller: it also closes larger gaps."""
     if not boxes:
         return {}
     boxes = [dict(b) for b in boxes]
@@ -286,4 +341,4 @@ def plan_style(style: str, area: tuple, boxes: list[dict]) -> dict:
         return _dashboard(boxes, area)
     if style == "bottom":
         return _bottom(boxes, area)
-    return _tidy(boxes, area)
+    return _tidy(boxes, area, close=200 if style == "refit" else SNAP)

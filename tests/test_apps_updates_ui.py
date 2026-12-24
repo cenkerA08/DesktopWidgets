@@ -155,7 +155,7 @@ class NewUiTests(unittest.TestCase):
         self.root.withdraw()
         self.mgr = SimpleNamespace(root=self.root, data=config._default(), wins={}, docs_wins={},
                 statsplus_win=None, notes_win=None, media_win=None, show_add_picker=Mock(),
-                open_settings=Mock(), all_rects=lambda **kw: [], reflow_after_resize=Mock())
+                open_settings=Mock(), all_rects=lambda **kw: [], after_resize=Mock(), make_room=Mock())
         self.saver = patch('desktop_widgets.config.save')
         self.saver.start()
 
@@ -248,21 +248,20 @@ class NewUiTests(unittest.TestCase):
         with patch('desktop_widgets.services.screens.area_for', return_value=(0, 0, 2560, 1392)):
             bar = TrayBar(self.mgr)
             self.root.update_idletasks()
-            self.assertEqual(bar.win.geometry(), '188x44+2340+1316')
+            self.assertEqual(bar.win.geometry(), '140x44+2396+1324')
             self.mgr.data['tray_corner'] = 'top_left'
             bar.reposition()
             self.root.update_idletasks()
-            self.assertEqual(bar.win.geometry(), '188x44+32+32')
+            self.assertEqual(bar.win.geometry(), '140x44+24+24')
             bar.destroy()
 
     def test_large_folder_stays_in_work_area_and_scrolls_to_last_app(self):
         group = self.mgr.data['groups'][0]
         group['apps'] = [{'name': str(i), 'path': str(i)} for i in range(80)]
-        with patch('desktop_widgets.widgets.base_widget.area_for', return_value=(0, 0, 800, 552)), \
-             patch('desktop_widgets.widgets.group_widget.get_icon', return_value=None):
+        with patch('desktop_widgets.widgets.base_widget.area_for', return_value=(0, 0, 800, 552)):
             widget = GroupWidget(self.mgr, group)
             self.root.update_idletasks()
-            self.assertLessEqual(widget._win_y() + widget.H, 542)
+            self.assertLessEqual(widget._win_y() + widget.H, 540)
             widget._row_offset = widget._max_row_offset
             widget.redraw()
             self.assertIn(79, [s.get('idx') for s in widget._spots])

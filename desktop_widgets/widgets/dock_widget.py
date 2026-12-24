@@ -2,9 +2,9 @@
 dock_widget.py — The Apps widget as a dock.
 
 One slim bar of icons without a title. Icons grow as the pointer passes, the
-app's name floats above the bar, and one click opens it. Drag the bar by any
-empty spot. Everything else (adding, reordering, dragging apps out, dropping
-shortcuts in) is inherited from the Apps widget.
+app's name floats above the bar, and one click opens it.
+Everything else (adding, reordering, dragging apps out, dropping shortcuts in)
+is inherited from the Apps widget.
 """
 from __future__ import annotations
 
@@ -15,28 +15,27 @@ from typing import TYPE_CHECKING
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
 
-import desktop_widgets.config as config
 import desktop_widgets.theme as _th
 from desktop_widgets.services import running
 from desktop_widgets.services.screens import area_for
 from desktop_widgets.theme import is_light
-from desktop_widgets.ui import motion
-from desktop_widgets.ui.app_cards import app_tone, _blend
-from desktop_widgets.ui.drawing import card_image, key_out
+from desktop_widgets.ui import glass, motion
+from desktop_widgets.ui.drawing import glyph
 from desktop_widgets.ui.tiles import icon_image, _rgb
 from desktop_widgets.widgets.group_widget import GroupWidget
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
-SIDE = 14               # space at both ends
-GROW = 1.55             # how large the icon under the pointer gets
-FOOT = 16               # below the icons: the "open" pill
+SIDE = 12               # space at both ends
+GROW = 1.28             # how large the icon under the pointer gets
+FOOT = 14               # below the icons: the "open" dot
+HEAD = 14               # above the icons
 
 
 class DockWidget(GroupWidget):
-    HEADER = False
-    MIN_W = MIN_H = 40
+    TOOLS = ()
+    MIN_UNITS = MAX_UNITS = 2       # sized by its icons, not in columns
 
     def __init__(self, mgr: "Manager", group: dict) -> None:
         self._near = motion.Spring(0.0, stiffness=240, damping=0.9)     # pointer over the dock: 0..1
@@ -47,40 +46,21 @@ class DockWidget(GroupWidget):
         self._frame_last = 0.0
         self._sprites: dict = {}
         self._base = None
-        self._base_key = None
         self._item = None
         self._bubble = None
         self._bubble_text = None
         self._launched = ("", 0.0)
         super().__init__(mgr, group)
 
-    # A dock is never collapsed, whatever the saved data or a layout says.
-    @property
-    def _collapsed(self) -> bool:
-        return False
-
-    @_collapsed.setter
-    def _collapsed(self, _value) -> None:
-        pass
-
-    def toggle_collapse(self) -> None:
-        pass
-
-    def place(self, x, y, collapsed=False, **_):
-        super().place(x, y, collapsed=False)
-
-    def _edge(self, x: int, y: int) -> str:
-        return ""                       # sized by its icons
-
     # ── Sizing ─────────────────────────────────────────────
 
     @property
     def _icon(self) -> int:
-        return round(_th.ICON_SZ * 0.79)
+        return round(_th.ICON_SZ * 0.94)
 
     @property
     def _pitch(self) -> int:
-        return self._icon + {"compact": 5, "spacious": 13}.get(self.mgr.data.get("cell_size"), 8)
+        return self._icon + 13
 
     @property
     def _row_h(self) -> int:
@@ -96,17 +76,16 @@ class DockWidget(GroupWidget):
     @property
     def _natural_w(self) -> int:
         if not self.group["apps"]:
-            return 210
+            return 174
         x, y = self.group.get("x", 60), self.group.get("y", 60)
         left, _t, right, _b = area_for(self.win, x, y, 60, 60)
         per = self._per_row(right - left - 40)
-        # With only a few icons there must still be room for them to grow.
-        return 2 * SIDE + max(per * self._pitch, round(per * self._icon + self._icon * GROW))
+        return 2 * SIDE + per * self._pitch
 
     @property
     def _natural_h(self) -> int:
         rows = self._rows(self._per_row(self._natural_w)) if self.group["apps"] else 1
-        return round(self._icon * GROW) + 10 + FOOT + (rows - 1) * self._row_h
+        return self._icon + HEAD + FOOT + (rows - 1) * self._row_h
 
     def _spot(self, i: int, per: int, rows: int):
         """Resting centre x and baseline y of icon i."""
@@ -118,47 +97,40 @@ class DockWidget(GroupWidget):
 
     # ── Drawing ────────────────────────────────────────────
 
+    def _paint_glass(self) -> None:
+        """The icons are drawn into the glass itself, so they stay smooth in motion."""
+        super()._paint_glass()
+        if self._item is not None:
+            self._paint()
+
+    def _glass_image(self):
+        self._base = super()._glass_image()
+        return self._base
+
+    def redraw(self) -> None:
+        self._item = None
+        super().redraw()
+
     def _draw(self) -> None:
-        self._spots.clear(); self._refs.clear()
-        t, apps, gid = self._theme(), self.group["apps"], self.group["id"]
-        r = config.get_corner_radius(self.mgr.data)
-        key = (self.W, self.H, r, t.bg, t.border)
-        if key != self._base_key:
-            self._base_key = key
-            self._base = card_image(self.W, self.H, r, t.bg, t.border)
-            k = 3
-            inner = Image.new("L", (self.W * k, self.H * k))
-            ImageDraw.Draw(inner).rounded_rectangle((k, k, (self.W - 1) * k - 1, (self.H - 1) * k - 1),
-                                                    radius=max(0, r - 1) * k, fill=255)
-            self._inner = inner.reduce(k)
-            # The glow starts below the top edge, like the media widget's.
-            ramp = Image.linear_gradient("L").resize((self.W, self.H))
-            self._inner = ImageChops.multiply(self._inner, ramp.point(lambda v: min(255, round(v * 1.7))))
+        t, apps = self._theme(), self.group["apps"]
         if not apps:
-            self._item = None
-            self.cv.create_text(self.W // 2 - 48, self.H // 2, text=_th.ICON["add"], fill=t.txt2,
-                                font=(_th.ICON_FONT, -14))
-            self.cv.create_text(self.W // 2 + 8, self.H // 2, text="Add apps", fill=t.txt, font=_th.TYPE["strong"])
-            self._spots.append({"x1": self.W // 2 - 70, "y1": 12, "x2": self.W // 2 + 60, "y2": self.H - 12,
-                                "click": lambda: self.mgr.add_app(gid)})
+            glyph(self.cv, self.W // 2 - 38, self.H // 2, "add", t.txt, 15)
+            self.cv.create_text(self.W // 2 + 12, self.H // 2, text="Add apps", fill=t.txt, font=_th.TYPE["strong"])
+            self._spots.append({"x1": 0, "y1": 0, "x2": self.W, "y2": self.H, "click": self._add})
             return
         running.watch(a["path"] for a in apps)
         per = self._per_row(self.W)
         rows = self._rows(per)
         self._centres = [self._spot(i, per, rows) for i in range(len(apps))]
         half = self._pitch / 2
-        for i, (app, (x, y)) in enumerate(zip(apps, self._centres)):
-            p, n = app["path"], app["name"]
-            self._spots.append({
-                "x1": x - half, "y1": y - self._icon - 4, "x2": x + half - 1, "y2": y + FOOT - 4, "idx": i,
-                "dbl": lambda: None,            # one click already opened it
-                "right": lambda pa=p, na=n: self.mgr.app_ctx(pa, na, gid),
-            })
+        for i, (x, y) in enumerate(self._centres):
+            self._app_spot(i, (x - half, y - self._icon - 4, x + half - 1, y + FOOT - 4))
+            self._spots[-1].pop("dbl")              # one click already opened it
         self._item = self.cv.create_image(0, 0, anchor="nw")
         self._paint()
 
     def _sprite(self, app, t):
-        """(icon with its soft shadow at full size, padding, colour)."""
+        """(icon with its soft shadow at full size, that size)."""
         size = round(self._icon * GROW)
         key = (app["path"], app.get("icon_path"), size, t.bg, t.accent)
         if key not in self._sprites:
@@ -171,7 +143,7 @@ class DockWidget(GroupWidget):
             shade.paste(icon.getchannel("A").point(lambda a: round(a * (0.22 if is_light(t) else 0.4))), (pad, pad + 3))
             sprite.putalpha(shade.filter(ImageFilter.GaussianBlur(2.5)))
             sprite.alpha_composite(icon, (pad, pad))
-            self._sprites[key] = (sprite, size, app_tone(app, t))
+            self._sprites[key] = (sprite, size)
         return self._sprites[key]
 
     def _layout_now(self):
@@ -195,7 +167,7 @@ class DockWidget(GroupWidget):
                 continue
             # Neighbours make room: the icons share the row's own width.
             first, last = row[0][1] - base / 2, row[-1][1] + base / 2
-            slack = max(0.0, min(first - 6, self._icon * (GROW - 1) / 2)) * near
+            slack = max(0.0, min(first - 7, self._icon * (GROW - 1) / 2)) * near
             first, last = first - slack, last + slack
             gap = (last - first - total) / (len(row) - 1)
             x = first
@@ -213,36 +185,23 @@ class DockWidget(GroupWidget):
         if p >= 1:
             del self._hops[i]
             return 0.0
-        return abs(math.sin(p * math.pi * 2)) * (1 - p) * 13
+        return abs(math.sin(p * math.pi * 2)) * (1 - p) * 9
 
     def _compose(self) -> Image.Image:
         t, apps, now = self._theme(), self.group["apps"], time.perf_counter()
-        light, bg = is_light(t), _rgb(t.bg)
-        places = self._layout_now()
-        base = self._icon
-        # Every icon throws a little of its own colour on the bar.
-        k = 4
-        glow = Image.new("RGB", (max(1, self.W // k), max(1, self.H // k)), bg)
-        d = ImageDraw.Draw(glow)
-        for app, (x, y, size) in zip(apps, places):
-            up = (size / base - 1) / (GROW - 1)
-            r = size * 0.62 / k
-            color = _blend(bg, self._sprite(app, t)[2], (0.24 + 0.42 * up) * (0.75 if light else 1))
-            d.ellipse((x / k - r, (y - 6) / k - r * 0.8, x / k + r, (y - 6) / k + r * 0.8), fill=color)
-        glow = glow.filter(ImageFilter.GaussianBlur(5)).resize((self.W, self.H), Image.Resampling.BILINEAR)
+        places, base = self._layout_now(), self._icon
         out = self._base.copy()
-        out.paste(glow, (0, 0), self._inner)
+        dot = _rgb(t.txt3)
         order = sorted(range(len(apps)), key=lambda i: places[i][2])         # the biggest on top
         d = ImageDraw.Draw(out)
         for i in order:
             x, y, size = places[i]
-            sprite, full, tone = self._sprite(apps[i], t)
+            sprite, full = self._sprite(apps[i], t)
             if running.is_running(apps[i]["path"]):
-                w = 4 + 2 * (size - base) / base
-                pill = Image.new("L", (round(2 * w) * 4, 12))
-                ImageDraw.Draw(pill).rounded_rectangle((0, 0, pill.width - 1, 11), radius=6, fill=255)
+                pill = Image.new("L", (16, 16))
+                ImageDraw.Draw(pill).ellipse((0, 0, 15, 15), fill=255)
                 pill = pill.reduce(4)
-                out.paste(tone + (255,), (round(x - pill.width / 2), y + 6), pill)
+                out.paste(dot + (255,), (round(x - 2), y + 5), pill)
             scale = size / full
             side = max(8, round(sprite.width * scale))
             icon = sprite.resize((side, side), Image.Resampling.BICUBIC, reducing_gap=2.0)
@@ -260,7 +219,7 @@ class DockWidget(GroupWidget):
             side = -1 if self._drag_over < self._drag_idx else 1
             x += side * self._pitch / 2
             d.rounded_rectangle((x - 1.5, y - base, x + 1.5, y), radius=1.5, fill=_rgb(t.accent) + (255,))
-        return key_out(out)
+        return glass.cut(out, t)
 
     def _paint(self) -> None:
         if self._item is None or not self.cv.type(self._item):
@@ -333,12 +292,12 @@ class DockWidget(GroupWidget):
 
     # ── Pointer ────────────────────────────────────────────
 
-    def _on_hover_direct(self, e: tk.Event) -> None:
+    def _on_cursor(self, e: tk.Event) -> None:
         if self._mode:
             return
         spot = self._hit(e.x, e.y)
         self._hov = spot.get("idx") if spot else None
-        self.cv.config(cursor="hand2" if spot else "fleur")
+        self.cv.config(cursor="hand2" if spot else "arrow")
         if not self.group["apps"]:
             return
         if self._near.target == 0 and self._near.value < 0.05:     # coming in: start right here
@@ -348,10 +307,7 @@ class DockWidget(GroupWidget):
         self._near.target = 1.0
         self._wake()
 
-    def _on_cursor(self, e: tk.Event) -> None:
-        self._on_hover_direct(e)
-
-    def _on_leave(self, e) -> None:
+    def _on_leave(self, _e=None) -> None:
         if self._mode in ("reorder", "drag"):
             return
         self._near.target = 0.0
@@ -362,17 +318,13 @@ class DockWidget(GroupWidget):
             self._wake()
 
     def _on_press(self, e: tk.Event) -> None:
-        # No title bar: any spot without an icon moves the dock.
-        self._px, self._py = e.x, e.y
-        self._moved = False
-        self._mode = "" if self._hit(e.x, e.y) else "drag"
+        super()._on_press(e)
         if self._mode == "drag":
             self._near.target = 0.0
             self._hov = None
             self._hide_name()
             if self.group["apps"]:
                 self._wake()
-        self._on_press_extra(e)
 
     def _on_motion_extra(self, e: tk.Event) -> None:
         if self._mode == "reorder" and self._drag_idx is None:
@@ -381,8 +333,9 @@ class DockWidget(GroupWidget):
 
     def _on_release_extra(self, e: tk.Event) -> None:
         super()._on_release_extra(e)
+        self._mode = ""
         if 0 <= e.x < self.W and 0 <= e.y < self.H:
-            self._on_hover_direct(e)            # still on an icon: keep it large, with its name
+            self._on_cursor(e)                  # still on an icon: keep it large, with its name
         else:
             self._on_leave(e)
 
@@ -409,14 +362,10 @@ class DockWidget(GroupWidget):
 
     def _refresh_size(self) -> None:
         """Grow from the middle, so a centred dock stays centred."""
-        old_w = self.W
+        x, y, w, h = self.rect()
+        self.win.geometry(f"+{x - (self._natural_w - w) // 2}+{y - (self._natural_h - h)}")
         super()._refresh_size()
-        if self.W != old_w:
-            from desktop_widgets.services.screens import clamp
-            x, y = self._win_x() + (old_w - self.W) // 2, self._win_y()
-            x, y = clamp(x, y, self.W, self.H, area_for(self.win, x, y, self.W, self.H))
-            self.win.geometry(f"+{x}+{y}")
-            self._save_geometry()
+        self._save_geometry()
 
     def destroy(self) -> None:
         self._hide_name()

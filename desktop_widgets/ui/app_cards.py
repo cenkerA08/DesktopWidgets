@@ -21,9 +21,14 @@ GAP = 8                 # between tiles
 RADIUS = 14
 
 
-def pitch() -> int:
-    """Tile plus gap. Four columns are exactly as wide as the media widget."""
-    return th.CELL_W - 3
+def cols_for(units: int) -> int:
+    """Two columns of tiles in every column of the desktop."""
+    return 2 * units
+
+
+def pitch(width: int, cols: int) -> float:
+    """Tile plus gap, so that `cols` tiles fill a widget of this width."""
+    return (width - 2 * th.PAD + GAP) / cols
 
 
 # ── Packing ────────────────────────────────────────────────
@@ -81,10 +86,11 @@ def bento(count: int, cols: int, hug: bool = True, fill: int = 0) -> tuple[int, 
     return cols, rows, slots
 
 
-def slot_box(slot: Slot, left: int, top: int) -> tuple[int, int, int, int]:
-    """x, y, width, height of a slot in pixels."""
-    p = pitch()
-    return left + slot.col * p, top + slot.row * p, slot.w * p - GAP, slot.h * p - GAP
+def slot_box(slot: Slot, left: int, top: int, p: float) -> tuple[int, int, int, int]:
+    """x, y, width, height of a slot in whole pixels, at pitch p."""
+    x1, y1 = round(left + slot.col * p), round(top + slot.row * p)
+    x2, y2 = round(left + (slot.col + slot.w) * p) - GAP, round(top + (slot.row + slot.h) * p) - GAP
+    return x1, y1, x2 - x1, y2 - y1
 
 
 # ── Colours ────────────────────────────────────────────────

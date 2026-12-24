@@ -1,104 +1,102 @@
 """
-base_widget.py — Universal base class for ALL desktop widgets.
-Handles: drag, resize (all 8 edges/corners), collapse, snap, screen clamping.
-Subclasses only need to implement _draw() and optionally override HDR_H, MIN_W, MIN_H.
+base_widget.py — What every desktop widget shares.
+
+A widget is a piece of glass (ui/glass.py) without a title bar. Any empty spot
+drags it, widths are whole columns so edges line up, and the right-click menu
+is always the same: what you can add, Edit widget, Remove.
+
+A subclass gives its saved data (_home_block), its size (_natural_w/_natural_h)
+and draws itself on self.cv in _draw().
 """
 from __future__ import annotations
+
 import tkinter as tk
 from typing import TYPE_CHECKING
-from desktop_widgets.theme import CHROMA, SNAP, MARGIN, RSZ, HDR_H, TYPE, R_PANEL, ACTION_R, INSET
-from desktop_widgets.utils import snap_to_grid, clamp_to_screen, magnetic_snap, push_desktop
-import desktop_widgets.config as _config_mod   # avoid name clash with local vars
+
+import desktop_widgets.config as config
+import desktop_widgets.theme as _th
+from desktop_widgets.services.screens import area_for, clamp
+from desktop_widgets.theme import CHROMA, HDR_H, MARGIN, PAD, RSZ, TYPE
+from desktop_widgets.ui import glass, motion
+from desktop_widgets.ui.drawing import glyph
+from desktop_widgets.utils import magnetic_snap, push_desktop
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
-# keep the name 'config' available inside the class methods that use it
-import desktop_widgets.config as config
-from desktop_widgets.services.screens import area_for, clamp
-
-
-from desktop_widgets.ui import motion
-from desktop_widgets.ui.drawing import rounded_rect as _rounded_rect, glyph, card
-
 
 class BaseWidget:
-    """
-    Base for all floating desktop widgets.
+    KIND = ""                   # apps, media, steam, system, notes, files
+    MIN_UNITS = MAX_UNITS = 2   # allowed width in columns; equal means fixed
+    DEFAULT_UNITS = 2
+    RESIZE_H = False            # the height can be dragged as well
+    TOOLS = ()                  # icons shown at the top right under the pointer
 
-    Subclass contract:
-        self.mgr        — Manager instance
-        self.data_key   — string key into mgr.data (e.g. "stats")
-                          OR None for group widgets (use self.group instead)
-        MIN_W, MIN_H    — class-level resize limits
-        MAX_W, MAX_H    — class-level resize limits
-
-    Subclass must implement:
-        _draw()         — (re)draw widget contents on self.cv
-        _get_pos_data() — return dict with x, y, w (optional), h (optional), collapsed
-        _save_pos()     — persist position/size back to mgr.data
-    """
-
-    MIN_W = 160
-    MAX_W = 800
-    MIN_H = 60
-    MAX_H = 700
-
-    # Resize cursor map
-    _CURSORS = {
-        "se": "size_nw_se", "sw": "size_ne_sw",
-        "ne": "size_ne_sw", "nw": "size_nw_se",
-        "e":  "size_we",    "w":  "size_we",
-        "s":  "size_ns",    "":   "arrow",
-    }
-
-    HEADER = True       # False: no title bar, so no collapse button or resize grip
+    _CURSORS = {"se": "size_nw_se", "sw": "size_ne_sw", "e": "size_we", "w": "size_we", "s": "size_ns"}
 
     def __init__(self, mgr: "Manager") -> None:
         self.mgr = mgr
-        self._collapsed = False
-        self._full_h = self.MIN_H    # height when expanded
-        self.W = self.MIN_W
-        self.H = self.MIN_H
-
-        # Interaction state
-        self._mode = ""          # "drag" | "resize" | ""
+        self.W, self.H = 100, 60
+        self._mode = ""                         # drag | resize | reorder | ""
         self._rsz_edge = ""
         self._px = self._py = 0
         self._moved = False
-        self._rsz_x0 = self._rsz_y0 = 0
-        self._rsz_w0 = self._rsz_h0 = 0
-        self._prev: tk.Toplevel | None = None   # snap preview window
+        self._prev: tk.Toplevel | None = None   # where a dragged widget will land
+        self._guide_win = self._guide_cv = None
+        self._spots: list[dict] = getattr(self, "_spots", [])
+        self._glass_photo = None
+        self._glass_key = None
+        self._glass_job = None
+        self._inside = False                    # the pointer is on this widget
 
-        # Build the window
         self.win = tk.Toplevel(mgr.root)
         self.win.overrideredirect(True)
         self.win.configure(bg=CHROMA)
         self.win.attributes("-transparentcolor", CHROMA)
         self.win.attributes("-topmost", False)
-
         self.cv = tk.Canvas(self.win, bg=CHROMA, highlightthickness=0)
         self.cv.pack(fill="both", expand=True)
 
-        # Bind universal interactions
         self.cv.bind("<ButtonPress-1>",   self._on_press)
         self.cv.bind("<B1-Motion>",       self._on_motion)
         self.cv.bind("<ButtonRelease-1>", self._on_release)
         self.cv.bind("<Motion>",          self._on_cursor)
-
+        self.cv.bind("<Leave>",           self._on_leave)
+        self.cv.bind("<Button-3>",        self._right_click)
+        self.win.bind("<Enter>",     lambda e: self._pointer_inside(True), add="+")
+        self.win.bind("<Leave>",     self._pointer_left, add="+")
+        self.win.bind("<Configure>", self._moved_or_sized, add="+")
         self.win.after(400, lambda: push_desktop(self.win.winfo_id()))
 
-    # ── Public API ─────────────────────────────────────────
+    # ── Data and size ──────────────────────────────────────
 
-    def place(self, x: int, y: int, w: int | None = None, h: int | None = None,
-              collapsed: bool = False) -> None:
-        """Set initial position/size. Call after __init__."""
-        self.W = w or self.W
-        self._full_h = h or self._full_h
-        self._collapsed = collapsed
-        self.H = HDR_H if collapsed else self._full_h
-        x, y = clamp(x, y, self.W, self.H,
-                     area_for(self.win, x, y, self.W, self.H))
+    def _home_block(self) -> dict:
+        """The saved data of this widget (its place, size and choices)."""
+        raise NotImplementedError
+
+    @property
+    def units(self) -> int:
+        """Width in columns."""
+        value = self._home_block().get("units", self.DEFAULT_UNITS)
+        return max(self.MIN_UNITS, min(self.MAX_UNITS, int(value)))
+
+    @property
+    def _natural_w(self) -> int:
+        return _th.units_w(self.units)
+
+    @property
+    def _natural_h(self) -> int:
+        return self.H
+
+    def _theme(self):
+        return config.get_theme(self.mgr.data)
+
+    # ── Placing ────────────────────────────────────────────
+
+    def place(self, x: int, y: int) -> None:
+        """First placement, at the widget's own size."""
+        self.W, self.H = self._natural_w, self._natural_h
+        x, y = clamp(x, y, self.W, self.H, area_for(self.win, x, y, self.W, self.H))
         self.win.geometry(f"{self.W}x{self.H}+{x}+{y}")
         self.cv.config(width=self.W, height=self.H)
         self.redraw()
@@ -111,549 +109,398 @@ class BaseWidget:
             except Exception as exc:                     # a shadow must never stop a widget
                 print(f"[shadow] {exc}")
                 self._shadow = None
-        motion.appear(self.win)                  # first placement only
-
-    def redraw(self) -> None:
-        """Full redraw. Calls subclass _draw()."""
-        self.fit_work_area()
-        self.cv.delete("all")
-        t  = self._theme()
-        r  = config.get_corner_radius(self.mgr.data)
-
-        # One flat card whose outside is exactly the transparent key colour,
-        # so the corners stay clean on any wallpaper.
-        card(self.cv, 0, 0, self.W, self.H, r, t.bg, t.border)
-
-        if not self.HEADER:
-            self._draw()
-            return
-        # Collapse chevron
-        self.cv.create_rectangle(0, 0, HDR_H, HDR_H,
-                                 fill="", outline="", tags="collapse_btn")
-        glyph(self.cv, HDR_H // 2 + 2, HDR_H // 2 + 1,
-              "chevron_right" if self._collapsed else "chevron_down",
-              t.txt2, 11, tags="collapse_btn")
-
-        # Resize grip — only shown when resize is enabled
-        if (not self._collapsed and self.mgr.data.get("resize_enabled", True)
-                and (self.MIN_W != self.MAX_W or self.MIN_H != self.MAX_H)):
-            for dx, dy in ((5, 5), (5, 9), (9, 5)):
-                x, y = self.W - 4 - dx, self.H - 4 - dy
-                self.cv.create_oval(x - 1, y - 1, x + 1, y + 1, fill=t.border, outline="")
-        self._draw()
-
-    def paint_header(self, title: str, meta: str = "", meta_on: bool = False,
-                     action: bool = False) -> None:
-        """Shared header: title left, quiet status and an add button right."""
-        t = self._theme()
-        right = self.W - 14
-        if action:
-            size = 2 * ACTION_R
-            x2, y1 = self.W - 8, (HDR_H - size) // 2
-            _rounded_rect(self.cv, x2 - size, y1, x2, y1 + size, 5, fill=t.btn,
-                          outline=t.border)
-            glyph(self.cv, x2 - size / 2, y1 + size / 2, "add", t.txt, 12, tags="add_btn")
-            right = x2 - size - 10
-        meta_w = 0
-        self._meta_left = None
-        if meta and not self._collapsed:
-            item = self.cv.create_text(right, HDR_H // 2, text=meta, font=TYPE["meta"],
-                                       fill=t.txt2, anchor="e")
-            x1, _, x2, _ = self.cv.bbox(item)
-            self._meta_left = x1
-            meta_w = x2 - x1 + 10
-            if meta_on:      # a small live dot before the status
-                cy = HDR_H // 2 + 1
-                self.cv.create_oval(x1 - 11, cy - 3, x1 - 5, cy + 3, fill=t.ok, outline="")
-                meta_w += 10
-        room = max(24, right - meta_w - (HDR_H + 2))
-        item = self.cv.create_text(HDR_H + 2, HDR_H // 2, text=title,
-                                   font=TYPE["header"], fill=t.txt, anchor="w")
-        # Trim long titles to the space left of the status text.
-        while title and self.cv.bbox(item)[2] - self.cv.bbox(item)[0] > room:
-            title = title[:-1]
-            self.cv.itemconfigure(item, text=title.rstrip() + "…")
-
-
-    def paint_panel(self, x1: int, y1: int, x2: int, y2: int, fill: str | None = None,
-                    glow: str | None = None):
-        """Inset card on the widget surface (Windows 11 'layer')."""
-        from desktop_widgets.ui.drawing import panel_image
-        t = self._theme()
-        photo = panel_image(self.cv, x2 - x1, y2 - y1, R_PANEL, fill or t.btn, t.border, t.bg)
-        return self.cv.create_image(x1, y1, image=photo, anchor="nw")
-
-    def paint_empty(self, kind: str, title: str, hint: str, top: int = HDR_H) -> None:
-        """Empty state: the widget's icon, a short title and a hint."""
-        from PIL import ImageTk
-        from desktop_widgets.ui.drawing import widget_icon
-        t = self._theme()
-        x1, y1, x2, y2 = INSET, top, self.W - INSET, self.H - INSET
-        self.paint_panel(x1, y1, x2, y2)
-        cy = (y1 + y2) // 2
-        compact = y2 - y1 < 110
-        if not compact:
-            photo = ImageTk.PhotoImage(widget_icon(kind, t.txt2, 28), master=self.cv)
-            self.__dict__.setdefault("_empty_refs", []).append(photo)
-            del self._empty_refs[:-2]
-            self.cv.create_image(self.W // 2, cy - 26, image=photo)
-        self.cv.create_text(self.W // 2, cy + (0 if compact else 6) - 6, text=title,
-                            font=TYPE["strong"], fill=t.txt)
-        self.cv.create_text(self.W // 2, cy + (0 if compact else 6) + 13, text=hint,
-                            font=TYPE["caption"], fill=t.txt2,
-                            width=max(60, x2 - x1 - 24), justify="center")
-
-    def _home_block(self) -> dict | None:
-        """The saved data block holding this widget's x/y (its "home")."""
-        return None
+        motion.appear(self.win)
 
     def restore_home(self) -> None:
         """Go back to the saved position and size, fitted to the current screens.
 
         Used when the display layout changes (a monitor reconnects, the
-        resolution settles after sign-in). The saved layout is never
-        overwritten here, so a temporarily small screen cannot lose it."""
+        resolution settles after sign-in). The saved spot is never overwritten
+        here, so a temporarily small screen cannot lose it."""
         blk = self._home_block()
-        if not blk or self._mode:
+        if self._mode:
             return
-        if hasattr(self, "_natural_w"):          # folders, files and stacks size to content
-            self.W, self._full_h = self._natural_w, self._natural_h
-        else:
-            if blk.get("w") and self.MIN_W != self.MAX_W:
-                self.W = max(self.MIN_W, min(self.MAX_W, int(blk["w"])))
-            if blk.get("h") and self.MIN_H != self.MAX_H:
-                self._full_h = max(self.MIN_H, min(self.MAX_H, int(blk["h"])))
-        self.H = HDR_H if self._collapsed else self._full_h
+        self.W, self.H = self._natural_w, self._natural_h
         x, y = int(blk.get("x", self._win_x())), int(blk.get("y", self._win_y()))
         x, y = clamp(x, y, self.W, self.H, area_for(self.win, x, y, self.W, self.H))
         self.win.geometry(f"{self.W}x{self.H}+{x}+{y}")
         self.cv.config(width=self.W, height=self.H)
         self.redraw()
 
-    def fit_work_area(self):
-        """Keep content growth, expansion and display changes above the taskbar."""
+    def _refresh_size(self) -> None:
+        """Take the size the contents need now, and keep neighbours clear of it."""
+        old = self.rect()
+        self.W, self.H = self._natural_w, self._natural_h
+        if (self.W, self.H) == old[2:]:
+            return
+        self.win.geometry(f"{self.W}x{self.H}")
+        self.cv.config(width=self.W, height=self.H)
+        self.fit_work_area()
+        self.mgr.after_resize(self, old)
+
+    def fit_work_area(self) -> None:
+        """Keep content growth and display changes above the taskbar."""
         x, y = self._win_x(), self._win_y()
         area = area_for(self.win, x, y, self.W, self.H)
         left, top, right, bottom = area
-        width = min(self.W, max(1, right-left-20))
-        height = min(self.H, max(1, bottom-top-20))
+        width = min(self.W, max(1, right - left - 2 * MARGIN))
+        height = min(self.H, max(1, bottom - top - 2 * MARGIN))
         nx, ny = clamp(x, y, width, height, area)
         if (width, height, nx, ny) != (self.W, self.H, x, y):
             self.W, self.H = width, height
-            self.win.geometry(f'{width}x{height}+{nx}+{ny}')
+            self.win.geometry(f"{width}x{height}+{nx}+{ny}")
             self.cv.configure(width=width, height=height)
 
-    def tile_range(self, count, cols, cell_h, pad, top=HDR_H):
-        """Scroll rows inside the widget when its contents exceed the work area."""
-        rows = max(1, (self.H - top - pad) // cell_h)
-        total_rows = (count + cols - 1) // cols
-        self._max_row_offset = max(0, total_rows - rows)
-        self._row_offset = min(getattr(self, '_row_offset', 0), self._max_row_offset)
-        if not getattr(self, '_tile_wheel_bound', False):
-            self.cv.bind('<MouseWheel>', self._scroll_tiles)
-            self._tile_wheel_bound = True
-        if self._max_row_offset:
-            self.cv.create_text(self.W//2, self.H-8,
-                                text='Scroll for more', fill=self._theme().txt2,
-                                font=TYPE['caption'])
-        start = self._row_offset * cols
-        return range(start, min(count, start + rows*cols))
+    def _win_x(self) -> int:
+        """Window X from its geometry: winfo_x() can be stale right after a move."""
+        return motion._position(self.win)[0]
 
-    def _scroll_tiles(self, event):
-        if self._collapsed or self._mode or not event.delta:
-            return
-        self._row_offset = max(0, min(self._max_row_offset,
-                                      self._row_offset + (-1 if event.delta > 0 else 1)))
-        self.redraw()
-        return 'break'
+    def _win_y(self) -> int:
+        return motion._position(self.win)[1]
+
+    def rect(self) -> tuple[int, int, int, int]:
+        return (self._win_x(), self._win_y(), self.W, self.H)
+
+    def _save_geometry(self) -> None:
+        blk = self._home_block()
+        blk["x"], blk["y"] = self._win_x(), self._win_y()
+        config.save(self.mgr.data)
 
     def destroy(self) -> None:
         self._hide_prev()
         motion.vanish(self.win)
 
-    # ── Subclass stubs ─────────────────────────────────────
+    # ── Glass ──────────────────────────────────────────────
+
+    def _tone(self, image, t):
+        """Hook: work colour into the glass (a cover's glow, a calm text area)."""
+        return image
+
+    def _glass_image(self):
+        t = self._theme()
+        image = self._tone(glass.surface(self._win_x(), self._win_y(), self.W, self.H, t), t)
+        return glass.finish(image, t)
+
+    def _paint_glass(self) -> None:
+        """The widget's surface for the spot it is at right now."""
+        from PIL import ImageTk
+        key = (self._win_x(), self._win_y(), self.W, self.H, self._theme().bg, glass.version)
+        self._glass_key = key
+        self._glass_photo = ImageTk.PhotoImage(self._glass_image(), master=self.cv)
+        if self.cv.find_withtag("glass"):
+            self.cv.itemconfigure("glass", image=self._glass_photo)
+        else:
+            self.cv.create_image(0, 0, image=self._glass_photo, anchor="nw", tags="glass")
+            self.cv.tag_lower("glass")
+
+    def _moved_or_sized(self, e) -> None:
+        if e.widget is self.win and self._glass_job is None:
+            self._glass_job = self.win.after_idle(self._follow_glass)
+
+    def _follow_glass(self) -> None:
+        """The window moved: show the piece of wallpaper that is behind it now."""
+        self._glass_job = None
+        try:
+            if self._glass_key and self._glass_key[:2] != (self._win_x(), self._win_y()) and glass.active():
+                self._paint_glass()
+        except tk.TclError:
+            pass
+
+    # ── Drawing ────────────────────────────────────────────
+
+    def redraw(self) -> None:
+        self.fit_work_area()
+        self.cv.delete("all")
+        self._spots = []
+        self._paint_glass()
+        self._draw()
+        self._draw_tools()
 
     def _draw(self) -> None:
-        """Override in subclass to draw widget body."""
-        pass
+        """Override: draw the contents on self.cv."""
 
-    def _glow(self) -> str | None:
-        """Colour of the soft corner light; widgets pick their own (or None)."""
-        return self._theme().accent
+    def paint_title(self, text: str, room: int = 0) -> None:
+        """The small name at the top left."""
+        from desktop_widgets.ui.tiles import fit_label
+        room = self.W - 2 * (PAD + 2) - (room or 26 * len(self.TOOLS))
+        self.cv.create_text(PAD + 2, HDR_H // 2 + 2, text=fit_label(self.cv, text, TYPE["header"], room),
+                            font=TYPE["header"], fill=self._theme().txt, anchor="w")
 
-    def _theme(self):
-        """Override to support per-widget theme overrides."""
-        import desktop_widgets.config as config
-        return config.get_theme(self.mgr.data)
+    def _tools_fit(self) -> bool:
+        return True
 
-    def _get_rect(self) -> tuple[int, int, int, int]:
-        """Return current (x, y, w, h)."""
-        return (self._win_x(), self._win_y(), self.W, self.H)
+    def _draw_tools(self) -> None:
+        """Add and More: only there while the pointer is on the widget."""
+        if not self.TOOLS or not self._tools_fit():
+            return
+        t = self._theme()
+        state = "normal" if self._inside else "hidden"
+        for i, (icon, command) in enumerate(reversed(self.TOOLS)):
+            x, y = self.W - PAD - 9 - 28 * i, HDR_H // 2 + 2
+            item = glyph(self.cv, x, y, icon, t.txt, 14, tags="tools")
+            self.cv.itemconfigure(item, state=state)
+            self._spots.insert(0, {"x1": x - 14, "y1": y - 16, "x2": x + 13, "y2": y + 16, "tool": True,
+                                   "click": lambda c=command: getattr(self, c)()})
 
-    def _win_x(self) -> int:
-        """
-        Read window X from the geometry string — avoids DWM shadow offset.
-        winfo_x() on Windows with overrideredirect adds ~8px per save/reload cycle.
-        """
-        try:
-            g = self.win.geometry()  # e.g. "300x200+150+80"
-            return int(g.split("+")[1])
-        except Exception:
-            return self.win.winfo_x()
+    def _more(self) -> None:
+        self._right_click(None)
 
-    def _win_y(self) -> int:
-        """Read window Y from the geometry string — see _win_x."""
-        try:
-            g = self.win.geometry()
-            return int(g.split("+")[2])
-        except Exception:
-            return self.win.winfo_y()
+    def _pointer_inside(self, inside: bool) -> None:
+        if inside != self._inside:
+            self._inside = inside
+            self.cv.itemconfigure("tools", state="normal" if inside else "hidden")
 
-    def _save_geometry(self) -> None:
-        """Override in subclass to persist position."""
-        pass
+    def _pointer_left(self, _e=None) -> None:
+        x, y = self.win.winfo_pointerxy()
+        wx, wy, w, h = self.rect()
+        self._pointer_inside(wx <= x < wx + w and wy <= y < wy + h)
 
-    def _notify_collapse_change(self) -> None:
-        """Called after collapse state changes. Override to persist."""
-        pass
+    def paint_empty(self, icon: str, title: str, hint: str, top: int = 0, command=None) -> None:
+        """Nothing to show yet: an icon, a short title and what to do."""
+        t = self._theme()
+        cx, cy = self.W // 2, (top + self.H) // 2
+        glyph(self.cv, cx, cy - 26, icon, t.txt2, 22)
+        self.cv.create_text(cx, cy + 4, text=title, font=TYPE["strong"], fill=t.txt)
+        self.cv.create_text(cx, cy + 14, text=hint, font=TYPE["caption"], fill=t.txt2, anchor="n",
+                            width=max(60, self.W - 2 * PAD), justify="center")
+        if command:
+            self._spots.append({"x1": 0, "y1": top, "x2": self.W, "y2": self.H, "click": command})
 
-    # ── Collapse ───────────────────────────────────────────
+    # ── Rows of icons (Apps and Files) ─────────────────────
 
-    def toggle_collapse(self) -> None:
-        if getattr(self, "_resizing_motion", False):
-            return                                # still animating the last toggle
-        self._collapsed = not self._collapsed
-        old_h = self.H
-        new_h = HDR_H if self._collapsed else self._full_h
-        # Widgets stacked right below move along with the edge, frame by frame,
-        # instead of jumping once the animation is over.
-        plan = getattr(self.mgr, "collapse_moves", None)
-        moves = plan(self, old_h, new_h) if plan else None
+    def grid_cols(self) -> int:
+        """How many icons fit next to each other."""
+        return max(2, (self.W - 20) // (_th.ICON_SZ + 20))
 
-        def follow(e):
-            for w, x, y0, y1 in moves or ():
-                try:
-                    w.win.geometry(f"+{x}+{round(y0 + (y1 - y0) * e)}")
-                except tk.TclError:
-                    pass
+    @staticmethod
+    def grid_cols_at(width: int) -> int:
+        return max(2, (width - 20) // (_th.ICON_SZ + 20))
 
-        def finish():
-            self._resizing_motion = False
+    @staticmethod
+    def cell_h() -> int:
+        return _th.ICON_SZ + 30
+
+    def grid_h(self, count: int, top: int, most_rows: int = 99) -> int:
+        cols = self.grid_cols_at(self._natural_w)
+        rows = max(1, min(most_rows, -(-count // cols)))
+        return top + rows * self.cell_h() + PAD - 4
+
+    def grid_cells(self, count: int, top: int, offset: int | None = None):
+        """(index, x, y, width, height) of every icon that is visible now."""
+        cols, cell_h = self.grid_cols(), self.cell_h()
+        shown = max(1, (self.H - top - PAD + 4) // cell_h)
+        if offset is None:
+            offset = self._scroll_rows(-(-count // cols), shown, top)
+        left, width = 10, (self.W - 20) / cols
+        for i in range(offset * cols, min(count, (offset + shown) * cols)):
+            x1 = round(left + (i % cols) * width)
+            x2 = round(left + (i % cols + 1) * width)
+            yield i, x1, top + (i // cols - offset) * cell_h, x2 - x1, cell_h
+
+    def _scroll_rows(self, total: int, shown: int, top: int) -> int:
+        """The first visible row; draws a thin position bar when there is more."""
+        self._max_row_offset = most = max(0, total - shown)
+        self._row_offset = min(getattr(self, "_row_offset", 0), most)
+        if not getattr(self, "_wheel_bound", False):
+            self.cv.bind("<MouseWheel>", self._scroll_tiles)
+            self._wheel_bound = True
+        if most:
+            from desktop_widgets.ui.drawing import rounded_rect
+            t = self._theme()
+            y1, y2 = top + 4, self.H - PAD - 6
+            size = max(18, (y2 - y1) * shown / total)
+            y = y1 + (y2 - y1 - size) * self._row_offset / most
+            rounded_rect(self.cv, self.W - 7, y, self.W - 4, y + size, 1, fill=_th.mix(t.bg, t.txt, 0.4))
+        return self._row_offset
+
+    def _scroll_tiles(self, event):
+        if self._mode or not event.delta or not getattr(self, "_max_row_offset", 0):
+            return None
+        offset = max(0, min(self._max_row_offset, self._row_offset + (-1 if event.delta > 0 else 1)))
+        if offset != self._row_offset:
+            self._row_offset = offset
             self.redraw()
-            self._notify_collapse_change()
-            if moves is None:
-                self.mgr.reflow_after_collapse(self)
-            else:
-                follow(1.0)
-                for w, *_ in moves:
-                    w._save_geometry()
-        self._resizing_motion = True
-        if self._collapsed:
-            # Shrink the full drawing down to the header, then draw the header.
-            self._full_h = self.H
-            self.H = HDR_H
-            motion.resize_height(self.win, self.cv, old_h, self.H, done=finish, follow=follow)
-        else:
-            self.H = self._full_h
-            nx, ny = self._win_x(), self._win_y()
-            nx, ny = clamp(nx, ny, self.W, self.H,
-                           area_for(self.win, nx, ny, self.W, HDR_H))
-            self.win.geometry(f"+{nx}+{ny}")
-            # Draw the expanded widget first, then let the window grow over it.
-            self.cv.config(height=self.H)
-            self.redraw()
-            self.win.geometry(f"{self.W}x{old_h}")
-            motion.resize_height(self.win, self.cv, old_h, self.H, done=finish, follow=follow)
+        return "break"
 
-    # ── Edge detection ─────────────────────────────────────
+    # ── Pointer ────────────────────────────────────────────
+
+    def _hit(self, x, y) -> dict | None:
+        return next((s for s in self._spots if s["x1"] <= x <= s["x2"] and s["y1"] <= y <= s["y2"]), None)
 
     def _edge(self, x: int, y: int) -> str:
-        """Returns resize edge only when resize_enabled is True in settings."""
-        if self._collapsed:
-            return ""
-        if not self.mgr.data.get("resize_enabled", True):
-            return ""
-        r = x >= self.W - RSZ;  l = x <= RSZ
-        b = y >= self.H - RSZ;  t_zone = HDR_H <= y <= HDR_H + RSZ
-        if r and b: return "se"
-        if l and b: return "sw"
-        if r and t_zone: return "ne"
-        if l and t_zone: return "nw"
-        if r: return "e"
-        if l: return "w"
-        if b: return "s"
-        return ""
-
-    # ── Input events ───────────────────────────────────────
+        """The edge being pointed at, when dragging it changes the size."""
+        edge = "s" if self.RESIZE_H and y >= self.H - RSZ else ""
+        if self.MIN_UNITS != self.MAX_UNITS:
+            edge += "e" if x >= self.W - RSZ else "w" if x <= RSZ else ""
+        return edge
 
     def _on_cursor(self, e: tk.Event) -> None:
-        edge = self._edge(e.x, e.y)
-        if edge:
-            self.cv.config(cursor=self._CURSORS.get(edge, "arrow"))
-        elif e.y <= HDR_H:
-            self.cv.config(cursor="hand2" if e.x <= HDR_H else "fleur")
-        else:
-            self.cv.config(cursor="arrow")
+        if self._mode:
+            return
+        edge, spot = self._edge(e.x, e.y), self._hit(e.x, e.y)
+        tool = spot and spot.get("tool")
+        self.cv.config(cursor=self._CURSORS[edge] if edge and not tool else "hand2" if spot else "arrow")
+
+    def _on_leave(self, _e=None) -> None:
+        """The pointer left the canvas."""
 
     def _on_press(self, e: tk.Event) -> None:
         self._px, self._py = e.x, e.y
         self._moved = False
-        edge = self._edge(e.x, e.y)
+        spot = self._hit(e.x, e.y)
+        edge = "" if spot and spot.get("tool") else self._edge(e.x, e.y)
         if edge:
-            self._mode = "resize"
-            self._rsz_edge = edge
-            self._rsz_x0 = self._win_x()
-            self._rsz_y0 = self._win_y()
-            self._rsz_w0 = self.W
-            self._rsz_h0 = self.H
-        elif e.y <= HDR_H:
-            # Check collapse button — full left square of the header
-            if e.x <= HDR_H:
-                self._mode = "collapse_click"
-            else:
-                self._mode = "drag"
+            self._mode, self._rsz_edge = "resize", edge
+            self._rsz_from = self.rect()
+        elif spot and "click" in spot:
+            self._mode = "click"
+            self._press_spot = spot
+            return
         else:
-            self._mode = ""
+            self._mode = "" if spot else "drag"
         self._on_press_extra(e)
 
     def _on_press_extra(self, e: tk.Event) -> None:
-        """Hook for subclasses (e.g. GroupWin) to intercept press."""
-        pass
+        """Hook: decide what a press on the contents does."""
 
     def _on_motion(self, e: tk.Event) -> None:
-        dx = e.x - self._px; dy = e.y - self._py
-        if abs(dx) < 2 and abs(dy) < 2: return
+        dx, dy = e.x - self._px, e.y - self._py
+        if not self._moved and abs(dx) < 4 and abs(dy) < 4:
+            return
         self._moved = True
-
+        if self._mode == "click":               # it was a drag after all
+            self._mode = "drag"
         if self._mode == "drag":
-            self.win._motion_glide = None         # grabbed again: stop any glide
-            nx = self._win_x() + dx
-            ny = self._win_y() + dy
-            nx, ny = clamp(nx, ny, self.W, self.H,
+            self.win._motion_glide = None       # grabbed again: stop any glide
+            nx, ny = clamp(self._win_x() + dx, self._win_y() + dy, self.W, self.H,
                            area_for(self.win, e.x_root, e.y_root))
             self.win.geometry(f"+{nx}+{ny}")
             self._show_prev(nx, ny)
-
         elif self._mode == "resize":
             self._do_resize(e)
-
         self._on_motion_extra(e)
 
     def _on_motion_extra(self, e: tk.Event) -> None:
-        pass
+        """Hook for subclasses."""
 
     def _do_resize(self, e: tk.Event) -> None:
-        """Universal resize — works for all widgets."""
-        edge = self._rsz_edge
-        mx = e.x_root; my = e.y_root
-        x0, y0, w0, h0 = (self._rsz_x0, self._rsz_y0,
-                           self._rsz_w0, self._rsz_h0)
-
-        if "e" in edge:
-            nw = max(self.MIN_W, min(self.MAX_W, mx - x0))
-        elif "w" in edge:
-            nw = max(self.MIN_W, min(self.MAX_W, x0 + w0 - mx))
-        else:
-            nw = self.W
-
+        """Steps through whole columns (and rows) while an edge is dragged."""
+        x0, y0, w0, h0 = self._rsz_from
+        blk, edge = self._home_block(), self._rsz_edge
+        width = e.x_root - x0 if "e" in edge else x0 + w0 - e.x_root if "w" in edge else w0
+        height = e.y_root - y0 if "s" in edge else h0
+        blk["units"] = max(self.MIN_UNITS, min(self.MAX_UNITS, _th.units_for(width)))
         if "s" in edge:
-            nh = max(self.MIN_H, min(self.MAX_H, my - y0))
-        elif "n" in edge:
-            nh = max(self.MIN_H, min(self.MAX_H, y0 + h0 - my))
-        else:
-            nh = self.H
-
-        area = area_for(self.win, x0, y0, w0, h0)
-        left, top, right, bottom = area
-        nw = min(nw, max(1, (x0 + w0 - left - 10) if "w" in edge else right - x0 - 10))
-        nh = min(nh, max(1, (y0 + h0 - top - 10) if "n" in edge else bottom - y0 - 10))
-        self.W = nw
-        if not self._collapsed:
-            self.H = nh
-            self._full_h = nh
-
-        self.win.geometry(f"{nw}x{self.H}")
-        self.cv.config(width=nw, height=self.H)
-
-        if "w" in edge:
-            self.win.geometry(f"+{x0 + w0 - nw}+{self._win_y()}")
-        if "n" in edge:
-            self.win.geometry(f"+{self._win_x()}+{y0 + h0 - nh}")
-
-        self._on_resize_extra(nw, nh)
+            self._set_height(height)
+        size = (self._natural_w, self._natural_h)
+        if size == (self.W, self.H):
+            return
+        self.W, self.H = size
+        x = x0 + w0 - self.W if "w" in edge else x0
+        self.win.geometry(f"{self.W}x{self.H}+{x}+{y0}")
+        self.cv.config(width=self.W, height=self.H)
         self.redraw()
 
-    def _on_resize_extra(self, nw: int, nh: int) -> None:
-        """Hook for subclasses that need to update their layout on resize."""
-        pass
+    def _set_height(self, height: int) -> None:
+        """Hook: remember a dragged height (RESIZE_H)."""
 
     def _on_release(self, e: tk.Event) -> None:
         self._hide_prev()
-
-        if self._mode == "collapse_click" and not self._moved:
-            self.toggle_collapse()
-
-        elif self._mode == "drag" and self._moved:
-            nx, ny = self._win_x(), self._win_y()
-            area = area_for(self.win, nx, ny, self.W, self.H)
-            left, top, right, bottom = area
-            sw, sh = right - left, bottom - top
-            # Magnetic snap to other widgets and screen centre
-            others = self._monitor_rects(area)
-            nx, ny = magnetic_snap(nx-left, ny-top, self.W, self.H,
-                                   [(x-left, y-top, w, h) for x,y,w,h in others], sw=sw, sh=sh)
-            nx, ny = clamp(nx+left, ny+top, self.W, self.H, area)
-            # Settle into the snapped spot instead of jumping there
+        if self._mode == "click" and not self._moved:
+            self._mode = ""
+            self._press_spot["click"]()
+            return
+        if self._mode == "drag" and self._moved:
+            area = area_for(self.win, *self.rect())
+            nx, ny = self._snapped(self._win_x(), self._win_y(), area)
+            self._home_block()["x"], self._home_block()["y"] = nx, ny
             motion.glide(self.win, nx, ny, ms=160, done=self._save_geometry)
-
-            # Push all overlapping widgets away — 4 directions, cascading
-            from desktop_widgets.utils import reflow_push_down
-            all_widgets = self.mgr.all_widgets()
-            other_widgets = [w for w in all_widgets if w is not self
-                             and area_for(self.win, *w.rect()) == area]
-            new_positions  = reflow_push_down(nx, ny, self.W, self.H,
-                                              other_widgets, sw, sh, origin=(left, top))
-            for widget, (wx, wy) in new_positions.items():
-                ox, oy, _, _ = widget.rect()
-                if wx != ox or wy != oy:
-                    # Widgets that are in the way slide aside smoothly.
-                    motion.glide(widget.win, wx, wy, ms=240, done=widget._save_geometry)
-
-            self._save_geometry()
-
+            self.mgr.make_room(self, (nx, ny, self.W, self.H))
         elif self._mode == "resize" and self._moved:
-            nx, ny = self._win_x(), self._win_y()
-            nx, ny = clamp(nx, ny, self.W, self.H,
-                           area_for(self.win, nx, ny, self.W, self.H))
-            self.win.geometry(f"+{nx}+{ny}")
-            if "w" in self._rsz_edge:
-                # window moved — update stored position
-                pass
+            self.fit_work_area()
             self._save_geometry()
-
+            self.mgr.after_resize(self, self._rsz_from)
         self._on_release_extra(e)
         self._mode = ""
         self._moved = False
 
     def _on_release_extra(self, e: tk.Event) -> None:
-        pass
+        """Hook for subclasses."""
 
-    # ── Snap preview ───────────────────────────────────────
+    # ── Right-click ────────────────────────────────────────
+
+    def _right_click(self, e) -> None:
+        spot = self._hit(e.x, e.y) if e is not None else None
+        if spot and "right" in spot:
+            spot["right"]()
+        else:
+            self.mgr.widget_menu(self)
+
+    def menu_items(self) -> list:
+        """What this widget offers above Edit widget: [(label, icon, command)]."""
+        return []
+
+    # ── Where a dragged widget lands ───────────────────────
+
+    def _snapped(self, x, y, area):
+        left, top, right, bottom = area
+        others = [(ox - left, oy - top, w, h) for ox, oy, w, h in self._monitor_rects(area)]
+        sx, sy = magnetic_snap(x - left, y - top, self.W, self.H, others, sw=right - left, sh=bottom - top)
+        return clamp(sx + left, sy + top, self.W, self.H, area)
 
     def _monitor_rects(self, area):
-        return [r for r in self.mgr.all_rects(exclude=self)
-                if area_for(self.win, *r) == area]
+        return [r for r in self.mgr.all_rects(exclude=self) if area_for(self.win, *r) == area]
 
     def _show_prev(self, nx: int, ny: int) -> None:
         area = area_for(self.win, nx, ny, self.W, self.H)
+        sx, sy = self._snapped(nx, ny, area)
+        if self._prev is None:
+            self._prev = tk.Toplevel(self.mgr.root)
+            self._prev.overrideredirect(True)
+            self._prev.attributes("-alpha", 0.14)
+            self._prev.configure(bg=self._theme().accent)
+        self._prev.geometry(f"{self.W}x{self.H}+{sx}+{sy}")
+        self._update_guides(sx, sy, area)
+
+    def _update_guides(self, sx: int, sy: int, area) -> None:
+        """Dashed lines along the edges the widget lines up with."""
         left, top, right, bottom = area
-        sw, sh = right-left, bottom-top
-        others = [(x-left, y-top, w, h) for x,y,w,h in self._monitor_rects(area)]
-        sx, sy = magnetic_snap(nx-left, ny-top, self.W, self.H, others, sw=sw, sh=sh)
-        sx, sy = clamp(sx+left, sy+top, self.W, self.H, area)
-
-        # Ghost preview window
-        if self._prev:
-            try: self._prev.geometry(f"{self.W}x{self.H}+{sx}+{sy}")
-            except: pass
-        else:
-            p = tk.Toplevel(self.mgr.root)
-            p.overrideredirect(True)
-            p.attributes("-alpha", 0.14)
-            p.configure(bg=self._theme().accent)
-            p.geometry(f"{self.W}x{self.H}+{sx}+{sy}")
-            self._prev = p
-
-        self._update_guides(sx-left, sy-top, others, sw, sh, left, top)
-
-    def _update_guides(self, sx: int, sy: int,
-                       others: list, sw: int, sh: int, left=0, top=0) -> None:
-        """Draw dashed alignment guide lines when snapped to another widget's edge."""
-        t = self._theme()
-        THRESH = 6
-
-        guides = []
-
-        # Screen centre guides
-        cx_snap = sw // 2 - self.W // 2
-        cy_snap = sh // 2 - self.H // 2
-        if abs(sx - cx_snap) <= THRESH:
-            guides.append(("v", sw // 2))
-        if abs(sy - cy_snap) <= THRESH:
-            guides.append(("h", sh // 2))
-
-        for ox, oy, ow, oh in others:
-            if abs(sx - ox) <= THRESH:
-                guides.append(("v", ox))
-            if abs(sx - (ox + ow - self.W)) <= THRESH:
-                guides.append(("v", ox + ow))
-            if abs(sx - (ox + ow + MARGIN)) <= THRESH:
-                guides.append(("v", ox + ow))
-            if abs(sx + self.W + MARGIN - ox) <= THRESH:
-                guides.append(("v", ox))
-            if abs(sy - oy) <= THRESH:
-                guides.append(("h", oy))
-            if abs(sy - (oy + oh - self.H)) <= THRESH:
-                guides.append(("h", oy + oh))
-            if abs(sy - (oy + oh + MARGIN)) <= THRESH:
-                guides.append(("h", oy + oh))
-            if abs(sy + self.H + MARGIN - oy) <= THRESH:
-                guides.append(("h", oy))
-
+        guides = set()
+        if sx == left + (right - left) // 2 - self.W // 2:
+            guides.add(("v", left + (right - left) // 2))
+        for ox, oy, ow, oh in self._monitor_rects(area):
+            for mine, edge in ((sx, ox), (sx + self.W, ox + ow), (sx, ox + ow + MARGIN), (sx + self.W, ox - MARGIN)):
+                if mine == edge:
+                    guides.add(("v", edge))
+            for mine, edge in ((sy, oy), (sy + self.H, oy + oh), (sy, oy + oh + MARGIN), (sy + self.H, oy - MARGIN)):
+                if mine == edge:
+                    guides.add(("h", edge))
         if not guides:
             self._hide_guides()
             return
-
-        if not hasattr(self, "_guide_win") or self._guide_win is None:
-            from desktop_widgets.theme import CHROMA
-            g = tk.Toplevel(self.mgr.root)
+        width, height = right - left, bottom - top
+        if self._guide_win is None:
+            self._guide_win = g = tk.Toplevel(self.mgr.root)
             g.overrideredirect(True)
             g.attributes("-transparentcolor", CHROMA)
             g.attributes("-alpha", 0.85)
             g.configure(bg=CHROMA)
-            g.geometry(f"{sw}x{sh}+{left}+{top}")
-            g.attributes("-topmost", True)
-            gcv = tk.Canvas(g, bg=CHROMA, highlightthickness=0,
-                            width=sw, height=sh)
-            gcv.pack()
-            self._guide_win = g
-            self._guide_cv  = gcv
-        else:
-            try:
-                self._guide_win.geometry(f"{sw}x{sh}+{left}+{top}")
-                self._guide_cv.config(width=sw, height=sh)
-            except Exception:
-                self._guide_win = None
-                return
-
+            self._guide_cv = tk.Canvas(g, bg=CHROMA, highlightthickness=0)
+            self._guide_cv.pack(fill="both", expand=True)
+        self._guide_win.geometry(f"{width}x{height}+{left}+{top}")
         self._guide_cv.delete("all")
-        seen = set()
-        for kind, pos in guides:
-            if (kind, pos) in seen:
-                continue
-            seen.add((kind, pos))
-            if kind == "v":
-                self._guide_cv.create_line(pos, 0, pos, sh,
-                    fill=t.accent, width=1, dash=(6, 4))
-            else:
-                self._guide_cv.create_line(0, pos, sw, pos,
-                    fill=t.accent, width=1, dash=(6, 4))
+        accent = self._theme().accent
+        for kind, at in guides:
+            line = (at - left, 0, at - left, height) if kind == "v" else (0, at - top, width, at - top)
+            self._guide_cv.create_line(*line, fill=accent, width=1, dash=(6, 4))
 
     def _hide_guides(self) -> None:
-        if hasattr(self, "_guide_win") and self._guide_win:
-            try: self._guide_win.destroy()
-            except: pass
-            self._guide_win = None
-            self._guide_cv  = None
+        if self._guide_win is not None:
+            self._guide_win.destroy()
+            self._guide_win = self._guide_cv = None
 
     def _hide_prev(self) -> None:
-        if self._prev:
-            try: self._prev.destroy()
-            except: pass
+        if self._prev is not None:
+            self._prev.destroy()
             self._prev = None
         self._hide_guides()
-
-
-def find_non_overlapping_release(x, y, w, h, others, sw, sh):
-    from desktop_widgets.utils import find_non_overlapping
-    return find_non_overlapping(x, y, w, h, others, sw, sh)

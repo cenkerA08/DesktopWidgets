@@ -1,0 +1,276 @@
+"""previews.py — Small pictures of every widget type, for Add widget.
+
+They are drawn with your own apps, games and theme by the same code as the
+widgets where that is possible, so what you pick is what you get.
+"""
+from __future__ import annotations
+
+
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+from desktop_widgets import theme as th
+from desktop_widgets.ui import app_cards
+from desktop_widgets.ui.tiles import _rgb, icon_image
+
+K = 2                           # drawn this much larger, for crisp edges
+_SAMPLES = ("Browser", "Music", "Photos", "Mail", "Chat", "Games", "Videos", "Maps", "Code", "Files")
+
+
+class Stage:
+    """A piece of plain desktop to draw a widget on, in widget pixels."""
+
+    def __init__(self, w, h, t):
+        self.t, self.light = t, th.is_light(t)
+        self.im = Image.new("RGBA", (round(w * K), round(h * K)), "#d5dde9" if self.light else "#2c3a55")
+        self.w, self.h = w, h
+
+    def rect(self, x, y, w, h, r, fill):
+        """A rounded shape; fill may be see-through (RGBA)."""
+        if isinstance(fill, str):
+            fill = _rgb(fill) + (255,)
+        size = (max(1, round(w * K)), max(1, round(h * K)))
+        mask = Image.new("L", (size[0] * 2, size[1] * 2))
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height - 1), radius=r * K * 2, fill=fill[3])
+        layer = Image.new("RGBA", size, fill[:3] + (0,))
+        layer.putalpha(mask.reduce(2))
+        self.paste(layer, x, y)
+
+    def paste(self, image, x, y):
+        self.im.alpha_composite(image, (max(0, round(x * K)), max(0, round(y * K))))
+
+    def panel(self, w, h):
+        """The widget itself, in the middle. Returns its top left corner."""
+        x, y = round((self.w - w) / 2), round((self.h - h) / 2)
+        shade = Image.new("L", self.im.size)
+        ImageDraw.Draw(shade).rounded_rectangle([v * K for v in (x, y + 5, x + w, y + h + 5)], radius=20 * K, fill=90)
+        self.im.paste((0, 0, 0, 255), (0, 0), shade.filter(ImageFilter.GaussianBlur(10 * K)))
+        self.rect(x, y, w, h, 20, self.t.bg)
+        return x, y
+
+    def text(self, x, y, value, size, color=None, semi=False, anchor="lm", room=0):
+        from desktop_widgets.widgets.media_widget import _best_font, _truncate
+        font = _best_font(value, th.PIL_SEMI if semi else th.PIL_FONT, round(size * K))
+        if room:
+            value = _truncate(value, font, round(room * K))
+        ImageDraw.Draw(self.im).text((x * K, y * K), value, fill=color or self.t.txt, font=font, anchor=anchor)
+        return font.getlength(value) / K
+
+    def app(self, app, cx, cy, size):
+        n = round(size * K)
+        self.paste(icon_image(app, 96, self.t.accent).resize((n, n), Image.Resampling.LANCZOS),
+                   cx - size / 2, cy - size / 2)
+
+    def icons(self, x, y, w, apps, cols, labels=True):
+        cell = (w - 20) / cols
+        for i, app in enumerate(apps):
+            cx, cy = x + 10 + cell * (i % cols + 0.5), y + 76 * (i // cols) + 23
+            self.app(app, cx, cy, 46)
+            if labels:
+                self.text(cx, cy + 35, app["name"], 10.5, self.t.txt3, anchor="mm", room=cell - 6)
+
+
+def sample_apps(data: dict) -> list[dict]:
+    """Your own most used apps, filled up with made-up ones."""
+    usage = data.get("usage", {})
+    apps = {a["path"]: a for g in data.get("groups", []) for a in g["apps"]}
+    own = sorted(apps.values(), key=lambda a: -usage.get(a["path"], {}).get("count", 0))[:10]
+    return own + [{"name": n, "path": ""} for n in _SAMPLES[:10 - len(own)]]
+
+
+def draw(kind: str, look: str, data: dict, t, w: int, h: int) -> Image.Image:
+    """The preview at K times w x h."""
+    painter, scale = _PAINTERS[kind, look]
+    stage = Stage(w / scale, h / scale, t)
+    painter(stage, data)
+    return stage.im.convert("RGB").resize((w * K, h * K), Image.Resampling.LANCZOS)
+
+
+# ── Apps ───────────────────────────────────────────────────
+
+def _dock(s, data):
+    apps = sample_apps(data)[:6]
+    x, y = s.panel(6 * 58 + 24, 74)
+    for i, app in enumerate(apps):
+        big = 58 if i == 2 else 46
+        cx = x + 12 + 58 * (i + 0.5)
+        s.app(app, cx, y + 60 - big / 2, big)
+        if i in (0, 2, 3):
+            s.rect(cx - 2, y + 64, 4, 4, 2, s.t.txt3)
+
+
+def _icons(s, data):
+    x, y = s.panel(360, 206)
+    s.text(x + 16, y + 23, "Apps", 13, semi=True)
+    s.icons(x, y + 44, 360, sample_apps(data), 5)
+
+
+def _tiles(s, data):
+    apps = sample_apps(data)[:7]
+    pitch = app_cards.pitch(360, 4)
+    _cols, rows, slots = app_cards.bento(len(apps), 4, hug=False)
+    x, y = s.panel(360, round(rows * pitch) - app_cards.GAP + 2 * th.PAD)
+    for app, slot in zip(apps, slots):
+        bx, by, bw, bh = app_cards.slot_box(slot, x + th.PAD, y + th.PAD, pitch)
+        face = app_cards.Card(app, s.t, bw, bh, slot.kind, False).frame()
+        s.paste(face.resize((bw * K, bh * K), Image.Resampling.LANCZOS), bx, by)
+        if slot.kind == "big":
+            s.text(bx + 14, by + bh - 24, app["name"], 17, semi=True, room=bw - 28)
+        elif slot.kind == "wide":
+            s.text(bx + 70, by + bh / 2, app["name"], 13, semi=True, room=bw - 78)
+
+
+def _tabs(s, data):
+    x, y = s.panel(360, 212)
+    names = []
+    for group in data.get("groups", []):
+        if len(group["apps"]) >= 3 and len(group["name"]) < 14:
+            names.append(group["name"])
+    left = x + 12
+    for i, name in enumerate((names + ["Work", "Games", "Create"])[:4]):
+        width = s.text(0, -40, name, 13, semi=True) + 22
+        if left + width > x + 350:
+            break
+        if i == 0:
+            s.rect(left, y + 12, width, 28, 14, s.t.txt)
+        s.text(left + 11, y + 26, name, 13, s.t.bg if i == 0 else s.t.txt2, True)
+        left += width + 2
+    s.icons(x, y + 50, 360, sample_apps(data)[::-1], 5)
+
+
+# ── Media, Steam, System ───────────────────────────────────
+
+def _sunset() -> Image.Image:
+    top, low = Image.new("RGB", (300, 300), "#4a2a63"), Image.new("RGB", (300, 300), "#ee8a5c")
+    art = Image.composite(low, top, Image.linear_gradient("L").resize((300, 300)))
+    d = ImageDraw.Draw(art)
+    d.ellipse((95, 100, 205, 210), fill="#ffd591")
+    d.polygon([(0, 215), (90, 185), (190, 220), (300, 180), (300, 300), (0, 300)], fill="#8c4a4f")
+    d.polygon([(0, 255), (120, 225), (300, 262), (300, 300), (0, 300)], fill="#4c2436")
+    return art
+
+
+def _media(look):
+    def paint(s, _data):
+        from desktop_widgets.widgets import media_widget as mw
+        geo, w = mw.geometry(look), mw.W_FIXED
+        x, y = s.panel(w, geo.height)
+        track = mw._Track()
+        track.title, track.artist, track.art_img = "Midnight Coastline", "Harbour Lights", _sunset()
+        accent = mw._song_accent(track.art_img, s.t)
+        body = mw._body(Image.new("RGB", (w, geo.height), s.t.bg), geo, track, s.t, mw._text_layer(geo, track, s.t))
+        body = body.resize((w * K, geo.height * K), Image.Resampling.LANCZOS)
+        mask = Image.new("L", body.size)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, body.width - 1, body.height - 1), radius=20 * K, fill=255)
+        body.putalpha(mask)
+        s.paste(body, x, y)
+        ax, ay, size = geo.art
+        if geo.vinyl_out:
+            for part in mw._vinyl_sprite(track, True, size - 6):
+                s.paste(part.convert("RGBA").resize(((size - 6) * K,) * 2, Image.Resampling.LANCZOS),
+                        x + ax + geo.vinyl_out, y + ay + 3)
+        s.paste(mw._art_sprite(track, s.t, True, K, geo), x + ax - mw.ART_PAD, y + ay - mw.ART_PAD)
+        x1, y1, x2, y2 = geo.progress
+        s.rect(x + x1, y + y1, x2 - x1, y2 - y1, 2, _rgb(s.t.txt) + (55,))
+        s.rect(x + x1, y + y1, (x2 - x1) * 0.42, y2 - y1, 2, accent)
+        buttons = mw._render_controls(geo, s.t, True, 1.0, {}, {}, K, accent)
+        s.paste(buttons, x + geo.strip[0], y + geo.strip[1])
+    return paint
+
+
+def _steam(look):
+    def paint(s, _data):
+        from desktop_widgets.services import steam
+        from desktop_widgets.widgets import steam_widget as sw
+        inner = sw.W_FIXED - 2 * sw.SIDE
+        rows = {"banner": 0, "recent": 1, "library": 3}[look]
+        height = sw.HERO_H + 2 * sw.SIDE + rows * (sw.LIB_H + sw.GAP) + (2 if rows else 0)
+        x, y = s.panel(sw.W_FIXED, height)
+        try:
+            games = steam.games()
+            games = steam.recently_played(games, 5) or games[:5]
+            games += [g for g in steam.games() if g not in games]
+        except Exception:
+            games = []
+        if games:
+            hero = sw.hero_image(games[0], inner, sw.HERO_H, s.t)
+            s.paste(hero.resize((inner * K, sw.HERO_H * K), Image.Resampling.LANCZOS), x + sw.SIDE, y + sw.SIDE)
+        else:
+            s.rect(x + sw.SIDE, y + sw.SIDE, inner, sw.HERO_H, 12, "#31506f")
+        for i in range(rows * sw.LIB_COLS):
+            cx = x + sw.SIDE + i % sw.LIB_COLS * (sw.LIB_W + sw.GAP)
+            cy = y + sw.SIDE + sw.HERO_H + sw.GAP + 2 + i // sw.LIB_COLS * (sw.LIB_H + sw.GAP)
+            if i + 1 < len(games):
+                art = sw.cover_art(games[i + 1], sw.LIB_W, sw.LIB_H, s.t)
+                art = ImageOps.fit(art.convert("RGB"), (sw.LIB_W * K, sw.LIB_H * K), Image.Resampling.LANCZOS)
+                mask = Image.new("L", art.size)
+                ImageDraw.Draw(mask).rounded_rectangle((0, 0, art.width - 1, art.height - 1), radius=9 * K, fill=255)
+                art.putalpha(mask)
+                s.paste(art, cx, cy)
+            else:
+                s.rect(cx, cy, sw.LIB_W, sw.LIB_H, 9, th.mix(s.t.bg, ("#4cc2ff", "#a78bfa", "#ff8a65", "#4ade80")[i % 4], 0.45))
+    return paint
+
+
+def _rings(s, _data):
+    from desktop_widgets.widgets import statsplus_widget as st
+    x, y = s.panel(360, 124)
+    values = zip(("CPU", "Memory", "GPU"), (0.23, 0.61, 0.47), st.RING_COLORS[s.light])
+    rings = st._render_rings(360 - 2 * th.PAD, 104, list(values), s.t)
+    s.paste(rings.resize((rings.width * K, rings.height * K), Image.Resampling.LANCZOS), x + th.PAD, y + 10)
+
+
+def _graphs(s, _data):
+    from desktop_widgets.widgets import statsplus_widget as st
+    wave = [0.2, 0.24, 0.22, 0.35, 0.3, 0.42, 0.38, 0.55, 0.46, 0.5, 0.36, 0.4, 0.3, 0.34, 0.28, 0.23]
+    def item(label, disp, frac, sub=None):
+        return {"label": label, "disp": disp, "sub": sub, "frac": frac, "color": st._metric_color(frac, s.t),
+                "history": wave, "kind": "bar"}
+    h = st.HERO_H + st.CARD_H + st.GAP
+    x, y = s.panel(360, h + 2 * th.PAD)
+    image = st._render_stats(360 - 2 * th.PAD, h, item("CPU", "23%", 0.23),
+                             [item("Memory", "61%", 0.61), item("GPU", "47%", 0.47)], s.t)
+    s.paste(image.resize((image.width * K, image.height * K), Image.Resampling.LANCZOS), x + th.PAD, y + th.PAD)
+
+
+# ── Notes, Files ───────────────────────────────────────────
+
+def _note(width, height, lines):
+    def paint(s, _data):
+        x, y = s.panel(width, height)
+        s.text(x + 16, y + 23, "Notes", 13, semi=True)
+        for i, line in enumerate(lines):
+            s.text(x + 16, y + 54 + i * 21, line, 13, s.t.txt3)
+    return paint
+
+
+def _files(name, entries):
+    def paint(s, _data):
+        x, y = s.panel(360, 206)
+        s.text(x + 16, y + 23, name, 13, semi=True)
+        color = {"folder": "#f2c14e", "picture": "#5aa9e6", "document": "#8a94a6", "music": "#d977a8", "play": "#7b6ee6"}
+        cell = 340 / 5
+        for i, (label, icon) in enumerate(entries):
+            cx, cy = x + 10 + cell * (i % 5 + 0.5), y + 67 + 76 * (i // 5)
+            s.rect(cx - 22, cy - 22, 44, 44, 11, th.mix(s.t.bg, color[icon], 0.85))
+            from desktop_widgets.widgets.media_widget import _icon_font
+            ImageDraw.Draw(s.im).text((cx * K, cy * K), th.ICON[icon], fill="#ffffff", font=_icon_font(20 * K), anchor="mm")
+            s.text(cx, cy + 35, label, 10.5, s.t.txt3, anchor="mm", room=cell - 6)
+    return paint
+
+
+_PAINTERS = {
+    ("apps", "dock"): (_dock, .68), ("apps", "icons"): (_icons, .7),
+    ("apps", "tiles"): (_tiles, .56), ("apps", "tabs"): (_tabs, .7),
+    ("media", "player"): (_media("player"), .6), ("media", "compact"): (_media("compact"), .72),
+    ("steam", "recent"): (_steam("recent"), .5), ("steam", "library"): (_steam("library"), .29),
+    ("steam", "banner"): (_steam("banner"), .68),
+    ("system", "rings"): (_rings, .72), ("system", "graphs"): (_graphs, .56),
+    ("notes", "small"): (_note(174, 174, ("Finish the dock", "Call the garage", "Game night", "Friday, 8 pm")), .72),
+    ("notes", "large"): (_note(360, 206, ("Weekend", "– clean up the desktop", "– call the garage about Tuesday",
+                                          "– game night on Friday, 8 pm", "– book the train")), .72),
+    ("files", "folder"): (_files("Downloads", [
+        ("Holiday", "folder"), ("beach.jpg", "picture"), ("invoice.pdf", "document"), ("setup.zip", "folder"),
+        ("song.mp3", "music"), ("clip.mp4", "play"), ("notes.txt", "document"), ("map.png", "picture")]), .7),
+    ("files", "shortcuts"): (_files("Files", [
+        ("Budget", "document"), ("Schedule", "document"), ("House plan", "picture"), ("Playlist", "music")]), .7),
+}

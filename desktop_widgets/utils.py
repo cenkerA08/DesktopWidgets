@@ -8,7 +8,7 @@ import os, sys, subprocess, ctypes, ctypes.wintypes, math, tempfile
 import xml.etree.ElementTree as ET
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from desktop_widgets.theme import Theme, CHROMA, SNAP, MARGIN
+from desktop_widgets.theme import Theme, CHROMA, MARGIN
 
 try:
     from PIL import Image, ImageTk, ImageDraw
@@ -245,16 +245,6 @@ def create_desktop_shortcut(target_path: str, name: str) -> bool:
         return False
 
 # ── Snapping ───────────────────────────────────────────────
-def snap_to_grid(v: int) -> int:
-    return round(v / SNAP) * SNAP
-
-def clamp_to_screen(x: int, y: int, w: int, h: int,
-                    sw: int, sh: int) -> tuple[int, int]:
-    """Keep widget fully within screen with MARGIN gap."""
-    x = max(MARGIN, min(x, sw - w - MARGIN))
-    y = max(MARGIN, min(y, sh - h - MARGIN))
-    return x, y
-
 def magnetic_snap(x: int, y: int, w: int, h: int,
                   others: list[tuple[int,int,int,int]],
                   threshold: int = 16,
@@ -267,10 +257,8 @@ def magnetic_snap(x: int, y: int, w: int, h: int,
       2. Edge alignment      — share a left/right/top/bottom edge
       3. Centre alignment    — centres line up
       4. Screen centre snap  — widget centre aligns to screen centre
-      5. Grid snap           — fall back to nearest grid point
     """
-    sx = snap_to_grid(x)
-    sy = snap_to_grid(y)
+    sx, sy = x, y
 
     best_dx = threshold + 1
     best_dy = threshold + 1
@@ -309,107 +297,8 @@ def magnetic_snap(x: int, y: int, w: int, h: int,
         if dy < best_dy:
             best_dy = dy; sy = cy_snap
 
-    return (sx if best_dx <= threshold else snap_to_grid(x),
-            sy if best_dy <= threshold else snap_to_grid(y))
-
-def find_non_overlapping(x: int, y: int, w: int, h: int,
-                         others: list[tuple[int,int,int,int]],
-                         sw: int, sh: int) -> tuple[int, int]:
-    """
-    After a drag-drop, keep the dragged widget where the user placed it
-    and push any overlapping widgets downward instead. Widgets are clamped
-    so nothing goes off the bottom of the screen — if there's not enough
-    room, compress gaps to minimum MARGIN spacing.
-    """
-    x, y = clamp_to_screen(x, y, w, h, sw, sh)
-    return x, y
-
-
-def reflow_push_down(dropped_x, dropped_y, dropped_w, dropped_h,
-                     all_widgets, sw, sh, origin=(0, 0)):
-    """
-    After a widget is dropped, push all overlapping widgets away.
-    Cascades in the same direction — so pushing widget B down will also
-    push widget C down if B lands on C. No direction changes mid-cascade.
-    Returns a dict of {widget: (new_x, new_y)}.
-    """
-    MARGIN = 10
-    left, top = origin
-
-    # Start with current positions
-    positions = {}
-    for widget in all_widgets:
-        rx, ry, rw, rh = widget.rect()
-        positions[widget] = [rx, ry, rw, rh]
-
-    def _overlaps(ax, ay, aw, ah, bx, by, bw, bh):
-        return (ax < bx + bw + MARGIN and ax + aw + MARGIN > bx and
-                ay < by + bh + MARGIN and ay + ah + MARGIN > by)
-
-    def _push_dir(ax, ay, aw, ah, bx, by, bw, bh):
-        """Return ('h'|'v', sign) direction to push b away from a."""
-        acx = ax + aw // 2; acy = ay + ah // 2
-        bcx = bx + bw // 2; bcy = by + bh // 2
-        dx = bcx - acx;     dy  = bcy - acy
-        ndx = dx / max(aw, bw, 1)
-        ndy = dy / max(ah, bh, 1)
-        if abs(ndx) >= abs(ndy):
-            return 'h', (1 if dx >= 0 else -1)
-        else:
-            return 'v', (1 if dy >= 0 else -1)
-
-    # Phase 1 — push all direct overlaps with the dropped widget,
-    #           record the direction each widget was pushed
-    push_dirs = {}   # widget -> ('h'|'v', sign)
-    for widget, pos in positions.items():
-        bx, by, bw, bh = pos
-        if _overlaps(dropped_x, dropped_y, dropped_w, dropped_h, bx, by, bw, bh):
-            axis, sign = _push_dir(dropped_x, dropped_y, dropped_w, dropped_h,
-                                   bx, by, bw, bh)
-            if axis == 'h':
-                pos[0] = (dropped_x + dropped_w + MARGIN) if sign > 0 \
-                         else (dropped_x - bw - MARGIN)
-            else:
-                pos[1] = (dropped_y + dropped_h + MARGIN) if sign > 0 \
-                         else (dropped_y - bh - MARGIN)
-            push_dirs[widget] = (axis, sign)
-
-    # Phase 2 — cascade: if a pushed widget now overlaps another,
-    #           push that other in the SAME direction
-    changed = True
-    passes = 0
-    while changed and passes < max(1, len(positions) * 2):
-        passes += 1
-        changed = False
-        for widget, (axis, sign) in list(push_dirs.items()):
-            ax, ay, aw, ah = positions[widget]
-            for other, opos in positions.items():
-                if other is widget: continue
-                bx, by, bw, bh = opos
-                if not _overlaps(ax, ay, aw, ah, bx, by, bw, bh):
-                    continue
-                # Push other in same direction as widget was pushed
-                if axis == 'h':
-                    new_bx = (ax + aw + MARGIN) if sign > 0 else (ax - bw - MARGIN)
-                    if new_bx != bx:
-                        opos[0] = new_bx
-                        push_dirs[other] = (axis, sign)
-                        changed = True
-                else:
-                    new_by = (ay + ah + MARGIN) if sign > 0 else (ay - bh - MARGIN)
-                    if new_by != by:
-                        opos[1] = new_by
-                        push_dirs[other] = (axis, sign)
-                        changed = True
-
-    # Clamp everything to screen
-    for widget, pos in positions.items():
-        bx, by, bw, bh = pos
-        if widget in push_dirs:
-            pos[0] = max(left + MARGIN, min(bx, left + sw - bw - MARGIN))
-            pos[1] = max(top + MARGIN, min(by, top + sh - bh - MARGIN))
-
-    return {w: (p[0], p[1]) for w, p in positions.items()}
+    return (sx if best_dx <= threshold else x,
+            sy if best_dy <= threshold else y)
 
 # ── String util ────────────────────────────────────────────
 def clip(s: str, n: int) -> str:
@@ -936,7 +825,7 @@ def remove_task() -> bool:
 def _make_dialog(parent: tk.Misc, t, dw: int, dh: int) -> tk.Toplevel:
     """A centred, borderless, topmost Windows 11 dialog: rounded surface with a
     hairline border. Returns (dialog, content frame, footer frame)."""
-    from desktop_widgets.theme import CHROMA
+    from desktop_widgets.theme import CHROMA, R_WIN
     from desktop_widgets.ui.drawing import rounded_rect
     dlg = tk.Toplevel(parent)
     dlg.title("")
@@ -950,9 +839,9 @@ def _make_dialog(parent: tk.Misc, t, dw: int, dh: int) -> tk.Toplevel:
     cv = tk.Canvas(dlg, width=dw, height=dh, bg=CHROMA, highlightthickness=0)
     cv.pack(fill="both", expand=True)
     footer_h = 72
-    rounded_rect(cv, 0, 0, dw, dh, 8, fill=t.bg, outline=t.border, hard=True)
+    rounded_rect(cv, 0, 0, dw, dh, R_WIN, fill=t.bg, outline=t.border, hard=True)
     # The footer is a slightly different layer, like the Windows 11 ContentDialog.
-    rounded_rect(cv, 1, dh - footer_h, dw - 1, dh - 1, 7, fill=t.btn, corners='bottom')
+    rounded_rect(cv, 1, dh - footer_h, dw - 1, dh - 1, R_WIN - 1, fill=t.btn, corners='bottom')
     cv.create_line(1, dh - footer_h, dw - 1, dh - footer_h, fill=t.border)
     inner = tk.Frame(cv, bg=t.bg)
     cv.create_window(8, 8, window=inner, anchor="nw", width=dw - 16, height=dh - footer_h - 9)

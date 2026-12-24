@@ -1,17 +1,17 @@
 """
-statsplus_widget.py — Stats+ widget.
-Each tile is rendered offscreen with PIL at 2x then downscaled — crisp arcs, no pixelation.
-Width fixed by column count. Only collapses, no resize.
+statsplus_widget.py — The System widget.
+
+Rings: processor, memory and graphics card at a glance. Graphs: one metric
+large with its history, and the others you picked in small cards below it.
+Drawn with PIL at 3x and scaled down, so arcs and lines are crisp.
 """
 from __future__ import annotations
-import subprocess, threading, time, math
+import os, subprocess, threading, time
 from collections import deque
 from typing import TYPE_CHECKING
 
-import tkinter as tk
-from desktop_widgets.theme import HDR_H, INSET, R_TILE, R_PANEL
+from desktop_widgets.theme import PAD, is_light, mix
 from desktop_widgets.widgets.base_widget import BaseWidget
-import desktop_widgets.config as config
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
@@ -23,45 +23,34 @@ except ImportError:
     PSUTIL_OK = False
 
 try:
-    from PIL import Image, ImageTk, ImageDraw, ImageFont, ImageFilter
+    from PIL import Image, ImageTk, ImageDraw, ImageFont
     PIL_OK = True
 except ImportError:
     PIL_OK = False
 
 
 ALL_METRICS = [
-    ("cpu_pct",   "CPU",       "%",    100),
-    ("cpu_temp",  "CPU Temp",  "°C",   110),
-    ("ram_pct",   "RAM",       "%",    100),
-    ("ram_used",  "RAM Used",  "GB",   None),
-    ("gpu_pct",   "GPU",       "%",    100),
-    ("gpu_temp",  "GPU Temp",  "°C",   110),
-    ("disk_r",    "Disk R",    "MB/s", None),
-    ("disk_w",    "Disk W",    "MB/s", None),
-    ("net_up",    "Net Up",    "MB/s", None),
-    ("net_down",  "Net Down",  "MB/s", None),
-    ("uptime",    "Uptime",    "",     None),
+    ("cpu_pct",   "CPU",          "%",    100),
+    ("cpu_temp",  "CPU temp",     "°C",   110),
+    ("ram_pct",   "Memory",       "%",    100),
+    ("ram_used",  "Memory used",  "GB",   None),
+    ("gpu_pct",   "GPU",          "%",    100),
+    ("gpu_temp",  "GPU temp",     "°C",   110),
+    ("disk_r",    "Disk read",    "MB/s", None),
+    ("disk_w",    "Disk write",   "MB/s", None),
+    ("net_up",    "Upload",       "MB/s", None),
+    ("net_down",  "Download",     "MB/s", None),
+    ("uptime",    "Uptime",       "",     None),
 ]
 DEFAULT_METRICS = ["cpu_pct", "cpu_temp", "ram_pct", "gpu_pct", "gpu_temp"]
 
-TILE_H   = 124
-GAP      = 8       # space between tiles
-MIN_COLS = 1
-MAX_COLS = 4
-DEF_COLS = 2
+GAP      = 8       # space between cards
 SCALE    = 3      # render at 3x, downscale for antialiasing
 
 
 def _hex(c: str) -> tuple:
     c = c.lstrip("#")
     return tuple(int(c[i:i+2], 16) for i in (0, 2, 4))
-
-
-def _lerp_color(a: str, b: str, t: float) -> str:
-    t = max(0.0, min(1.0, t))
-    ar, ag, ab = _hex(a); br, bg, bb = _hex(b)
-    return "#{:02x}{:02x}{:02x}".format(
-        int(ar+(br-ar)*t), int(ag+(bg-ag)*t), int(ab+(bb-ab)*t))
 
 
 def _metric_color(pct: float, t) -> str:
@@ -116,69 +105,86 @@ def _area_chart(img, d, box, values, color, base_bg, S, line_w=2, dot=True):
         d.ellipse((x - r, y - r, x + r, y + r), fill=_hex_rgba(color))
 
 
-def _render_stats(w, h, hero, cards, cols, card_w, t, corner_r):
-    """Whole widget body as one antialiased image, like the media widget."""
-    from desktop_widgets.ui.drawing import key_out
-    from desktop_widgets.theme import PIL_FONT, PIL_SEMI, mix
+def _render_stats(w, h, hero, cards, t):
+    """The Graphs type as one antialiased, see-through image (w x h, no margins)."""
+    from desktop_widgets.theme import PIL_FONT, PIL_SEMI
     S = SCALE
-    # Continue the card underneath (same geometry as BaseWidget's card) so the
-    # side and bottom borders stay visible; outside it is keyed transparent.
-    img = Image.new("RGBA", (w * S, h * S), _hex_rgba(t.border, 0))
+    img = Image.new("RGBA", (w * S, h * S), _hex_rgba(t.txt, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((0, -HDR_H * S, w * S - 1, h * S - 1),
-                        radius=max(0, corner_r) * S, fill=_hex_rgba(t.bg),
-                        outline=_hex_rgba(t.border), width=S)
+    card_w = (w - GAP) // 2
+    fill = (255, 255, 255, 150) if is_light(t) else (255, 255, 255, 20)
 
     def text(x, y, value, size, color, semibold=False, anchor="lt"):
         d.text((int(x * S), int(y * S)), value, fill=color,
                font=_font(PIL_SEMI if semibold else PIL_FONT, size * S), anchor=anchor)
 
     def panel(x1, y1, x2, y2):
-        d.rounded_rectangle((x1 * S, y1 * S, x2 * S - 1, y2 * S - 1), radius=R_PANEL * S,
-                            fill=_hex_rgba(t.btn), outline=_hex_rgba(t.border), width=S)
+        d.rounded_rectangle((x1 * S, y1 * S, x2 * S - 1, y2 * S - 1), radius=12 * S, fill=fill)
 
-    track = mix(t.btn, t.txt, 0.12)
-
-    # ── Hero ──
+    base = mix(t.bg, "#ffffff", fill[3] / 255)
+    track, line = mix(base, t.txt, 0.16), _hex_rgba(t.txt, 24)
+    top = 0
     if hero:
-        x1, y1, x2, y2 = INSET, 0, w - INSET, HERO_H
-        panel(x1, y1, x2, y2)
-        text(x1 + 16, y1 + 14, hero["label"], 9, _hex_rgba(t.txt2))
-        text(x1 + 15, y1 + 30, hero["disp"], 26, _hex_rgba(t.txt), semibold=True)
+        panel(0, 0, w, HERO_H)
+        text(14, 14, hero["label"], 11, t.txt2)
+        text(13, 31, hero["disp"], 26, t.txt, semibold=True)
         if hero["sub"]:
-            text(x2 - 16, y1 + 15, hero["sub"], 9, _hex_rgba(t.txt2), anchor="rt")
-        chart = ((x1 + 16) * S, (y1 + 72) * S, (x2 - 18) * S, (y2 - 14) * S)
-        for k in (0.0, 0.5, 1.0):   # faint guide lines
+            text(w - 14, 15, hero["sub"], 11, t.txt2, anchor="rt")
+        chart = (14 * S, 74 * S, (w - 18) * S, (HERO_H - 14) * S)
+        guide = Image.new("RGBA", img.size, _hex_rgba(t.txt, 0))
+        for k in (0.0, 0.5, 1.0):
             gy = chart[1] + (chart[3] - chart[1]) * k
-            d.line(((x1 + 16) * S, gy, (x2 - 16) * S, gy), fill=_hex_rgba(t.border), width=S)
-        _area_chart(img, d, chart, hero["history"], hero["color"], t.btn, S, line_w=2)
-        top = y2 + GAP
-    else:
-        top = 0
-
-    # ── Cards ──
+            ImageDraw.Draw(guide).line((14 * S, gy, (w - 14) * S, gy), fill=line, width=S)
+        img.alpha_composite(guide)
+        _area_chart(img, d, chart, hero["history"], hero["color"], base, S, line_w=2)
+        top = HERO_H + GAP
     for i, c in enumerate(cards):
-        col, row = i % cols, i // cols
-        cx1 = INSET + col * (card_w + GAP)
-        cy1 = top + row * (CARD_H + GAP)
-        cx2, cy2 = cx1 + card_w, cy1 + CARD_H
-        panel(cx1, cy1, cx2, cy2)
-        text(cx1 + 12, cy1 + 11, c["label"], 9, _hex_rgba(t.txt2))
-        text(cx1 + 12, cy1 + 27, c["disp"], 16, _hex_rgba(t.txt), semibold=True)
-        if c["sub"] and card_w >= 120:
-            text(cx2 - 12, cy1 + 12, c["sub"], 8, _hex_rgba(t.txt2), anchor="rt")
+        wide = i == len(cards) - 1 and i % 2 == 0           # an odd one out gets the whole row
+        x1 = (i % 2) * (w - card_w)
+        y1 = top + i // 2 * (CARD_H + GAP)
+        x2, y2 = w if wide or i % 2 else card_w, y1 + CARD_H
+        panel(x1, y1, x2, y2)
+        text(x1 + 12, y1 + 11, c["label"], 11, t.txt2)
+        text(x1 + 12, y1 + 28, c["disp"], 16, t.txt, semibold=True)
+        if c["sub"]:
+            text(x2 - 12, y1 + 12, c["sub"], 10, t.txt2, anchor="rt")
         if c["kind"] == "bar":
-            bx1, bx2, by = cx1 + 12, cx2 - 12, cy2 - 15
-            d.rounded_rectangle((bx1 * S, by * S, bx2 * S, (by + 4) * S), radius=2 * S, fill=_hex_rgba(track))
+            bx1, bx2, by = x1 + 12, x2 - 12, y2 - 16
+            d.rounded_rectangle((bx1 * S, by * S, bx2 * S, (by + 5) * S), radius=2.5 * S, fill=track)
             fill_x = bx1 + (bx2 - bx1) * max(0.0, min(1.0, c["frac"]))
-            if fill_x - bx1 >= 4:
-                d.rounded_rectangle((bx1 * S, by * S, fill_x * S, (by + 4) * S), radius=2 * S,
-                                    fill=_hex_rgba(c["color"]))
+            if fill_x - bx1 >= 5:
+                d.rounded_rectangle((bx1 * S, by * S, fill_x * S, (by + 5) * S), radius=2.5 * S, fill=c["color"])
         elif c["kind"] == "spark":
-            _area_chart(img, d, ((cx1 + 10) * S, (cy2 - 24) * S, (cx2 - 10) * S, (cy2 - 9) * S),
-                        c["history"], c["color"], t.btn, S, line_w=1, dot=False)
+            _area_chart(img, d, ((x1 + 12) * S, (y2 - 24) * S, (x2 - 12) * S, (y2 - 10) * S),
+                        c["history"], c["color"], base, S, line_w=1, dot=False)
+    return img.resize((w, h), Image.LANCZOS)
 
-    return key_out(img.resize((w, h), Image.LANCZOS))
+
+RING_COLORS = {False: ("#4cc2ff", "#a78bfa", "#4ade80"), True: ("#0b78c8", "#7250d6", "#1d8a47")}
+
+
+def _render_rings(w, h, rings, t):
+    """The Rings type: [(label, 0..1, colour)] next to each other (RGBA)."""
+    from desktop_widgets.theme import PIL_FONT, PIL_SEMI
+    S = SCALE
+    img = Image.new("RGBA", (w * S, h * S), _hex_rgba(t.txt, 0))
+    d = ImageDraw.Draw(img)
+    r, thick, cy = 31, 6, 40
+    for i, (label, value, color) in enumerate(rings):
+        cx = w * (i + 0.5) / len(rings)
+        box = [v * S for v in (cx - r, cy - r, cx + r, cy + r)]
+        d.arc(box, 0, 360, fill=_hex_rgba(t.txt, 30), width=thick * S)
+        value = max(0.0, min(1.0, value))
+        if value > 0.005:
+            d.arc(box, -90, -90 + 360 * value, fill=color, width=thick * S)
+            import math                                 # round ends
+            for angle in (-90, -90 + 360 * value):
+                ex = cx + (r - thick / 2) * math.cos(math.radians(angle))
+                ey = cy + (r - thick / 2) * math.sin(math.radians(angle))
+                d.ellipse([v * S for v in (ex - thick / 2, ey - thick / 2, ex + thick / 2, ey + thick / 2)], fill=color)
+        d.text((cx * S, cy * S), f"{value:.0%}", fill=t.txt, font=_font(PIL_SEMI, 14 * S), anchor="mm")
+        d.text((cx * S, (cy + 48) * S), label, fill=t.txt2, font=_font(PIL_FONT, 12 * S), anchor="mm")
+    return img.resize((w, h), Image.LANCZOS)
 
 
 class _Sample:
@@ -194,6 +200,7 @@ class _Sample:
     net_up:    float = 0.0
     net_down:  float = 0.0
     uptime_s:  int   = 0
+    disk_pct:  float = 0.0       # how full the Windows drive is
     has_gpu:   bool  = False
     has_temp:  bool  = False
 
@@ -310,6 +317,10 @@ class _StatsPoller:
                 except Exception:
                     pass
                 try:
+                    s.disk_pct = psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\").percent
+                except Exception:
+                    pass
+                try:
                     s.uptime_s = int(time.time() - psutil.boot_time())
                 except Exception:
                     pass
@@ -347,8 +358,7 @@ def _delegate(name):
 
 
 class StatsPlusWidget(BaseWidget):
-    MIN_H = HDR_H + INSET + HERO_H
-    MAX_H = HDR_H + INSET + HERO_H + (CARD_H + GAP) * 11
+    KIND = "system"
 
     _sample = _delegate('_sample')
     _lock = _delegate('_lock')
@@ -357,102 +367,70 @@ class StatsPlusWidget(BaseWidget):
 
     def __init__(self, mgr: "Manager") -> None:
         self._poller = _StatsPoller()
-        self._tile_refs: list = []   # keep ImageTk refs alive
-
-        cols   = mgr.data.get("statsplus", {}).get("cols", DEF_COLS)
-        fixed_w = self._width_for_cols(cols)
-        self.MIN_W = fixed_w
-        self.MAX_W = fixed_w
-
+        self._photo = None
         super().__init__(mgr)
-
-        blk = self.mgr.data.get("statsplus", {})
-        self.place(
-            x=blk.get("x", 460),
-            y=blk.get("y", 60),
-            w=fixed_w,
-            h=self._natural_h(),
-            collapsed=blk.get("collapsed", False),
-        )
-        self.cv.bind("<Button-3>", self._right_click)
-
+        blk = self._home_block()
+        self.place(blk.get("x", 460), blk.get("y", 60))
         self._poller.start()
         self._schedule_redraw()
 
-    @staticmethod
-    def _tile_w_for_cols(cols: int) -> int:
-        """Width of one metric card for the chosen column count."""
-        return {1: 276, 2: 140, 3: 122, 4: 110}.get(max(1, min(4, cols)), 140)
+    def _home_block(self):
+        return self.mgr.data.setdefault("statsplus", {})
 
-    @classmethod
-    def _width_for_cols(cls, cols: int) -> int:
-        cols = max(MIN_COLS, min(MAX_COLS, cols))
-        return 2*INSET + cols*cls._tile_w_for_cols(cols) + (cols-1)*GAP
+    @property
+    def style(self) -> str:
+        """"rings" or "graphs"."""
+        return self._home_block().get("layout", "rings")
 
     def _visible_metrics(self) -> list[str]:
-        has_gpu = getattr(self, "_sample", None) is not None and self._sample.has_gpu
-        return [m for m in self._active_metrics()
+        has_gpu = self._sample is not None and self._sample.has_gpu
+        return [m for m in self._home_block().get("metrics", DEFAULT_METRICS)
                 if has_gpu or m not in ("gpu_pct", "gpu_temp")]
 
+    @property
     def _natural_h(self) -> int:
-        """Hero card plus rows of small cards; the widget never clips."""
-        n = len(self._visible_metrics())
-        if not n:
-            return HDR_H + INSET + CARD_H
-        rows = -(-(n - 1) // max(1, self._cols()))
-        return HDR_H + INSET + HERO_H + rows*(CARD_H + GAP)
+        if self.style == "rings":
+            return 124
+        rows = -(-max(0, len(self._visible_metrics()) - 1) // 2)
+        return 2 * PAD + HERO_H + rows * (CARD_H + GAP)
 
     def _schedule_redraw(self) -> None:
-        if not self._running: return
-        self.redraw()
+        if not self._running:
+            return
+        if not self._mode:
+            self.update()
         self.win.after(1500, self._schedule_redraw)
-
-    # ── Theme ──────────────────────────────────────────────
-
-    def _glow(self):
-        return None   # the hero card carries the metric's glow
-
-    def _home_block(self):
-        return self.mgr.data.get("statsplus")
-
-    def _theme(self):
-        return config.get_theme(self.mgr.data,
-                                self.mgr.data.get("statsplus", {}).get("theme_override"))
-
-    def _cols(self) -> int:
-        return self.mgr.data.get("statsplus", {}).get("cols", DEF_COLS)
-
-    def _tile_w(self) -> int:
-        return self._tile_w_for_cols(self._cols())
-
-    def _active_metrics(self) -> list[str]:
-        return self.mgr.data.get("statsplus", {}).get("metrics", DEFAULT_METRICS)
 
     # ── Draw ───────────────────────────────────────────────
 
+    def update(self) -> None:
+        """New numbers: only the drawing on the glass changes."""
+        if self._natural_h != self.H:
+            self._refresh_size()                        # a graphics card was found
+            self.redraw()
+        elif self.cv.find_withtag("stats"):
+            self._photo = ImageTk.PhotoImage(self._picture(), master=self.cv)
+            self.cv.itemconfigure("stats", image=self._photo)
+
     def _draw(self) -> None:
+        self._photo = ImageTk.PhotoImage(self._picture(), master=self.cv)
+        self.cv.create_image(PAD, 10 if self.style == "rings" else PAD, image=self._photo, anchor="nw", tags="stats")
+
+    def _picture(self):
         t = self._theme()
-        self.paint_header("System stats", meta="Live", meta_on=True)
-
-        if self._collapsed:
-            return
-
-        if not PIL_OK:
-            self.cv.create_text(self.W//2, self.H//2,
-                text="Requires: pip install pillow",
-                font=("Segoe UI", 9), fill=t.txt2, anchor="center")
-            return
-
         with self._lock:
             s = self._sample
             history = {k: list(v) for k, v in self._history.items()}
+        w = self.W - 2 * PAD
+        if self.style == "rings":
+            third = ("GPU", s.gpu_pct) if s.has_gpu else ("Disk", s.disk_pct)
+            rings = [("CPU", s.cpu_pct), ("Memory", s.ram_pct), third]
+            colors = RING_COLORS[is_light(t)]
+            return _render_rings(w, 104, [(n, v / 100, c) for (n, v), c in zip(rings, colors)], t)
+        items = self._metric_items(s, history, t)
+        return _render_stats(w, self.H - 2 * PAD, items[0] if items else None, items[1:], t)
 
-        natural = self._natural_h()
-        if natural != self._full_h:
-            self._full_h = self.H = natural
-            self.win.geometry(f"{self.W}x{self.H}")
-            self.cv.config(height=self.H)
-
+    def _metric_items(self, s, history, t) -> list[dict]:
         # key: (raw value, scale max or None to auto-scale, display, sub)
         vals = {
             "cpu_pct":  (s.cpu_pct,  100,  f"{s.cpu_pct:.0f}%", None),
@@ -491,13 +469,7 @@ class StatsPlusWidget(BaseWidget):
                 "kind": "spark" if key in rate_colors else "text" if key == "uptime" else "bar",
             })
 
-        self._tile_refs.clear()
-        body = _render_stats(self.W, self.H - HDR_H, items[0] if items else None, items[1:],
-                             max(1, self._cols()), self._tile_w(), t,
-                             config.get_corner_radius(self.mgr.data))
-        photo = ImageTk.PhotoImage(body, master=self.cv)
-        self._tile_refs.append(photo)
-        self.cv.create_image(0, HDR_H, image=photo, anchor="nw")
+        return items
 
     # ── Formatting ─────────────────────────────────────────
 
@@ -517,48 +489,6 @@ class StatsPlusWidget(BaseWidget):
         if h: return f"{h}h {m}m"
         return f"{m}m"
 
-    # ── No horizontal resize ───────────────────────────────
-
-    def _edge(self, x: int, y: int) -> str:
-        return ""
-
-    def set_cols(self, cols: int) -> None:
-        cols   = max(MIN_COLS, min(MAX_COLS, cols))
-        new_w  = self._width_for_cols(cols)
-        blk    = self.mgr.data.setdefault("statsplus", {})
-        blk["cols"] = cols
-        self.W = new_w; self.MIN_W = new_w; self.MAX_W = new_w
-        if not self._collapsed:
-            self._full_h = self.H = self._natural_h()
-        self.win.geometry(f"{new_w}x{self.H}")
-        self.cv.config(width=new_w)
-        config.save(self.mgr.data)
-        self.redraw()
-
-    # ── Persist ────────────────────────────────────────────
-
-    def _save_geometry(self) -> None:
-        blk = self.mgr.data.setdefault("statsplus", {})
-        blk["x"] = self._win_x(); blk["y"] = self._win_y()
-        blk["w"] = self.W;             blk["h"] = self._full_h
-        config.save(self.mgr.data)
-
-    def _notify_collapse_change(self) -> None:
-        self.mgr.data.setdefault("statsplus", {})["collapsed"] = self._collapsed
-        config.save(self.mgr.data)
-
-    def rect(self):
-        return (self._win_x(), self._win_y(), self.W, self.H)
-
     def destroy(self) -> None:
         self._running = False
         super().destroy()
-
-    def _right_click(self, e) -> None:
-        self.mgr.root.focus_force()
-        m = self.mgr._menu()
-        m.add_command(label="Remove",       command=self.mgr.remove_statsplus)
-        m.add_separator()
-        m.add_command(label="⚙  Settings",  command=self.mgr.open_settings)
-        try: m.tk_popup(e.x_root, e.y_root)
-        finally: m.grab_release()

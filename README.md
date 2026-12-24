@@ -52,7 +52,7 @@ In PyCharm, set the project interpreter to `.venv\Scripts\python.exe`. Normal de
 ```text
 desktop_widgets/
   app.py, manager.py       # Startup and application coordination
-  config.py, theme.py      # Saved preferences and theme palettes
+  config.py, theme.py      # Saved preferences and the two themes
   version.py, utils.py     # Version metadata and shared helpers
   widgets/                # BaseWidget, app folders, files, notes, media, stats
   ui/                     # Settings, menus, welcome and changelog
@@ -66,11 +66,12 @@ build.py, release.bat      # Build and release tooling
 
 ## Appearance and displays
 
-Settings → Appearance offers Graphite, Aurora, Rose Quartz, Ocean Mist and
-Porcelain, with adjustable card corners. Existing palettes remain available.
-The **+ and settings position** selector places the floating controls in any of
+Widgets are frosted glass that picks up the wallpaper, in dark or light
+(Settings → Look, or matching Windows). Add widget shows every widget with a
+live preview of each type; right-click a widget and choose Edit widget to change
+its type, name or width. The corner bar can sit in any of
 the four corners. Widgets reserve space for the Windows taskbar even with
-auto-hide enabled. Large app and file folders scroll with the mouse wheel.
+auto-hide enabled. Large widgets scroll with the mouse wheel.
 Settings pages are reused when switching tabs, and the Windows auto-start check
 runs in the background.
 

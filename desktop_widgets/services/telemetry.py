@@ -80,21 +80,17 @@ def widget_summary(data: dict) -> dict:
 
     Never includes names: folder titles, file names and notes are text people
     typed themselves, so they stay on their PC."""
-    from desktop_widgets.theme import PRESETS
     groups = data.get("groups", [])
-    preset = data.get("theme_preset", "")
     return {
         "folders": len(groups),
         "apps": sum(len(g.get("apps", [])) for g in groups),
         "stacks": len(data.get("stacks") or []),
         "file_widgets": len(data.get("docs_widgets") or []),
-        "layouts": len(data.get("layouts") or []),
         "notes": bool(data.get("notes", {}).get("enabled")),
         "stats": bool(data.get("statsplus", {}).get("enabled")),
         "media": bool(data.get("media", {}).get("enabled")),
         "steam": bool(data.get("steam", {}).get("enabled")),
-        # Only the built-in theme names; anything else is reported as "Custom".
-        "theme": preset if preset in PRESETS or preset == "Wallpaper" else "Custom",
+        "theme": {"light": "Light", "dark": "Dark"}.get(data.get("mode"), "Match Windows"),
     }
 
 

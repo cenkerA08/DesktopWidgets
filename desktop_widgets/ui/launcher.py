@@ -2,7 +2,7 @@
 
 Type part of a name, initials ("rdr") or a few letters in order, then press
 Enter. Searches the apps in your folders and stacks, files in Files widgets,
-every installed app, your saved layouts and a couple of commands. With nothing
+every installed app and a couple of commands. With nothing
 typed it shows what you opened most recently.
 """
 from __future__ import annotations
@@ -75,7 +75,7 @@ class Launcher:
                               insertbackground=t.txt, selectbackground=t.accent,
                               selectforeground=on_color(t.accent), relief="flat",
                               highlightthickness=0, borderwidth=0, font=(th.FONT, 15))
-        self.placeholder = tk.Label(self.cv, text="Search apps, games, files and layouts",
+        self.placeholder = tk.Label(self.cv, text="Search apps, games and files",
                                     bg=t.bg, fg=t.txt2, font=(th.FONT, 15), cursor="xterm")
         self.placeholder.bind("<Button-1>", lambda e: self.entry.focus_set())
         self.query.trace_add("write", lambda *_: self.update())
@@ -182,7 +182,7 @@ class Launcher:
         height = SEARCH_H + (rows * ROW_H + 16 if rows else 44 if empty_hint else 0)
         self.win.geometry(f"{W}x{height}+{self.x}+{self.y}")
         cv.configure(height=height)
-        rounded_rect(cv, 0, 0, W, height, 8, fill=t.bg, outline=t.border, hard=True)
+        rounded_rect(cv, 0, 0, W, height, th.R_WIN, fill=t.bg, outline=t.border, hard=True)
         # Search row
         cv.create_text(26, SEARCH_H // 2, text=th.ICON["search"], fill=t.txt2,
                        font=(th.ICON_FONT, -18))
@@ -200,7 +200,7 @@ class Launcher:
         if empty_hint:
             text = ("No matches. Try fewer letters or the first letters of each word."
                     if self.query.get().strip() else
-                    "Type to search your folders, files, installed apps and layouts.")
+                    "Type to search your apps, files and everything installed.")
             cv.create_text(W // 2, SEARCH_H + 22, text=text, fill=t.txt2, font=TYPE["caption"])
             return
         for i, item in enumerate(self.results):
@@ -214,14 +214,13 @@ class Launcher:
                 cv.create_image(cx, cy, image=photo)
             else:
                 rounded_rect(cv, cx - 16, cy - 16, cx + 16, cy + 16, 6, fill=mix(t.bg, t.accent, 0.16))
-                glyph = {"layout": "desktop",
-                         "command": {"settings": "settings", "organize": "sparkle", "arrange": "sparkle"}.get(item.get("command"), "add")
-                         }.get(item["kind"], "apps")
+                glyph = ({"settings": "settings", "arrange": "sparkle"}.get(item["command"], "add")
+                         if item["kind"] == "command" else "apps")
                 cv.create_text(cx, cy, text=th.ICON[glyph], fill=t.accent, font=(th.ICON_FONT, -16))
             cv.create_text(66, cy - 9, text=item["name"], anchor="w", fill=t.txt, font=TYPE["strong"])
             cv.create_text(66, cy + 10, text=item["sub"], anchor="w", fill=t.txt2, font=TYPE["caption"])
             if i == self.selected:
-                action = {"layout": "Switch", "command": "Open", "file": "Open"}.get(item["kind"], "Launch")
+                action = {"command": "Open", "file": "Open"}.get(item["kind"], "Launch")
                 cv.create_text(W - 18, cy, text=f"{action}  ↵", anchor="e", fill=t.txt2,
                                font=TYPE["caption"])
 
@@ -233,13 +232,9 @@ class Launcher:
         item = self.results[self.selected]
         self.close()
         mgr = self.mgr
-        if item["kind"] == "layout":
-            mgr.apply_layout(item["layout"])
-        elif item["kind"] == "command":
+        if item["kind"] == "command":
             if item["command"] == "settings":
                 mgr.open_settings()
-            elif item["command"] == "organize":
-                mgr.open_organizer()
             elif item["command"] == "arrange":
                 mgr.open_arranger()
             else:

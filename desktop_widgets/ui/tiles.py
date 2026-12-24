@@ -7,12 +7,11 @@ the media widget draws its body. Labels stay Tk text so they get ClearType.
 from __future__ import annotations
 import os
 import re
-from collections import OrderedDict
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
 from desktop_widgets.utils import get_icon
-from desktop_widgets.ui.drawing import soft_glow, root_cache
+from desktop_widgets.ui.drawing import root_cache
 
 SCALE = 3
 _icon_cache: dict[tuple, Image.Image | None] = {}
@@ -280,7 +279,7 @@ def tile_photo(master, app: dict, theme, width: int, height: int, icon_size: int
     if lift and state == 'hover':
         state = 'idle'                      # the lift draws the hover look
     key = (app.get('path'), app.get('icon_path'), width, height, icon_size, icon_y, state, radius,
-           theme.bg, theme.btn, theme.txt, theme.accent, transparent, lift, running, 'fluent-2')
+           theme.bg, theme.btn, theme.txt, theme.accent, transparent, lift, running, 'glass-1')
     tiles = root_cache(master, '_dw_tiles')
     if key in tiles:
         tiles.move_to_end(key)
@@ -300,20 +299,20 @@ def tile_photo(master, app: dict, theme, width: int, height: int, icon_size: int
     hover = state in ('hover', 'drag', 'selected_hover')
     selected = state in ('selected', 'selected_hover')
     fill = None
+    def veil(amount):           # on glass: a see-through layer; elsewhere a solid step
+        return _rgb(theme.txt) + (round(255 * amount),) if transparent else _mix(theme.bg, theme.txt, amount)
     h = max(0.0, min(1.0, lift)) if state == 'idle' else 0.0
     if hover or selected or state == 'target':
-        fill = _mix(theme.bg, theme.txt, 0.09 if hover else 0.06)
+        fill = veil(0.09 if hover else 0.06)
     if state == 'drag':
-        fill = _mix(theme.bg, theme.txt, 0.12)
+        fill = veil(0.12)
     if fill:
         ring = selected or state == 'target'
         draw.rounded_rectangle((0, 0, W-1, H-1), radius=radius*S, fill=fill,
-                               outline=_rgb(theme.accent) if ring else _mix(theme.bg, theme.txt, 0.14),
+                               outline=_rgb(theme.accent) if ring else veil(0.14),
                                width=2*S if ring else S)
-    elif h > 0.02:          # hover fading in: fill, hairline and a soft top highlight
-        draw.rounded_rectangle((0, 0, W-1, H-1), radius=radius*S, fill=_mix(theme.bg, theme.txt, 0.09*h),
-                               outline=_mix(theme.bg, theme.txt, 0.15*h), width=S)
-        draw.line((radius*S, S, W-radius*S, S), fill=_mix(theme.bg, '#ffffff', 0.10*h), width=S)
+    elif h > 0.02:          # hover fading in
+        draw.rounded_rectangle((0, 0, W-1, H-1), radius=radius*S, fill=veil(0.10*h))
     if state == 'target':
         draw.rounded_rectangle((S*3, S*12, S*6, H-S*12), radius=S*2, fill=_rgb(theme.accent))
 
@@ -330,10 +329,10 @@ def tile_photo(master, app: dict, theme, width: int, height: int, icon_size: int
     image.alpha_composite(icon, (cx-icon.width//2, cy-icon.height//2))
     if running:             # open right now: a small pill under the icon, like the taskbar
         draw = ImageDraw.Draw(image)
-        pw = (7 + 5 * h) * S
-        py = (icon_y + icon_size // 2 + 3) * S
-        draw.rounded_rectangle((W//2 - pw/2, py, W//2 + pw/2, py + 3*S), radius=1.5*S,
-                               fill=_rgb(theme.accent))
+        pw = (4 + 6 * h) * S
+        py = (icon_y + icon_size // 2 + 2) * S
+        draw.rounded_rectangle((W//2 - pw/2, py, W//2 + pw/2, py + 4*S), radius=2*S,
+                               fill=_rgb(theme.txt3))
     if selected:      # check badge in the top-right corner
         r = 8*S
         bx, by = W - 12*S, 12*S

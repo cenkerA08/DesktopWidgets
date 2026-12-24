@@ -88,8 +88,7 @@ class WidgetShadow:
             return
         if w < 4 or h < 4:
             return
-        from desktop_widgets import config
-        r = config.get_corner_radius(self.widget.mgr.data)
+        from desktop_widgets.ui.glass import RADIUS as r
         dark = sum(int(self.widget._theme().bg.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) < 384
         size = (w, h, r, dark)
         if size != self._size:

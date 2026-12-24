@@ -1,19 +1,18 @@
 """
 media_widget.py — Now Playing widget.
-PIL-rendered layout: album art, title, progress bar and controls on a soft wash
-of the cover's own colours.
+The cover, title, timeline and buttons on glass that takes on the cover's own
+colours. Two types: Player (with the spinning record) and Compact (one slim row).
 Uses Windows WinRT GlobalSystemMediaTransportControls API (pip install winsdk).
 """
 from __future__ import annotations
 import threading, time, io, os
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import tkinter as tk
-from desktop_widgets.theme import HDR_H
+import desktop_widgets.theme as _th
 from desktop_widgets.widgets.base_widget import BaseWidget
 from desktop_widgets.ui import motion
-from desktop_widgets.ui.tiles import _mix
-import desktop_widgets.config as config
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
@@ -34,13 +33,40 @@ try:
 except Exception as e:
     _winsdk_err = str(e)
 
-# ── Layout constants ───────────────────────────────────────
-W_FIXED  = 360     # fixed widget width
-SCALE    = 3       # PIL render scale for antialiasing
+SCALE = 3          # PIL render scale for antialiasing
+W_FIXED = _th.units_w(2)
 
-# Computed fixed height — must match _render_media layout exactly
-_BODY_H  = 266
-FIXED_H  = HDR_H + _BODY_H
+
+# ── Where everything sits, per type ────────────────────────
+@dataclass(frozen=True)
+class Geo:
+    height: int
+    art: tuple                  # x, y, size of the cover
+    radius: int
+    vinyl_out: int              # how far the record slides out while playing (0: no record)
+    text: tuple                 # x (without / with record), right edge, middle line
+    title: tuple                # size, line height, lines
+    progress: tuple             # x1, y1, x2, y2
+    times: bool                 # song position and length under the timeline
+    controls: dict              # command -> (centre x, radius)
+    controls_y: int
+    strip: tuple                # the area the buttons animate in
+
+
+_W = W_FIXED
+PLAYER = Geo(height=258, art=(18, 18, 136), radius=11, vinyl_out=30, text=(172, 202, _W - 18, 86),
+             title=(17, 23, 2), progress=(20, 173, _W - 20, 177), times=True,
+             controls={"prev": (_W // 2 - 66, 19), "play_pause": (_W // 2, 23), "next": (_W // 2 + 66, 19)},
+             controls_y=221, strip=(_W // 2 - 110, 189, _W // 2 + 110, 253))
+COMPACT = Geo(height=92, art=(16, 16, 60), radius=9, vinyl_out=0, text=(92, 92, _W - 138, 37),
+              title=(14, 19, 1), progress=(92, 70, _W - 20, 74), times=False,
+              controls={"prev": (_W - 114, 15), "play_pause": (_W - 74, 18), "next": (_W - 34, 15)},
+              controls_y=37, strip=(_W - 134, 12, _W - 14, 62))
+ART_PAD = 14                    # room around the cover for its shadow and the bounce
+
+
+def geometry(layout) -> Geo:
+    return COMPACT if layout == "compact" else PLAYER
 
 
 class _Track:
@@ -184,13 +210,6 @@ def _best_font(text: str, preferred_name: str, size: int):
     return _try_font(preferred_name, size)
 
 
-def _layout(w):
-    """Body coordinates shared by rendering, seeking and playback hit targets."""
-    return {"progress": (24, 176, w-24, 180), "controls_y": 226,
-            "controls": {"prev": (w//2-66, 19),
-                         "play_pause": (w//2, 23), "next": (w//2+66, 19)}}
-
-
 def _time_label(seconds):
     seconds = max(0, int(seconds))
     minutes, seconds = divmod(seconds, 60)
@@ -270,38 +289,30 @@ def _song_accent(art, t) -> str:
 
 def _wash(art, size, t):
     """The cover, blurred into soft light and toned to the theme so text on it
-    stays easy to read: it starts clear under the header and deepens downward."""
+    stays easy to read. It starts clear at the top and deepens downward (RGBA)."""
     from PIL import ImageEnhance, ImageOps
-    from desktop_widgets.theme import is_light
 
     def make():
         w, h = size
         small = ImageOps.fit(art.convert('RGB'), (64, 48), method=Image.Resampling.BILINEAR)
-        small = ImageEnhance.Color(small.filter(ImageFilter.GaussianBlur(10))).enhance(1.35)
-        if is_light(t):
-            small = small.point(lambda v: round(255 - (255 - v)*0.42))
+        small = ImageEnhance.Color(small.filter(ImageFilter.GaussianBlur(9))).enhance(1.35)
+        if _th.is_light(t):
+            small = small.point(lambda v: round(255 - (255 - v)*0.46))
         else:
-            small = small.point(lambda v: round(v*0.42))
-        colour = small.resize((w, h), Image.Resampling.BICUBIC)
+            small = small.point(lambda v: round(v*0.58))
+        colour = small.resize((w, h), Image.Resampling.BICUBIC).convert('RGBA')
         fade = Image.linear_gradient('L').resize((w, h), Image.Resampling.BILINEAR)
-        fade = fade.point(lambda v: round(255*0.46*motion.ease_in_out(min(1.0, v/255/0.7))))
-        return Image.composite(colour, Image.new('RGB', (w, h), t.bg), fade).convert('RGBA')
+        colour.putalpha(fade.point(lambda v: round(255*0.56*motion.ease_in_out(min(1.0, v/255/0.8)))))
+        return colour
     return _remember('wash', art, (size, t.bg), make)
 
 
-ART_X, ART_Y, ART_SIZE = 22, 14, 136       # album art inside the body
-ART_RADIUS = 10
-ART_PAD = 14                                 # room around it for the shadow and the bounce
-VINYL_OUT = 30                               # how far the record slides out while playing
-VINYL_D = ART_SIZE - 6                       # record diameter
-
-
-def _vinyl_sprite(tr, active, S=3):
+def _vinyl_sprite(tr, active, size, S=3):
     """(record, gloss): a black vinyl with fine grooves and the album art as its
     label (record spins), plus the light reflections that stay put on top."""
     from PIL import ImageOps
     import math
-    D = VINYL_D * S
+    D = size * S
     c = D / 2
     disc = Image.new("RGBA", (D, D))
     d = ImageDraw.Draw(disc)
@@ -343,35 +354,32 @@ def _vinyl_sprite(tr, active, S=3):
     gloss = ImageChops.multiply(gloss, ring)
     shine = Image.new("RGBA", (D, D), (255, 255, 255, 255))
     shine.putalpha(gloss)
-    size = (VINYL_D, VINYL_D)
+    size = (size, size)
     return disc.resize(size, Image.Resampling.LANCZOS), shine.resize(size, Image.Resampling.LANCZOS)
 
 
-STRIP = (W_FIXED//2 - 110, 194, W_FIXED//2 + 110, 258)   # body area holding the controls
-
-
-def _art_sprite(tr, t, active, S):
+def _art_sprite(tr, t, active, S, geo=PLAYER):
     """The album art (or a placeholder) with rounded corners and a soft shadow,
-    ART_SIZE + 2*ART_PAD square at scale S."""
+    geo.art's size + 2*ART_PAD square at scale S."""
     from PIL import ImageOps
     from desktop_widgets.ui.drawing import widget_icon
     from desktop_widgets.theme import mix
-    size, pad = ART_SIZE*S, ART_PAD*S
+    size, pad = geo.art[2]*S, ART_PAD*S
     real = tr.art_img is not None and active
     if real:
         art = ImageOps.fit(tr.art_img.convert("RGBA"), (size, size), method=Image.Resampling.LANCZOS)
     else:
         art = Image.new("RGBA", (size, size), mix(t.btn, t.txt, 0.06))
-        icon = widget_icon('media', t.txt2, size=40*S)
+        icon = widget_icon('media', t.txt2, size=round(geo.art[2]*0.3)*S)
         art.alpha_composite(icon, ((size-icon.width)//2, (size-icon.height)//2))
     mask = Image.new("L", art.size)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size-1, size-1), radius=ART_RADIUS*S, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size-1, size-1), radius=geo.radius*S, fill=255)
     art.putalpha(mask)
     sprite = Image.new("RGBA", (size + 2*pad,)*2)
     if real:      # a soft shadow lifts the cover off the card
         shadow = Image.new("L", sprite.size)
         ImageDraw.Draw(shadow).rounded_rectangle((pad+2*S, pad+4*S, pad+size-2*S, pad+size+1*S),
-                                                 radius=ART_RADIUS*S, fill=95)
+                                                 radius=geo.radius*S, fill=95)
         shadow = shadow.filter(ImageFilter.GaussianBlur(4.5*S))
         dark = Image.new("RGBA", sprite.size, (0, 0, 0, 255))
         dark.putalpha(shadow)
@@ -464,19 +472,18 @@ def _icon_font(px):
     return _font_cache[px]
 
 
-def _render_controls(w, t, active, morph, hover, press, S=SCALE, accent=None):
-    """Transport controls (prev, play/pause, next) for the STRIP area, at scale S,
+def _render_controls(geo, t, active, morph, hover, press, S=SCALE, accent=None):
+    """Transport controls (prev, play/pause, next) for geo.strip at scale S,
     on a transparent background. accent: the song's colour (default: the theme's).
 
     morph 0..1 turns the play icon into pause; hover/press map a command to
     0..1 and make its button light up, grow a touch or sink when pressed."""
     from desktop_widgets.theme import ICON, mix, is_light
-    x0, y0, x1, y1 = STRIP
+    x0, y0, x1, y1 = geo.strip
     accent = accent or t.accent
     img = Image.new("RGBA", ((x1-x0)*S, (y1-y0)*S), _hex_rgba(t.bg, 0))
     d = ImageDraw.Draw(img)
-    layout = _layout(w)
-    cy = layout['controls_y'] - y0
+    cy = geo.controls_y - y0
 
     def symbol(cx, name, px, color, amount=1.0):
         font = _icon_font(max(4, round(px*S)))
@@ -491,7 +498,7 @@ def _render_controls(w, t, active, morph, hover, press, S=SCALE, accent=None):
             layer.putalpha(layer.getchannel('A').point(lambda a: round(a*amount)))
         img.alpha_composite(layer)
 
-    for command, (cx, radius) in layout['controls'].items():
+    for command, (cx, radius) in geo.controls.items():
         cx -= x0
         primary = command == 'play_pause'
         h = hover.get(command, 0.0) if active else 0.0
@@ -514,68 +521,57 @@ def _render_controls(w, t, active, morph, hover, press, S=SCALE, accent=None):
     return img
 
 
-def _render_media(w: int, h: int, tr: "_Track", t,
-                  corner_r: int, hover=None, available=True, art=True,
-                  controls=True) -> "Image.Image":
-    """The widget body as one antialiased image: artwork card, timeline and controls.
-    The widget itself passes art=False, controls=False and animates those as overlays."""
-    from desktop_widgets.ui.drawing import card_image, key_out
-    from desktop_widgets.theme import PIL_FONT, PIL_SEMI, mix
-    S = SCALE
+def _text_layer(geo, tr: "_Track", t, available=True) -> "Image.Image":
+    """Title, artist, album and player as one antialiased RGBA layer."""
+    from desktop_widgets.theme import PIL_FONT, PIL_SEMI
+    S, w = SCALE, W_FIXED
     active = bool(tr.title) and available
-    cover = tr.art_img if active else None
-    img = Image.new("RGBA", (w*S, h*S), t.bg)
-    if cover is not None:
-        img.paste(_wash(cover, (w, h), t).resize(img.size, Image.Resampling.BILINEAR), (0, 0))
+    img = Image.new("RGBA", (w*S, geo.height*S), _hex_rgba(t.txt, 0))
     d = ImageDraw.Draw(img)
-    if art:
-        img.alpha_composite(_art_sprite(tr, t, active, S), ((ART_X-ART_PAD)*S, (ART_Y-ART_PAD)*S))
-
-    # Text block, centred against the cover. (room for the record while a song is on)
-    tx = ART_X + ART_SIZE + (VINYL_OUT + 18 if active else 20)
-    tw = w - tx - 18
-    rows = []                                   # (text, size, colour, semibold, line height)
+    # Beside the cover (with room for the record while a song is on).
+    plain, beside, right, middle = geo.text
+    tx = beside if active else plain
+    tw = right - tx
+    size, line, most = geo.title
+    rows = []                                   # (text, font, colour, line height)
     def add(value, size, color, semibold, line, limit):
         font = _best_font(value, PIL_SEMI if semibold else PIL_FONT, size*S)
         lines = _wrap(value, font, tw*S)
         if len(lines) > limit:                  # the last line we show says there is more
             lines[limit-1:] = [' '.join(lines[limit-1:])]
         rows.extend((_truncate(l, font, tw*S), font, color, line) for l in lines)
-    quiet = mix(t.txt2, t.txt3, 0.5)            # a little stronger than usual: it sits on colour
+    big = geo is PLAYER
     if active:
         artist = tr.artist or tr.album or 'Unknown artist'
-        add(tr.title, 17, t.txt, True, 23, 2)
-        rows.append(('', None, None, 5))
+        add(tr.title, size, t.txt, True, line, most)
+        if big:
+            rows.append(('', None, None, 5))
         add(artist, 12, t.txt3, False, 18, 1)
-        if tr.album and tr.album not in (tr.title, artist):
-            add(tr.album, 11, quiet, False, 17, 1)
-        if tr.source:
-            add(tr.source, 11, quiet, False, 17, 1)
+        if big and tr.album and tr.album not in (tr.title, artist):
+            add(tr.album, 11, t.txt3, False, 17, 1)
+        if big and tr.source:
+            add(tr.source, 11, t.txt2, False, 17, 1)
     else:
-        add('Nothing playing' if available else 'Media unavailable', 17, t.txt, True, 23, 2)
-        rows.append(('', None, None, 5))
-        add('Play something in your music app.' if available else 'Media integration could not start.',
-            12, t.txt2, False, 18, 3)
-    y = ART_Y + (ART_SIZE - sum(row[3] for row in rows)) / 2
+        add('Nothing playing' if available else 'Media unavailable', size, t.txt, True, line, most)
+        if big:
+            rows.append(('', None, None, 5))
+        add(('Play something in your music app.' if big else 'Play some music') if available
+            else 'Media integration could not start.', 12, t.txt2, False, 18, 3 if big else 1)
+    y = middle - sum(row[3] for row in rows) / 2
     for value, font, color, line in rows:
         if value:
             d.text((tx*S, round((y + line/2)*S)), value, fill=color, font=font, anchor='lm')
         y += line
+    return img.resize((w, geo.height), Image.Resampling.LANCZOS)
 
-    if controls:
-        strip = _render_controls(w, t, active, 1.0 if tr.playing and active else 0.0,
-                                 {hover: 1.0} if hover else {}, {}, S, _song_accent(cover, t))
-        img.alpha_composite(strip, (STRIP[0]*S, STRIP[1]*S))
-    # Lay the body inside the widget's own card, so its soft border carries on
-    # around the wash and the bottom corners stay round.
-    card = card_image(w, h + HDR_H, corner_r, t.bg, t.border).crop((0, HDR_H, w, h + HDR_H))
-    mask = Image.new('L', img.size)
-    radius = max(0, corner_r-1)*S
-    md = ImageDraw.Draw(mask)
-    md.rounded_rectangle((S, -radius-S, (w-1)*S-1, (h-1)*S-1), radius=radius, fill=255)
-    card.paste(img.resize((w, h), Image.Resampling.LANCZOS), (0, 0),
-               mask.resize((w, h), Image.Resampling.LANCZOS))
-    return key_out(card)
+
+def _body(base, geo, tr, t, text) -> "Image.Image":
+    """The still part of the widget: the cover's colours and the text on `base`."""
+    img = base.convert('RGBA')
+    if tr.title and tr.art_img is not None and WINSDK_OK:
+        img.alpha_composite(_wash(tr.art_img, img.size, t))
+    img.alpha_composite(text)
+    return img
 
 
 def _wrap(text: str, font, max_px: int) -> list[str]:
@@ -732,10 +728,7 @@ def _delegate(name):
 
 
 class MediaWidget(BaseWidget):
-    MIN_W = W_FIXED
-    MAX_W = W_FIXED
-    MIN_H = FIXED_H
-    MAX_H = FIXED_H
+    KIND = "media"
 
     _track = _delegate('_track')
     _lock = _delegate('_lock')
@@ -748,7 +741,6 @@ class MediaWidget(BaseWidget):
         self._ctrl_hitboxes: dict = {}
         self._prog_hitbox:  tuple = (0, 0, 0, 0)   # x1,y1,x2,y2 of progress bar
         self._pending_cmd: str | None = None
-        self._body_photo    = None   # keep ImageTk alive
         self._hover_control = None
         self._tick_id = None
         # Animated pieces, each a spring: the artwork shrinks a little while paused,
@@ -766,7 +758,6 @@ class MediaWidget(BaseWidget):
         self._fx_last = 0.0
         self._sprite = None
         self._sprite_key = None
-        self._eq_t0 = None
         # The cover: tilts toward the pointer with a glare, flips on a new song,
         # then a sheen of light sweeps across it.
         self._tilt_x = motion.Spring(0.0, stiffness=200, damping=0.75)
@@ -776,7 +767,7 @@ class MediaWidget(BaseWidget):
         self._flip = None            # {'t0': start time, 'old': previous cover sprite}
         self._sheen_t0 = None
         self._cover_mask = None
-        self._body_song = None
+        self._body_song = self._body_shown = self._body_base = None
         # While a song plays, a record slides out from behind the cover and spins.
         self._vinyl_out = motion.Spring(0.0, stiffness=120, damping=0.85)
         self._spin = 0.0
@@ -786,22 +777,25 @@ class MediaWidget(BaseWidget):
 
         super().__init__(mgr)
 
-        blk = self.mgr.data.get("media", {})
-        self.place(
-            x=blk.get("x", 100),
-            y=blk.get("y", 100),
-            w=W_FIXED,
-            h=FIXED_H,          # always use computed height, ignore saved h
-            collapsed=blk.get("collapsed", False),
-        )
-        self.cv.bind("<Button-3>", self._right_click)
-        self.cv.bind("<Leave>", self._on_leave, add="+")
+        blk = self._home_block()
+        self.place(blk.get("x", 100), blk.get("y", 100))
 
         if WINSDK_OK:
             self._poller.start()
             self._tick()   # start smooth progress interpolation
         else:
             self.redraw()
+
+    def _home_block(self):
+        return self.mgr.data.setdefault("media", {})
+
+    @property
+    def geo(self) -> Geo:
+        return geometry(self._home_block().get("layout"))
+
+    @property
+    def _natural_h(self) -> int:
+        return self.geo.height
 
     # ── Polling ────────────────────────────────────────────
 
@@ -814,8 +808,7 @@ class MediaWidget(BaseWidget):
             self._dirty = False
         if dirty:
             self.redraw()
-        if not self._collapsed:
-            self._draw_progress_only(self._smooth_position())
+        self._draw_progress_only(self._smooth_position())
         with self._lock:
             playing = self._track.playing
         self._tick_id = self.win.after(50 if playing and motion.enabled() else 500, self._tick)
@@ -860,12 +853,10 @@ class MediaWidget(BaseWidget):
         """The timeline. Built once per full draw, then only moved (no flicker)."""
         from desktop_widgets.ui.drawing import rounded_rect
         from desktop_widgets.theme import TYPE, mix
-        if not self._body_photo or self._collapsed:
+        if self._body_base is None:
             return
         t = self._theme()
-        x1, y1, x2, y2 = _layout(self.W)['progress']
-        y1 += HDR_H
-        y2 += HDR_H
+        x1, y1, x2, y2 = self.geo.progress
         with self._lock:
             tr = self._track
         known = bool(tr.title) and tr.duration > 0
@@ -875,15 +866,18 @@ class MediaWidget(BaseWidget):
         if not items or not self.cv.type(items['track']):
             self.cv.delete('prog_tick')
             # the empty part is a step away from the wash behind it, whatever its colour
-            under = '#%02x%02x%02x' % self._body_shown.getpixel((self.W//2, y1 - HDR_H))[:3]
+            under = '#%02x%02x%02x' % self._body_base.getpixel((self.W//2, y1 - 4))[:3]
             items = self._prog_items = {
-                'track': rounded_rect(self.cv, x1, y1, x2, y2, 2, fill=mix(under, t.txt, 0.18)),
+                'track': rounded_rect(self.cv, x1, y1, x2, y2, 2, fill=mix(under, t.txt, 0.2)),
                 'fill': None, 'fill_w': -1,
                 'dot': rounded_rect(self.cv, 0, 0, 12, 12, 6, fill=accent),
-                'left': self.cv.create_text(x1, y2+17, text='', fill=t.txt3, font=TYPE['caption'], anchor='w'),
-                'right': self.cv.create_text(x2, y2+17, text='', fill=t.txt3, font=TYPE['caption'], anchor='e'),
+                'left': self.cv.create_text(x1, y2+16, text='', fill=t.txt3, font=TYPE['caption'], anchor='w'),
+                'right': self.cv.create_text(x2, y2+16, text='', fill=t.txt3, font=TYPE['caption'], anchor='e'),
             }
             self.cv.itemconfigure(items['dot'], state='normal' if known else 'hidden')
+            if not self.geo.times:
+                for side in ('left', 'right'):
+                    self.cv.itemconfigure(items[side], state='hidden')
             for item in ('track', 'dot', 'left', 'right'):
                 self.cv.addtag_withtag('prog_tick', items[item])
         fill_w = int((x2-x1)*fraction)
@@ -939,16 +933,6 @@ class MediaWidget(BaseWidget):
 
     # ── Theme ──────────────────────────────────────────────
 
-    def _glow(self):
-        return None   # the body draws its own album-art wash
-
-    def _home_block(self):
-        return self.mgr.data.get("media")
-
-    def _theme(self):
-        return config.get_theme(self.mgr.data,
-                                self.mgr.data.get("media", {}).get("theme_override"))
-
     def _accent(self, t) -> str:
         """The play button and timeline take the cover's colour."""
         with self._lock:
@@ -957,74 +941,79 @@ class MediaWidget(BaseWidget):
 
     # ── Draw ───────────────────────────────────────────────
 
+    def _tone(self, image, t):
+        """The cover's colours and the text are worked into the glass."""
+        with self._lock:
+            tr = self._track
+        key = (tr.title, tr.artist, tr.album, tr.source, self.geo.height, t.bg)
+        if key != getattr(self, '_text_key', None):
+            self._text_key, self._text = key, _text_layer(self.geo, tr, t, WINSDK_OK)
+        if image.size != self._text.size:           # squeezed onto a very small screen
+            self._text = self._text.resize(image.size)
+        return _body(image, self.geo, tr, t, self._text)
+
+    def _glass_image(self):
+        self._body_base = super()._glass_image().convert('RGBA')
+        return self._body_base
+
+    def _follow_glass(self) -> None:
+        before = self._body_base
+        super()._follow_glass()
+        if self._body_base is not before:           # moved: the overlays sit on the new glass
+            self._body_shown = self._body_base
+            self._fx_painted = {}
+            self._paint_fx()
+
     def _draw(self) -> None:
-        t = self._theme()
+        t, geo = self._theme(), self.geo
         self._ctrl_hitboxes = {}
         self._prog_hitbox = (0,0,0,0)
         with self._lock:
             tr = self._track
-        playing = bool(tr.playing and tr.title)
-        self.paint_header('Now playing',
-                          meta='Playing' if playing else 'Paused' if tr.title else 'Ready')
-        if playing and not self._collapsed and self._meta_left:
-            self._paint_equalizer(t)
-        elif not playing:
-            self._eq_t0 = None
-        if self._collapsed:
-            self._pending_cmd = None
-            return
-        if not PIL_OK:
-            self.cv.create_text(self.W//2, self.H//2, text='Media display unavailable', fill=t.txt2)
-            return
-        body_img = _render_media(self.W, self.H-HDR_H, tr, t,
-                                 config.get_corner_radius(self.mgr.data), None, WINSDK_OK,
-                                 art=False, controls=False)
         active = bool(tr.title) and WINSDK_OK
         self._fx_active = active
-        sprite_key = (id(tr.art_img), active, t.bg, t.btn, t.txt, t.txt2)
+        sprite_key = (id(tr.art_img), active, t.bg, t.btn, t.txt, t.txt2, geo.height)
         song = (tr.title, tr.artist, id(tr.art_img))
         if (motion.enabled() and self._sprite is not None and self._body_song is not None
-                and song != self._body_song and tr.title):
+                and song != self._body_song and tr.title and sprite_key[-1] == self._sprite_key[-1]):
             self._flip = {'t0': time.perf_counter(), 'old': self._sprite}
             self._sheen_t0 = None
         if sprite_key != self._sprite_key:
             self._sprite_key = sprite_key
-            full = _art_sprite(tr, t, active, 2)
-            if self._cover_mask is None:
-                pad, size = ART_PAD*2, ART_SIZE*2
-                self._cover_mask = Image.new('L', full.size)
-                ImageDraw.Draw(self._cover_mask).rounded_rectangle(
-                    (pad, pad, pad + size - 1, pad + size - 1), radius=ART_RADIUS*2, fill=255)
-            n = ART_SIZE + 2*ART_PAD
+            full = _art_sprite(tr, t, active, 2, geo)
+            pad, size = ART_PAD*2, geo.art[2]*2
+            self._cover_mask = Image.new('L', full.size)
+            ImageDraw.Draw(self._cover_mask).rounded_rectangle(
+                (pad, pad, pad + size - 1, pad + size - 1), radius=geo.radius*2, fill=255)
+            n = geo.art[2] + 2*ART_PAD
             self._sprite = full                                # 2x, scaled down per frame
-            self._vinyl = _vinyl_sprite(tr, active)
+            self._vinyl = _vinyl_sprite(tr, active, geo.art[2] - 6) if geo.vinyl_out else None
             self._sprite_1x = full.resize((n, n), Image.Resampling.LANCZOS)
-        first = not self._fx_painted and self._body_photo is None
+        first = self._body_song is None
         self._morph.target = 1.0 if tr.playing and active else 0.0
-        self._art_scale.target = 0.9 if active and not tr.playing else 1.0
+        self._art_scale.target = 0.92 if active and not tr.playing else 1.0
         self._fx_playing = bool(active and tr.playing)
         self._vinyl_out.target = 1.0 if self._fx_playing else 0.0
         if first:
             self._morph.snap(self._morph.target)
             self._art_scale.snap(self._art_scale.target)
             self._vinyl_out.snap(self._vinyl_out.target)
-        self._body_base = body_img.convert('RGBA')
-        body_item = self.cv.create_image(0, HDR_H, anchor='nw')
         self._fx_items = {
-            'art': self.cv.create_image(ART_X-ART_PAD, HDR_H+ART_Y-ART_PAD, anchor='nw'),
-            'strip': self.cv.create_image(STRIP[0], HDR_H+STRIP[1], anchor='nw')}
+            'art': self.cv.create_image(geo.art[0]-ART_PAD, geo.art[1]-ART_PAD, anchor='nw'),
+            'strip': self.cv.create_image(geo.strip[0], geo.strip[1], anchor='nw')}
         self._fx_painted = {}
-        self._show_body(body_item, self._body_base, song)
+        self._fade_body(self.cv.find_withtag('glass')[0], self._body_base, song)
         self._paint_fx()
         self._fx_kick()
-        layout = _layout(self.W)
-        if tr.title and WINSDK_OK:
+        if active:
+            x1, y1, x2, y2 = geo.progress
             if tr.duration > 0:
-                x1,y1,x2,y2 = layout['progress']
-                self._prog_hitbox = (x1,y1+HDR_H,x2,y2+HDR_H)
-            cy = HDR_H+layout['controls_y']
-            self._ctrl_hitboxes = {cmd: (cx-radius,cy-radius,cx+radius,cy+radius)
-                                  for cmd,(cx,radius) in layout['controls'].items()}
+                self._prog_hitbox = (x1, y1, x2, y2)
+                self._spots.append({'x1': x1, 'y1': y1-7, 'x2': x2, 'y2': y2+7})
+            self._ctrl_hitboxes = {cmd: (cx-radius, geo.controls_y-radius, cx+radius, geo.controls_y+radius)
+                                   for cmd, (cx, radius) in geo.controls.items()}
+            for x1, y1, x2, y2 in self._ctrl_hitboxes.values():
+                self._spots.append({'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2})
         else:
             self._pending_cmd = None
         self._prog_items = None                   # the full draw cleared the canvas
@@ -1032,19 +1021,15 @@ class MediaWidget(BaseWidget):
 
     # ── Motion ─────────────────────────────────────────────
 
-    def _show_body(self, item, image, song) -> None:
+    def _fade_body(self, item, image, song) -> None:
         """On a new song the title and backdrop cross-fade while the cover flips
         (see _paint_fx); any other redraw swaps instantly."""
-        previous, previous_song = getattr(self, '_body_shown', None), self._body_song
+        previous, previous_song = self._body_shown, self._body_song
         self._body_shown, self._body_song = image, song
-        self._body_photo = ImageTk.PhotoImage(image, master=self.cv)
-        fade = (motion.enabled() and previous is not None and previous_song != song
-                and previous.size == image.size and song[0])
-        if not fade:
-            self.cv.itemconfigure(item, image=self._body_photo)
+        if not (motion.enabled() and previous is not None and previous_song != song
+                and previous.size == image.size and song[0]):
             return
-        old = previous.convert('RGB')
-        new = image.convert('RGB')
+        old, new, final = previous.convert('RGB'), image.convert('RGB'), self._glass_photo
         def show(photo, base):
             # The cover and buttons are drawn over a piece of the body: give them
             # the same moment of the fade, or they stand out as rectangles.
@@ -1052,34 +1037,37 @@ class MediaWidget(BaseWidget):
             self._body_base = base
             self._fx_painted = {}
             self._paint_fx()
+        def current():                           # redrawn or moved meanwhile: that draw wins
+            return self.cv.type(item) and self._glass_photo is final
         def step(t, e):
-            if not self.cv.type(item):           # redrawn meanwhile: that draw wins
-                return
-            frame = Image.blend(old, new, e)
-            self._fade_photo = ImageTk.PhotoImage(frame, master=self.cv)
-            show(self._fade_photo, frame.convert('RGBA'))
+            if current():
+                frame = Image.blend(old, new, e)
+                self._fade_photo = ImageTk.PhotoImage(frame, master=self.cv)
+                show(self._fade_photo, frame.convert('RGBA'))
         def done():
-            if self.cv.type(item):
-                show(self._body_photo, image)
+            if current():
+                show(final, image)
         step(0, 0)
         motion.animate(self.cv, 360, step, done, ease=motion.ease_in_out)
 
     def _art_frame(self, scale, yaw=0.0, pitch=0.0, glare=0.0, sheen=None, sprite=None):
         """The artwork area of the body with the cover drawn at `scale`, turned
         by yaw/pitch degrees, with an optional glare and sheen of light."""
-        n = ART_SIZE + 2*ART_PAD
-        x1, y1 = ART_X - ART_PAD, ART_Y - ART_PAD
-        frame = self._body_base.crop((x1, y1, x1 + n + VINYL_OUT, y1 + n))
+        geo = self.geo
+        art_x, art_y, art_size = geo.art
+        n, disc_d = art_size + 2*ART_PAD, art_size - 6
+        x1, y1 = art_x - ART_PAD, art_y - ART_PAD
+        frame = self._body_base.crop((x1, y1, x1 + n + geo.vinyl_out, y1 + n))
         out = max(0.0, min(1.0, self._vinyl_out.value))
         if out > 0.01 and self._vinyl is not None:
             disc, gloss = self._vinyl
             if self._spin:
                 disc = disc.convert('RGBa').rotate(-self._spin, resample=Image.Resampling.BICUBIC).convert('RGBA')
-            cx = ART_PAD + ART_SIZE / 2 + out * (ART_SIZE / 2 + VINYL_OUT - VINYL_D / 2)
-            cy = ART_PAD + ART_SIZE / 2
-            pos = (round(cx - VINYL_D / 2), round(cy - VINYL_D / 2))
+            cx = ART_PAD + art_size / 2 + out * (art_size / 2 + geo.vinyl_out - disc_d / 2)
+            cy = ART_PAD + art_size / 2
+            pos = (round(cx - disc_d / 2), round(cy - disc_d / 2))
             shadow = Image.new('RGBA', frame.size)
-            ImageDraw.Draw(shadow).ellipse((pos[0] + 2, pos[1] + 4, pos[0] + VINYL_D + 2, pos[1] + VINYL_D + 4),
+            ImageDraw.Draw(shadow).ellipse((pos[0] + 2, pos[1] + 4, pos[0] + disc_d + 2, pos[1] + disc_d + 4),
                                            fill=(0, 0, 0, 70))
             frame.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(4)))
             frame.alpha_composite(disc, pos)
@@ -1096,8 +1084,8 @@ class MediaWidget(BaseWidget):
                 size = round(sprite.width * 0.95)
                 spot = _glare_image(size).point(lambda v: round(v * 0.32 * glare))
                 gx, gy = self._glare_pos
-                cx = ART_PAD*2 + gx * ART_SIZE*2
-                cy = ART_PAD*2 + gy * ART_SIZE*2
+                cx = ART_PAD*2 + gx * art_size*2
+                cy = ART_PAD*2 + gy * art_size*2
                 light.paste(spot, (round(cx - size / 2), round(cy - size / 2)))
             if sheen is not None:
                 band = _sheen_image(sprite.height)
@@ -1171,23 +1159,23 @@ class MediaWidget(BaseWidget):
         if self._fx_painted.get('strip') != state:
             self._fx_painted['strip'] = state
             t = self._theme()
-            x0, y0, x1, y1 = STRIP
+            x0, y0, x1, y1 = self.geo.strip
             accent = self._accent(t)
-            look = (state, accent, t.bg, t.txt, self._fx_active)
+            look = (state, accent, t.bg, t.txt, self._fx_active, x0)
             if self._strip_look != look:         # while the body fades only the backdrop changes
                 self._strip_look = look
                 self._strip_layer = _render_controls(
-                    self.W, t, self._fx_active, max(0.0, min(1.0, self._morph.value)),
+                    self.geo, t, self._fx_active, max(0.0, min(1.0, self._morph.value)),
                     hover, press, accent=accent).resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
-            strip = self._body_base.crop(STRIP)
+            strip = self._body_base.crop((x0, y0, x1, y1))
             strip.alpha_composite(self._strip_layer)
             strip = strip.convert('RGB')
             self._strip_photo = ImageTk.PhotoImage(strip, master=self.cv)
             self.cv.itemconfigure(items['strip'], image=self._strip_photo)
 
     def _spinning(self) -> bool:
-        return (self._fx_playing and self._vinyl_out.value > 0.01 and not self._collapsed
-                and motion.enabled())
+        return bool(self._fx_playing and self.geo.vinyl_out and self._vinyl_out.value > 0.01
+                    and motion.enabled())
 
     def _fx_kick(self) -> None:
         """Run the overlay animation loop while anything moves or the record spins."""
@@ -1238,7 +1226,7 @@ class MediaWidget(BaseWidget):
         accent = self._accent(t)
         # fades into the wash beside the button, not into the plain card colour
         around = '#%02x%02x%02x' % self._body_base.getpixel(
-            (int(min(self.W - 3, cx + r0 + 8)), int(cy - HDR_H)))[:3]
+            (int(min(self.W - 3, cx + r0 + 8)), int(cy)))[:3]
         ring = self.cv.create_oval(cx - r0, cy - r0, cx + r0, cy + r0, outline=accent, width=3)
         def step(p, e):
             r = r0 + 14 * e
@@ -1246,46 +1234,9 @@ class MediaWidget(BaseWidget):
             self.cv.itemconfigure(ring, outline=mix(accent, around, e), width=max(1, 3 - 2 * e))
         motion.animate(self.cv, 380, step, lambda: self.cv.delete(ring))
 
-    def _paint_equalizer(self, t) -> None:
-        """Four lively bars before "Playing", like a music app's live indicator."""
-        import math
-        right = self._meta_left - 7
-        base = HDR_H // 2 + 6
-        accent = self._accent(t)
-        bars = [self.cv.create_rectangle(right - 19 + i * 5, base - 2, right - 16 + i * 5, base,
-                                         fill=accent, outline='', tags='eq')
-                for i in range(4)]
-        if not motion.enabled():
-            for i, bar in enumerate(bars):
-                self.cv.coords(bar, right - 19 + i * 5, base - (4, 8, 6, 3)[i], right - 16 + i * 5, base)
-            return
-        if self._eq_t0 is None:
-            self._eq_t0 = time.perf_counter()
-        def bounce():
-            # Each loop only drives the bars it drew; a redraw deletes them and its loop ends.
-            try:
-                if not self.cv.type(bars[0]):
-                    return
-            except tk.TclError:
-                return
-            s = time.perf_counter() - self._eq_t0
-            grow = min(1.0, s / 0.35)               # bars rise in when playback starts
-            for i, bar in enumerate(bars):
-                fast = 0.5 + 0.5 * math.sin(s * (6.3 + i * 1.7) + i * 2.1)
-                slow = 0.5 + 0.5 * math.sin(s * (2.2 + i * 0.9) + i * 1.3)
-                height = 2 + 9 * grow * fast * (0.35 + 0.65 * slow)
-                x1, _, x2, _ = self.cv.coords(bar)
-                self.cv.coords(bar, x1, base - height, x2, base)
-            self.cv.after(33, bounce)
-        bounce()
-
     # ── Input ──────────────────────────────────────────────
     def _on_press_extra(self, e) -> None:
         self._pending_cmd = None
-        if self._collapsed:
-            return
-        if self._mode not in ("", "drag"):
-            return
 
         # Check progress bar click first (seek)
         if self._prog_hitbox:
@@ -1328,7 +1279,7 @@ class MediaWidget(BaseWidget):
             if cmd == "play_pause":         # answer right away; the next poll confirms
                 playing = self._morph.target < 0.5
                 self._morph.target = 1.0 if playing else 0.0
-                self._art_scale.target = 1.0 if playing else 0.9
+                self._art_scale.target = 1.0 if playing else 0.92
                 self._vinyl_out.target = 1.0 if playing else 0.0
                 self._fx_playing = playing
             self._send_command(cmd)
@@ -1336,11 +1287,11 @@ class MediaWidget(BaseWidget):
 
     def _tilt_to(self, e) -> None:
         """Lean the cover toward the pointer, with the glare under it."""
-        x0, y0 = ART_X, HDR_H + ART_Y
-        inside = (self._fx_active and not self._collapsed and e is not None
-                  and x0 <= e.x <= x0 + ART_SIZE and y0 <= e.y <= y0 + ART_SIZE)
+        x0, y0, size = self.geo.art
+        inside = (self._fx_active and e is not None
+                  and x0 <= e.x <= x0 + size and y0 <= e.y <= y0 + size)
         if inside:
-            gx, gy = (e.x - x0) / ART_SIZE, (e.y - y0) / ART_SIZE
+            gx, gy = (e.x - x0) / size, (e.y - y0) / size
             self._tilt_x.target, self._tilt_y.target = gx * 2 - 1, gy * 2 - 1
             self._glare.target = 1.0
             self._glare_pos = (round(gx, 2), round(gy, 2))
@@ -1364,50 +1315,7 @@ class MediaWidget(BaseWidget):
             for cmd, spring in self._hover.items():
                 spring.target = 1.0 if cmd == hovered else 0.0
             self._fx_kick()
-        if e.y <= HDR_H:
-            self.cv.config(cursor="hand2" if e.x <= HDR_H else "fleur")
-            return
-        if self._prog_hitbox:
-            x1, y1, x2, y2 = self._prog_hitbox
-            if x1 <= e.x <= x2 and y1 - 6 <= e.y <= y2 + 6:
-                self.cv.config(cursor="hand2")
-                return
-        for bx1, by1, bx2, by2 in self._ctrl_hitboxes.values():
-            if bx1 <= e.x <= bx2 and by1 <= e.y <= by2:
-                self.cv.config(cursor="hand2")
-                return
-        self.cv.config(cursor="arrow")
-
-    def _right_click(self, e) -> None:
-        m = self.mgr._menu()
-        m.add_command(label="Remove widget", command=self.mgr.remove_media)
-        m.add_separator()
-        m.add_command(label="⚙  Settings",   command=self.mgr.open_settings)
-        self.mgr.root.focus_force()
-        try: m.tk_popup(e.x_root, e.y_root)
-        finally: m.grab_release()
-
-    # ── No resize ──────────────────────────────────────────
-
-    def _edge(self, x: int, y: int) -> str:
-        return ""
-
-    # ── Persist ────────────────────────────────────────────
-
-    def _save_geometry(self) -> None:
-        blk = self.mgr.data.setdefault("media", {})
-        blk["x"] = self._win_x()
-        blk["y"] = self._win_y()
-        blk["w"] = self.W
-        # h is not saved — always computed as FIXED_H
-        config.save(self.mgr.data)
-
-    def _notify_collapse_change(self) -> None:
-        self.mgr.data.setdefault("media", {})["collapsed"] = self._collapsed
-        config.save(self.mgr.data)
-
-    def rect(self):
-        return (self._win_x(), self._win_y(), self.W, self.H)
+        super()._on_cursor(e)
 
     def destroy(self) -> None:
         self._running = False

@@ -1,10 +1,10 @@
 """
 steam_widget.py — Your Steam games on the desktop.
 
-Top: the games you played most recently, as big covers with when you last
-played and your total hours. Below: your installed library as a grid of
-covers (scroll for more). Double-click a cover to play. Everything comes from
-Steam's own files on this PC (services/steam.py): no account or key needed.
+The game you played last as a banner with a Play button. Below it the four
+before that (Recent), your whole installed library as well (Library), or
+nothing (Banner). Everything comes from Steam's own files on this PC
+(services/steam.py): no account or key needed.
 """
 from __future__ import annotations
 
@@ -14,9 +14,7 @@ from typing import TYPE_CHECKING
 import tkinter as tk
 from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageTk
 
-import desktop_widgets.config as config
 import desktop_widgets.theme as _th
-from desktop_widgets.theme import HDR_H, TYPE
 from desktop_widgets.services import steam
 from desktop_widgets.ui.tiles import TileMotion
 from desktop_widgets.widgets.base_widget import BaseWidget
@@ -24,14 +22,13 @@ from desktop_widgets.widgets.base_widget import BaseWidget
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
-W_FIXED = 380
-SIDE = 18                        # left/right margin of the cover rows
-HERO_H = 164                     # "Continue playing" banner
-LIB_COLS, LIB_GAP = 4, 10
-LIB_W = (W_FIXED - 2 * SIDE - (LIB_COLS - 1) * LIB_GAP) // LIB_COLS
+W_FIXED = _th.units_w(2)
+SIDE = 14                        # the space around the contents
+GAP = 10
+HERO_H = 150                     # the banner
+LIB_COLS = 4
+LIB_W = (W_FIXED - 2 * SIDE - (LIB_COLS - 1) * GAP) // LIB_COLS
 LIB_H = round(LIB_W * 1.5)       # covers are 2:3, like Steam's library
-RECENT_CAPTION = 20              # "Yesterday" under the recent covers
-LABEL_H = 30                     # "Recently played" / "Library"
 PAD_SHADOW = 8                   # room around a cover for its shadow and the hover lift
 WATCH_MS = 10_000                # how often Steam's files are checked for changes
 S = 3                            # supersampling for the covers
@@ -119,10 +116,10 @@ def _cover_parts(game: dict, w: int, h: int, theme):
     bw, bh = round(w * big * S), round(h * big * S)
     art = cover_art(game, w, h, theme).resize((bw, bh), Image.Resampling.LANCZOS).convert("RGBA")
     mask = Image.new("L", (bw, bh))
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, bw - 1, bh - 1), radius=round(7 * big * S), fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, bw - 1, bh - 1), radius=round(9 * big * S), fill=255)
     art.putalpha(mask)
     d = ImageDraw.Draw(art)
-    d.rounded_rectangle((0, 0, bw - 1, bh - 1), radius=round(7 * big * S), outline=(255, 255, 255, 46), width=S)
+    d.rounded_rectangle((0, 0, bw - 1, bh - 1), radius=round(9 * big * S), outline=(255, 255, 255, 46), width=S)
     label = hours_text(game.get("minutes") or 0)
     if label:                                           # playtime pill, bottom left
         font = _font("segoeuib.ttf", round(9 * big * S))
@@ -181,7 +178,6 @@ def _hero_parts(game: dict, w: int, h: int, theme):
     """The banner's still parts, made once: the artwork (a little larger, for the
     hover zoom), the fades + logo + text layer, the Play button (normal and
     bright) and the rounded mask with its hairline edge."""
-    from desktop_widgets.theme import mix, on_color
     key = ("hero-parts", game["appid"], w, h, theme.accent, theme.btn, game.get("minutes"), game.get("last_played"))
     if key in _covers:
         return _covers[key]
@@ -244,14 +240,14 @@ def _hero_parts(game: dict, w: int, h: int, theme):
         bd = ImageDraw.Draw(button)
         c = B // 2
         bd.ellipse((c - r - 3 * S, c - r + S, c + r + 3 * S, c + r + 5 * S), fill=(0, 0, 0, 70))
-        bd.ellipse((c - r, c - r, c + r, c + r), fill=mix(theme.accent, "#ffffff", 0.18 * bright))
+        bd.ellipse((c - r, c - r, c + r, c + r), fill="#ffffff" if bright else "#eceef2")
         tri = 7 * S
-        bd.polygon([(c - tri * 0.7, c - tri), (c - tri * 0.7, c + tri), (c + tri, c)], fill=on_color(theme.accent))
+        bd.polygon([(c - tri * 0.7, c - tri), (c - tri * 0.7, c + tri), (c + tri, c)], fill="#111318")
         buttons.append(button.resize((B // S, B // S), Image.Resampling.LANCZOS))
     mask = Image.new("L", size)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=10 * S, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=12 * S, fill=255)
     edge = Image.new("RGBA", size)
-    ImageDraw.Draw(edge).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=10 * S,
+    ImageDraw.Draw(edge).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), radius=12 * S,
                                            outline=(255, 255, 255, 40), width=S)
     parts = (art, layer, buttons, mask.resize((w, h), Image.Resampling.LANCZOS),
              edge.resize((w, h), Image.Resampling.LANCZOS))
@@ -259,15 +255,10 @@ def _hero_parts(game: dict, w: int, h: int, theme):
     return parts
 
 
-def hero_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
-    """The "Continue playing" banner: the game's wide artwork, its logo, when you
-    played and your hours over a soft dark fade, and a round Play button.
-    lift (hover) zooms the art in a touch and brightens the button."""
-    lift = max(0.0, min(1.0, _quantize(lift)))
-    key = ("hero", id(master._root()), game["appid"], w, h, theme.accent, theme.bg,
-           game.get("minutes"), game.get("last_played"), lift)
-    if key in _covers:
-        return _covers[key]
+def hero_image(game: dict, w: int, h: int, theme, lift: float = 0.0) -> Image.Image:
+    """The banner: the game's wide artwork, its logo, when you played and your
+    hours over a soft dark fade, and a round Play button. lift (hover) zooms
+    the art in a touch and brightens the button."""
     art, layer, buttons, mask, edge = _hero_parts(game, w, h, theme)
     zoom = 1 + 0.04 * lift
     zw, zh = round(w * zoom), round(h * zoom)
@@ -278,35 +269,35 @@ def hero_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
     image.alpha_composite(button, (w - 34 - button.width // 2, h - 32 - button.height // 2))
     image.putalpha(mask)
     image.alpha_composite(edge)
-    photo = ImageTk.PhotoImage(image, master=master._root())
-    if len(_covers) > 900:
-        _covers.clear()
-    _covers[key] = photo
-    return photo
+    return image
+
+
+def hero_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
+    lift = max(0.0, min(1.0, _quantize(lift)))
+    key = ("hero", id(master._root()), game["appid"], w, h, theme.accent, theme.bg,
+           game.get("minutes"), game.get("last_played"), lift)
+    if key not in _covers:
+        if len(_covers) > 900:
+            _covers.clear()
+        _covers[key] = ImageTk.PhotoImage(hero_image(game, w, h, theme, lift), master=master._root())
+    return _covers[key]
 
 
 class SteamWidget(BaseWidget):
-    MIN_W = MAX_W = W_FIXED
-    MIN_H = HDR_H + 120
-    MAX_H = 1200
+    KIND = "steam"
 
     def __init__(self, mgr: "Manager") -> None:
-        self._spots: list[dict] = []
         self._motion = None
         self._hov = None
         self._games: list[dict] = []
         self._stamp = None
         self._found = steam.steam_path() is not None
-        self._lib_offset = 0
+        self._pending_play = self._play_spot = None
         self._reload()
         super().__init__(mgr)
         blk = self._home_block()
-        self.place(x=blk.get("x", 120), y=blk.get("y", 120), w=W_FIXED, h=self._natural_h,
-                   collapsed=blk.get("collapsed", False))
+        self.place(blk.get("x", 120), blk.get("y", 120))
         self.cv.bind("<Double-Button-1>", self._dbl)
-        self.cv.bind("<Button-3>", self._right_click)
-        self.cv.bind("<Leave>", self._on_leave, add="+")
-        self.cv.bind("<MouseWheel>", self._wheel)
         self.win.after(WATCH_MS, self._watch)
 
     # ── Data ───────────────────────────────────────────────
@@ -314,8 +305,14 @@ class SteamWidget(BaseWidget):
     def _home_block(self):
         return self.mgr.data.setdefault("steam", {})
 
-    def _theme(self):
-        return config.get_theme(self.mgr.data, self._home_block().get("theme_override"))
+    @property
+    def style(self) -> str:
+        """"recent", "library" or "banner"."""
+        return self._home_block().get("layout", "recent")
+
+    @property
+    def RESIZE_H(self):
+        return self.style == "library" and bool(self._games)
 
     def _reload(self) -> None:
         self._stamp = steam.stamp()
@@ -341,6 +338,7 @@ class SteamWidget(BaseWidget):
             self._reload()
             if self._motion is not None:
                 self._motion.springs.clear()
+            self._refresh_size()
             self.redraw()
         self.win.after(WATCH_MS, self._watch)
 
@@ -348,113 +346,83 @@ class SteamWidget(BaseWidget):
 
     @property
     def rows(self) -> int:
-        return max(1, min(6, self._home_block().get("rows", 1)))
+        return max(1, min(6, self._home_block().get("rows", 2)))
 
     @property
     def hero_game(self):
-        recent = self.recent
-        return recent[0] if recent else None
+        """The last game played; without one, the first of the library."""
+        return (self.recent or self.library or [None])[0]
 
     @property
     def more_recent(self) -> list[dict]:
-        return steam.recently_played(self._games, 5)[1:]
+        """Up to four more: games played before that, then others you have."""
+        hero = self.hero_game
+        more = [g for g in self.recent if g is not hero]
+        more += [g for g in self.library if g is not hero and g not in more]
+        return more[:LIB_COLS]
 
     @property
-    def _recent_top(self) -> int:
-        top = HDR_H + 2
-        if self.hero_game:
-            top += HERO_H + 6
-        return top + LABEL_H
+    def _covers_top(self) -> int:
+        return SIDE + HERO_H + GAP + 2
 
     @property
     def _library_top(self) -> int:
-        top = self._recent_top
-        if self.more_recent:
-            top += LIB_H + RECENT_CAPTION + 6
-        else:
-            top -= LABEL_H
-        return top + LABEL_H
+        return self._covers_top + LIB_H + GAP
 
     @property
     def _natural_h(self) -> int:
-        if not self._found or not self._games:
-            return HDR_H + 190
-        return self._library_top + self.rows * (LIB_H + LIB_GAP) + _th.PAD - LIB_GAP + 4
+        if not self._games:
+            return 150
+        if self.style == "banner":
+            return HERO_H + 2 * SIDE
+        if self.style == "library":
+            return self._library_top + self.rows * (LIB_H + GAP) - GAP + SIDE
+        return self._covers_top + (LIB_H if self.more_recent else -GAP - 2) + SIDE
 
-    def _on_resize_extra(self, nw: int, nh: int) -> None:
-        rows = round((nh - self._library_top - _th.PAD + LIB_GAP) / (LIB_H + LIB_GAP))
-        self._home_block()["rows"] = max(1, min(6, rows))
-
-    def _save_geometry(self) -> None:
-        blk = self._home_block()
-        blk["x"], blk["y"] = self._win_x(), self._win_y()
-        config.save(self.mgr.data)
-
-    def _notify_collapse_change(self) -> None:
-        self._home_block()["collapsed"] = self._collapsed
-        config.save(self.mgr.data)
-
-    def rect(self):
-        return (self._win_x(), self._win_y(), self.W, self.H)
+    def _set_height(self, height: int) -> None:
+        self._home_block()["rows"] = max(1, min(6, round((height - self._library_top) / (LIB_H + GAP))))
 
     # ── Draw ───────────────────────────────────────────────
 
     def _draw(self) -> None:
-        self._spots = []
         t = self._theme()
-        count = len(self._games)
-        self.paint_header("Steam", meta=f"{count} game{'s' if count != 1 else ''}" if count else "")
-        if self._collapsed:
-            return
+        self._play_spot = None
         if not self._found:
-            self.paint_empty("steam", "Steam not found", "Install Steam and sign in once to see your games here.")
+            self.paint_empty("game", "Steam not found", "Install Steam and sign in once to see your games here.")
             return
         if not self._games:
-            self.paint_empty("steam", "No games installed", "Games you install in Steam show up here.")
+            self.paint_empty("game", "No games installed", "Games you install in Steam show up here.")
             return
         if self._motion is None:
             self._motion = TileMotion(self, t.txt, t.txt2)
         self._motion.clear()
-        caption = TYPE["caption"]
-
         hero = self.hero_game
-        if hero:
-            hx, hy, hw = SIDE - 4, HDR_H + 2, W_FIXED - 2 * (SIDE - 4)
-            def render_hero(value, game=hero):
-                return hero_photo(self.cv, game, hw, HERO_H, t, value)
-            item = self.cv.create_image(hx, hy, image=render_hero(self._motion.lift("hero")), anchor="nw")
-            self._motion.bind("hero", item, None, render_hero)
-            self._spots.append({"x1": hx, "y1": hy, "x2": hx + hw, "y2": hy + HERO_H, "key": "hero", "game": hero})
-            # The round Play button starts the game with one click.
-            self._play_spot = (hx + hw - 34 - 22, hy + HERO_H - 32 - 22, hx + hw - 34 + 22, hy + HERO_H - 32 + 22, hero)
-        else:
-            self._play_spot = None
-        more = self.more_recent
-        if more:
-            top = self._recent_top
-            self.cv.create_text(SIDE, top - LABEL_H // 2 + 2, text="Recently played", anchor="w",
-                                fill=t.txt2, font=caption)
-            for i, game in enumerate(more):
-                x = SIDE + i * (LIB_W + LIB_GAP)
-                self._cover(f"r{i}", game, x, top, LIB_W, LIB_H, t)
-                label = steam.played_label(game).split(" · ")[0]
-                self.cv.create_text(x + LIB_W // 2, top + LIB_H + 11, text=label, fill=t.txt3, font=caption)
+        x, y, w = SIDE, SIDE, W_FIXED - 2 * SIDE
 
-        top = self._library_top
-        self.cv.create_text(SIDE, top - LABEL_H // 2 + 2, text="Library", anchor="w", fill=t.txt2, font=caption)
-        library = self.library
-        total_rows = -(-len(library) // LIB_COLS)
-        self._lib_offset = max(0, min(self._lib_offset, total_rows - self.rows))
-        start = self._lib_offset * LIB_COLS
-        for n, game in enumerate(library[start:start + self.rows * LIB_COLS]):
-            col, row = n % LIB_COLS, n // LIB_COLS
-            x = SIDE + col * (LIB_W + LIB_GAP)
-            y = top + row * (LIB_H + LIB_GAP)
-            self._cover(f"l{start + n}", game, x, y, LIB_W, LIB_H, t)
-        if total_rows > self.rows:
-            more = "Scroll for more" if self._lib_offset == 0 else f"Row {self._lib_offset + 1} of {total_rows}"
-            self.cv.create_text(W_FIXED - SIDE, top - LABEL_H // 2 + 2, text=more,
-                                anchor="e", fill=t.txt3, font=caption)
+        def render_hero(value, game=hero):
+            return hero_photo(self.cv, game, w, HERO_H, t, value)
+        item = self.cv.create_image(x, y, image=render_hero(self._motion.lift("hero")), anchor="nw")
+        self._motion.bind("hero", item, None, render_hero)
+        self._spot("hero", hero, x, y, w, HERO_H)
+        # The round Play button starts the game with one click.
+        cx, cy = x + w - 34, y + HERO_H - 32
+        self._play_spot = (cx - 22, cy - 22, cx + 22, cy + 22, hero)
+        if self.style == "banner":
+            return
+        for i, game in enumerate(self.more_recent):
+            self._cover(f"r{i}", game, SIDE + i * (LIB_W + GAP), self._covers_top, LIB_W, LIB_H, t)
+        if self.style != "library":
+            return
+        library, top = self.library, self._library_top
+        offset = self._scroll_rows(-(-len(library) // LIB_COLS), self.rows, top)
+        first = offset * LIB_COLS
+        for n, game in enumerate(library[first:first + self.rows * LIB_COLS]):
+            self._cover(f"l{first + n}", game, SIDE + n % LIB_COLS * (LIB_W + GAP),
+                        top + n // LIB_COLS * (LIB_H + GAP), LIB_W, LIB_H, t)
+
+    def _spot(self, key, game, x, y, w, h) -> None:
+        self._spots.append({"x1": x, "y1": y, "x2": x + w, "y2": y + h, "key": key, "game": game,
+                            "right": lambda: self._game_menu(game, key)})
 
     def _cover(self, key, game, x, y, w, h, t) -> None:
         lift = self._motion.lift(key)
@@ -463,21 +431,15 @@ class SteamWidget(BaseWidget):
             return cover_photo(self.cv, game, w, h, t, value)
         item = self.cv.create_image(x - PAD_SHADOW, y - PAD_SHADOW, image=render(lift), anchor="nw")
         self._motion.bind(key, item, None, render)
-        self._spots.append({"x1": x, "y1": y, "x2": x + w, "y2": y + h, "key": key, "game": game})
+        self._spot(key, game, x, y, w, h)
 
     # ── Pointer ────────────────────────────────────────────
 
-    def _hit(self, x, y):
-        return next((s for s in self._spots if s["x1"] <= x <= s["x2"] and s["y1"] <= y <= s["y2"]), None)
-
     def _on_cursor(self, e) -> None:
-        super()._on_cursor(e)
         if self._mode:
             return
-        spot = self._hit(e.x, e.y)
-        key = spot["key"] if spot else None
-        if spot and not self._edge(e.x, e.y):
-            self.cv.config(cursor="hand2")
+        super()._on_cursor(e)
+        key = (self._hit(e.x, e.y) or {}).get("key")
         if key != self._hov:
             self._hov = key
             if self._motion is not None:
@@ -488,26 +450,16 @@ class SteamWidget(BaseWidget):
             self._hov = None
             self._motion.hover(None)
 
-    def _wheel(self, e):
-        if self._collapsed or self._mode or not e.delta:
-            return None
-        before = self._lib_offset
-        self._lib_offset = max(0, self._lib_offset + (-1 if e.delta > 0 else 1))
-        self.redraw()
-        if self._lib_offset != before and self._motion is not None:
-            self._motion.springs.clear()
-        return "break"
-
     def _on_press_extra(self, e) -> None:
-        spot = getattr(self, "_play_spot", None)
+        spot = self._play_spot
         self._pending_play = None
-        if spot and spot[0] <= e.x <= spot[2] and spot[1] <= e.y <= spot[3] and not self._collapsed:
+        if spot and spot[0] <= e.x <= spot[2] and spot[1] <= e.y <= spot[3]:
             self._pending_play = spot[4]
-            self._mode = ""                       # a click on Play, not a drag
+        elif not self._mode:
+            self._mode = "drag"                   # covers fill the widget: they move it as well
 
     def _on_release_extra(self, e) -> None:
-        game = getattr(self, "_pending_play", None)
-        self._pending_play = None
+        game, self._pending_play = self._pending_play, None
         if game is not None and not self._moved:
             self.play(game, "hero")
 
@@ -524,19 +476,9 @@ class SteamWidget(BaseWidget):
         except OSError:
             pass
 
-    def _right_click(self, e) -> None:
-        spot = self._hit(e.x, e.y)
-        m = self.mgr._menu()
-        if spot:
-            game = spot["game"]
-            m.add_command(label=f"Play {game['name']}", command=lambda: self.play(game, spot["key"]))
-            m.add_command(label="Show in Steam",
-                          command=lambda: os.startfile(f"steam://nav/games/details/{game['appid']}"))
-            m.add_command(label="Store page", command=lambda: os.startfile(f"steam://store/{game['appid']}"))
-            m.add_separator()
-        m.add_command(label="Refresh", command=lambda: (self._reload(), self.redraw()))
-        m.add_command(label="Remove widget", command=self.mgr.remove_steam)
-        m.add_separator()
-        m.add_command(label="⚙  Settings", command=self.mgr.open_settings)
-        self.mgr.root.focus_force()
-        m.tk_popup(e.x_root, e.y_root)
+    def _game_menu(self, game, key) -> None:
+        self.mgr.popup([
+            (f"Play {game['name']}", "play", lambda: self.play(game, key)),
+            ("Show in Steam", "game", lambda: os.startfile(f"steam://nav/games/details/{game['appid']}")),
+            ("Store page", "link", lambda: os.startfile(f"steam://store/{game['appid']}")),
+            None, *self.mgr.widget_menu_items(self)])

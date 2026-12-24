@@ -4,7 +4,7 @@ No tkinter imports here — pure data.
 """
 from __future__ import annotations
 import json, os, sys, copy
-from desktop_widgets.theme import Theme, PRESETS
+from desktop_widgets.theme import Theme, MODES, OLD_LIGHT, for_mode
 from desktop_widgets.services.safe_io import atomic_write_json
 
 # ── Data file location ─────────────────────────────────────
@@ -25,104 +25,92 @@ def _default() -> dict:
     return {
         "version":  3,
         "next_id":  3,
-        "theme":    Theme().to_dict(),
+        "mode":     "auto",       # auto (as Windows), light or dark
         "groups": [
-            {"id": 1, "name": "Programs", "apps": [], "x": 60,  "y": 60,  "cols": 5,
-             "collapsed": False, "theme_override": None},
-            {"id": 2, "name": "Games",    "apps": [], "x": 60,  "y": 340, "cols": 5,
-             "collapsed": False, "theme_override": None},
+            {"id": 1, "name": "Programs", "apps": [], "x": 60,  "y": 60,  "units": 2,
+             "layout": "icons"},
+            {"id": 2, "name": "Games",    "apps": [], "x": 60,  "y": 340, "units": 2,
+             "layout": "icons"},
         ],
         "stats": {
             "enabled":  False,
             "x": 300, "y": 60, "w": 240, "h": 280,
-            "collapsed": False,
             "metrics": ["cpu", "ram", "gpu", "disk"],
-            "theme_override": None,
         },
         "statsplus": {
             "enabled": False,
             "x": 460, "y": 60, "w": 260, "h": 310,
-            "collapsed": False,
             "metrics": ["cpu_pct", "cpu_temp", "ram_pct", "gpu_pct", "gpu_temp"],
-            "theme_override": None,
         },
         "notes": {
             "enabled": False,
             "x": 620, "y": 60, "w": 240, "h": 300,
-            "collapsed": False,
             "text": "",
-            "theme_override": None,
         },
-        "docs_widgets": [],   # list of {id, name, files, x, y, cols, collapsed, theme_override}
-        "stacks": [],         # list of {id, name, groups: [folder ids], active, cols, x, y, collapsed, theme_override}
+        "docs_widgets": [],   # list of {id, name, files, x, y, units}
+        "stacks": [],         # list of {id, name, groups: [group ids], active, units, x, y}
         "network": {
             "enabled":  False,
             "x": 300, "y": 360, "w": 240, "h": 120,
-            "collapsed": False,
-            "theme_override": None,
         },
         "media": {
             "enabled":  False,
             "x": 100, "y": 100, "w": 300,
-            "collapsed": False,
-            "theme_override": None,
         },
         "steam": {
             "enabled":  False,
             "x": 140, "y": 140, "rows": 1,
-            "collapsed": False,
-            "theme_override": None,
         },
-        "corner_radius": 14,
-        "theme_preset": "Dark",
-        "design_revision": 4,
-        "resize_enabled": True,
+        "design_revision": 5,
         "tray_corner": "bottom_right",
     }
 
 
+def _to_design_5(d: dict) -> None:
+    """The simpler app (1.1.5): light or dark only, no title bars, collapsing or
+    saved layouts, and widgets that are a whole number of columns wide."""
+    from desktop_widgets.theme import units_for
+    theme = d.pop("theme", None) or {}
+    name = d.pop("theme_preset", None)
+    if name == "Wallpaper":
+        bg = str(theme.get("bg", "#000000")).lstrip("#")
+        light = sum(int(bg[i:i + 2], 16) for i in (0, 2, 4)) > 384
+    else:
+        light = name in OLD_LIGHT
+    d["mode"] = "light" if light else "dark"
+    for old in ("mascot", "mascot_offered", "corner_radius", "resize_enabled", "cell_size", "layouts",
+                "active_layout", "organize_undo", "arrange_undo", "make_room"):
+        d.pop(old, None)
+    if d.get("icon_size") == 52:
+        d["icon_size"] = 48
+    apps = {g.get("id"): len(g.get("apps", [])) for g in d.get("groups", [])}
+    for g in d.get("groups", []):
+        layout = g.get("layout")
+        g["layout"] = layout if layout == "dock" else "tiles" if layout == "bento" else "icons"
+        g["units"] = units_for(max(2, min(g.pop("cols", 5), max(apps[g.get("id")], 2))) * 72 + 20)
+    for st in d.get("stacks", []):
+        most = max([apps.get(gid, 0) for gid in st.get("groups", [])] + [4])
+        st["units"] = max(2, units_for(min(st.pop("cols", 5), most) * 72 + 20))
+        st.pop("layout", None)
+    for dw in d.get("docs_widgets", []):
+        dw["units"] = max(2, units_for(dw.pop("cols", 4) * 72 + 20))
+    if isinstance(d.get("notes"), dict):
+        d["notes"]["units"] = units_for(d["notes"].pop("w", 240))
+    if isinstance(d.get("statsplus"), dict):
+        d["statsplus"].pop("cols", None)
+        d["statsplus"].setdefault("layout", "graphs")
+    singles = [d[k] for k in ("statsplus", "notes", "media", "steam") if isinstance(d.get(k), dict)]
+    for blk in d.get("groups", []) + d.get("stacks", []) + d.get("docs_widgets", []) + singles:
+        blk.pop("collapsed", None)
+        blk.pop("theme_override", None)
+    d["tidy_once"] = bool(apps or singles)      # sizes changed: line everything up at the next start
+    d["design_revision"] = 5
+
+
 def _migrate(d: dict) -> dict:
     """Bring old data format up to current version."""
-    for old in ("mascot", "mascot_offered"):      # mascottes were removed after 1.1.4
-        d.pop(old, None)
-    if not d.get("design_revision"):
-        d["corner_radius"] = 16
-        d["design_revision"] = 1
-        if d.get("theme_preset", "Dark Blue") == "Dark Blue":
-            d["theme"] = Theme().to_dict()
-            d["theme_preset"] = "Graphite"
-    if d.get("design_revision", 1) < 2:
-        # Windows 11 redesign: themes map to the new set, corners and icons
-        # follow the new defaults once (they stay adjustable in Settings).
-        from desktop_widgets.theme import LEGACY_PRESETS
-        def new_name(name):
-            if name in PRESETS and name not in LEGACY_PRESETS:
-                return name
-            return LEGACY_PRESETS.get(name, "Dark")
-        d["theme_preset"] = new_name(d.get("theme_preset", "Dark"))
-        d["theme"] = PRESETS[d["theme_preset"]].to_dict()
-        blocks = list(d.get("groups", [])) + list(d.get("docs_widgets", []))
-        blocks += [d[k] for k in ("statsplus", "notes", "media", "steam") if isinstance(d.get(k), dict)]
-        for blk in blocks:
-            override = blk.get("theme_override")
-            if override and override.get("__preset__"):
-                name = new_name(override["__preset__"])
-                blk["theme_override"] = {**PRESETS[name].to_dict(), "__preset__": name}
-            elif override:
-                blk["theme_override"] = None
-        d["corner_radius"] = 8
-        if d.get("icon_size") == 52:
-            d["icon_size"] = 48
-        d["design_revision"] = 2
-    if d.get("design_revision", 1) < 3:
-        # Soft solid cards (1.1.3): rounder by default; a chosen style stays.
-        if d.get("corner_radius", 8) == 8:
-            d["corner_radius"] = 14
-        d["design_revision"] = 3
-    if d.get("design_revision", 1) < 4:
-        # Bento tiles need a little more height: make room once at the next start.
-        d["make_room"] = True
-        d["design_revision"] = 4
+    if d.get("design_revision", 0) < 5:
+        _to_design_5(d)
     # Apps dropped from Explorer were saved with forward slashes, which
     # broke their icons. Normalise them once on load.
     from desktop_widgets.services.apps import normalize_path
@@ -136,14 +124,12 @@ def _migrate(d: dict) -> dict:
             if f.get("path"):
                 f["path"] = normalize_path(f["path"])
 
-    # v1 → v2: add collapsed, theme_override to groups
     for g in d.get("groups", []):
-        g.setdefault("collapsed", False)
-        g.setdefault("theme_override", None)
         g.setdefault("apps", [])
         g.setdefault("x", 60)
         g.setdefault("y", 60)
-        g.setdefault("cols", 5)
+        g.setdefault("units", 2)
+        g.setdefault("layout", "icons")
 
     # Add stats / network blocks if missing
     if "stats" not in d:
@@ -164,8 +150,6 @@ def _migrate(d: dict) -> dict:
                                   "w": pos.get("w", 240), "h": pos.get("h", 120)})
 
     for blk in ("stats", "network"):
-        d[blk].setdefault("collapsed", False)
-        d[blk].setdefault("theme_override", None)
         d[blk].setdefault("metrics", ["cpu", "ram", "gpu", "disk"])
 
     # v2 → v3: statsplus, notes, docs_widgets
@@ -176,15 +160,12 @@ def _migrate(d: dict) -> dict:
     if "docs_widgets" not in d:
         d["docs_widgets"] = []
     for dw in d["docs_widgets"]:
-        dw.setdefault("collapsed", False)
-        dw.setdefault("theme_override", None)
         dw.setdefault("files", [])
-        dw.setdefault("cols", 3)
+        dw.setdefault("units", 2)
 
-    d.setdefault("theme", Theme().to_dict())
+    if d.get("mode") not in MODES:
+        d["mode"] = "auto"
     d.setdefault("next_id", 3)
-    d.setdefault("corner_radius", 0)
-    d.setdefault("resize_enabled", True)
     from desktop_widgets.services.screens import CORNERS
     if d.get("tray_corner") not in CORNERS:
         d["tray_corner"] = "bottom_right"
@@ -192,9 +173,6 @@ def _migrate(d: dict) -> dict:
         d["steam"] = _default()["steam"]
     if "media" not in d:
         d["media"] = _default()["media"]
-    else:
-        d["media"].setdefault("collapsed", False)
-        d["media"].setdefault("theme_override", None)
     # Folder stacks: keep only folders that still exist, each in one stack.
     ids, seen = {g.get("id") for g in d.get("groups", [])}, set()
     stacks = []
@@ -202,8 +180,7 @@ def _migrate(d: dict) -> dict:
         st["groups"] = [gid for gid in st.get("groups", []) if gid in ids and gid not in seen]
         seen.update(st["groups"])
         if st["groups"]:
-            for key, value in (("name", "Stack"), ("active", 0), ("cols", 5), ("x", 60), ("y", 60),
-                               ("collapsed", False), ("theme_override", None)):
+            for key, value in (("name", "Stack"), ("active", 0), ("units", 2), ("x", 60), ("y", 60)):
                 st.setdefault(key, value)
             stacks.append(st)
     d["stacks"] = stacks
@@ -245,36 +222,6 @@ def save(data: dict) -> None:
         print(f"[config] save error: {e}")
 
 
-def get_corner_radius(data: dict) -> int:
-    """Return the global corner radius setting (0 = square, up to 16)."""
-    return max(0, min(24, int(data.get("corner_radius", 8))))
-
-
-def get_theme(data: dict, override: dict | None = None) -> Theme:
-    """Return the active Theme, optionally merged with a widget-level override.
-
-    override can now be a full preset dict (stored with a '__preset__' key)
-    or None to use the global theme.
-    """
-    from desktop_widgets.theme import PRESETS
-    base = Theme.from_dict(data.get("theme", {}))
-    if override:
-        preset_name = override.get("__preset__")
-        from desktop_widgets.theme import LEGACY_PRESETS
-        if preset_name == "Wallpaper":
-            from desktop_widgets.services import wallpaper
-            live = wallpaper.theme()
-            if live is not None:
-                return live
-        if preset_name not in PRESETS:
-            preset_name = LEGACY_PRESETS.get(preset_name, preset_name)
-        if preset_name and preset_name in PRESETS:
-            return PRESETS[preset_name]
-        # Legacy: manual key/value overrides (kept for backwards compat)
-        merged = base.copy()
-        for k, v in override.items():
-            if k.startswith("__"): continue
-            if v is not None and hasattr(merged, k):
-                setattr(merged, k, v)
-        return merged
-    return base
+def get_theme(data: dict) -> Theme:
+    """The light or dark colours, as chosen in Settings."""
+    return for_mode(data.get("mode", "auto"))

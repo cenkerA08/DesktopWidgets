@@ -92,8 +92,7 @@ class ManagerTests(unittest.TestCase):
                         patch.object(manager_mod, "TRAY_OK", False),
                         patch("desktop_widgets.services.apps.repair_missing_shortcuts", return_value=False),
                         patch("desktop_widgets.services.screens.work_areas", return_value=(AREA,)),
-                        # The slide animation is timing-based; jump straight to the end.
-                        patch.object(manager_mod.Manager, "_glide", lambda self, moves: None)]
+                        patch.object(manager_mod, "work_areas", return_value=(AREA,))]
         for p in self.patches:
             p.start()
         self.mgr = manager_mod.Manager()
@@ -104,6 +103,41 @@ class ManagerTests(unittest.TestCase):
         gc.collect()   # free Tk on the main thread
         for p in self.patches:
             p.stop()
+
+    def rects(self):
+        return [w.rect() for w in self.mgr.all_widgets()]
+
+    def assert_no_overlap(self):
+        rects = self.rects()
+        for i, a in enumerate(rects):
+            for b in rects[i + 1:]:
+                self.assertFalse(_overlap(a, b), (a, b))
+
+    def test_every_new_widget_finds_a_free_spot(self):
+        with patch.object(self.mgr, "add_app"), patch.object(self.mgr, "ask_folder", return_value="C:/"):
+            for kind, look in (("apps", "dock"), ("apps", "tiles"), ("apps", "tabs"), ("notes", "small"),
+                               ("system", "graphs"), ("media", "player"), ("files", "shortcuts")):
+                self.assertIsNotNone(self.mgr.add_widget(kind, look), (kind, look))
+                self.assert_no_overlap()
+
+    def test_growing_widgets_push_others_aside_even_while_they_slide(self):
+        with patch.dict(os.environ, {"DESKTOPWIDGETS_REDUCED_MOTION": "0"}):
+            self.mgr.add_widget("notes", "small")
+            self.mgr.add_widget("system", "rings")
+            self.mgr.add_widget("notes", "large")            # both grow, one right after the other
+            self.mgr.add_widget("system", "graphs")
+        homes = [(w._home_block()["x"], w._home_block()["y"], w.W, w.H) for w in self.mgr.all_widgets()]
+        for i, a in enumerate(homes):
+            for b in homes[i + 1:]:
+                self.assertFalse(_overlap(a, b), (a, b))
+
+    def test_types_change_in_place_and_keep_the_apps(self):
+        widget = self.mgr.wins[2]
+        for look in ("tiles", "dock", "tabs", "icons", "dock", "tiles", "icons"):
+            widget = self.mgr.set_look(widget, look)
+            self.assertEqual(len(widget.group["apps"]), 9, look)
+            self.assert_no_overlap()
+        self.assertEqual(self.mgr.data["stacks"], [])
 
     def state(self):
         return {gid: (w._win_x(), w._win_y(), w.W) for gid, w in self.mgr.wins.items()}
@@ -139,7 +173,7 @@ class ManagerTests(unittest.TestCase):
         screen = ArrangeScreen(self.mgr)
         screen.choose("dashboard")
         screen.keep()
-        self.assertEqual(self.mgr.data["arrange_style"], "dashboard")
+        self.assertFalse(screen.win.winfo_exists())
         self.assertIn("arrange_undo", self.mgr.data)
 
 

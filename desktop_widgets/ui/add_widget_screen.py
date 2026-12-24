@@ -1,103 +1,183 @@
-"""Widget picker using the same rounded shell and cards as settings and the widgets."""
+"""Add widget: pick a kind on the left, then what it should look like."""
+from __future__ import annotations
+
 import tkinter as tk
-from desktop_widgets import config
-from desktop_widgets.theme import CHROMA, TYPE, R_PANEL, ICON
-from desktop_widgets import theme as theme_mod
-from desktop_widgets.services.screens import area_for
-from desktop_widgets.ui.components import paint_shell
-from desktop_widgets.widgets.base_widget import _rounded_rect
-from desktop_widgets.ui.drawing import widget_icon, recolor_shape, glyph
-from desktop_widgets.ui.tiles import _mix
+
 from PIL import Image, ImageDraw, ImageTk
-from desktop_widgets.ui import motion
+
+from desktop_widgets import config
+from desktop_widgets import theme as th
+from desktop_widgets.theme import ICON, TYPE, on_color
+from desktop_widgets.ui import motion, previews
+from desktop_widgets.ui.components import NavItem, close_button, open_window
+from desktop_widgets.ui.drawing import rounded_rect
+
+# kind: (name, icon, question, [(look, name, what it is)])
+KINDS = {
+    "apps": ("Apps", "apps", "Choose how your apps look", [
+        ("dock", "Dock", "A slim bar, one click to open"),
+        ("icons", "Icons", "Apps in rows, with their names"),
+        ("tiles", "Tiles", "Your most used app is the biggest"),
+        ("tabs", "Tabs", "Several groups in one widget")]),
+    "media": ("Media", "music", "Choose a media player", [
+        ("player", "Player", "Large cover with a spinning record"),
+        ("compact", "Compact", "One slim row")]),
+    "steam": ("Steam", "game", "Choose which games to show", [
+        ("recent", "Recent", "Your last game and four before it"),
+        ("library", "Library", "Recent games and all installed ones"),
+        ("banner", "Banner", "Only the game you played last")]),
+    "system": ("System", "stats", "Choose how your PC is shown", [
+        ("rings", "Rings", "CPU, memory and GPU at a glance"),
+        ("graphs", "Graphs", "A graph and the details you pick")]),
+    "notes": ("Notes", "note", "Choose a size", [
+        ("small", "Small", "A sticky note"),
+        ("large", "Large", "Room for a list")]),
+    "files": ("Files", "folder", "Choose which files to show", [
+        ("folder", "Folder", "What is in a folder, like Downloads"),
+        ("shortcuts", "Shortcuts", "Files you pick yourself")]),
+}
+W, H, NAV_W = 900, 588, 212
+CARD_W, CARD_H, PIC_H = 312, 236, 172
 
 
-def _hex(rgb):
-    return '#%02x%02x%02x' % rgb
-
-
-def _badge(kind, color, base, size=44):
-    """Icon on a rounded square softly tinted with its colour."""
-    S = 3
-    image = Image.new('RGBA', (size*S, size*S), _mix(base, color, 0.16) + (0,))
-    ImageDraw.Draw(image).rounded_rectangle((0, 0, size*S-1, size*S-1), radius=8*S,
-                                            fill=_mix(base, color, 0.16) + (255,))
-    icon = widget_icon(kind, color, size=22*S)
-    image.alpha_composite(icon, ((size*S-icon.width)//2, (size*S-icon.height)//2))
-    return image.resize((size, size), Image.Resampling.LANCZOS)
+def current_look(mgr, kind: str) -> str | None:
+    """The look on the desktop now, for kinds there is only one widget of."""
+    key = "statsplus" if kind == "system" else kind
+    widget = getattr(mgr, f"{key}_win", None) if kind not in ("apps", "files") else None
+    if widget is None:
+        return None
+    if kind == "notes":
+        return "small" if widget.units == 1 else "large"
+    return widget._home_block().get("layout") or KINDS[kind][3][0][0]
 
 
 class AddWidgetScreen:
-    def __init__(self, mgr):
+    def __init__(self, mgr, kind: str = "apps"):
         self.mgr = mgr
-        t = config.get_theme(mgr.data)
-        left, top, right, bottom = area_for(mgr.root, mgr.root.winfo_pointerx(), mgr.root.winfo_pointery())
-        width, height = min(640, right-left-40), min(488, bottom-top-40)
-        self.win = tk.Toplevel(mgr.root)
-        self.win.overrideredirect(True)
-        self.win.attributes('-transparentcolor', CHROMA)
-        self.win.attributes('-topmost', True)
-        self.win.configure(bg=CHROMA)
-        self.win.geometry(f'{width}x{height}+{left+(right-left-width)//2}+{top+(bottom-top-height)//2}')
-        self.win.bind('<Escape>', lambda e: self.close())
-        cv = tk.Canvas(self.win, bg=CHROMA, highlightthickness=0)
-        cv.pack(fill='both', expand=True)
-        paint_shell(cv, width, height, t, 'Add a widget', self.close)
-        # Each kind gets its own colour from the theme, used for its badge.
-        choices = [('Apps', 'Your apps and games', 'folder', t.accent, mgr.new_group_dialog),
-                   ('System stats', 'Live CPU, RAM and GPU graphs', 'statsplus', t.accent, mgr.toggle_statsplus),
-                   ('Notes', 'A space for your ideas', 'notes', t.accent, mgr.toggle_notes),
-                   ('Files', 'A folder, like Downloads', 'docs', t.accent, mgr.new_docs_dialog),
-                   ('Media', 'Control what is playing', 'media', t.accent, mgr.toggle_media),
-                   ('App tabs', 'App groups with tabs', 'stack', t.accent,
-                    mgr.new_stack_dialog),
-                   ('Steam', 'Your recent games and installed library', 'steam', t.accent,
-                    mgr.toggle_steam)]
-        rows = (len(choices) + 1) // 2
-        cw, ch = (width-60)//2, (height-128)//rows
-        self._icons = []
-        self.card_bounds = {}
-        for i, (label, desc, key, color, command) in enumerate(choices):
-            x, y = 24+(i % 2)*(cw+12), 84+(i//2)*(ch+10)
-            card_width = width-48 if i == len(choices)-1 and len(choices) % 2 else cw
-            self.card_bounds[key] = (x, y, card_width, ch)
-            active = key in ('notes', 'statsplus', 'media', 'steam') and mgr.data.get(key, {}).get('enabled', False)
-            tag = f'choice_{i}'
-            before = set(cv.find_all())
-            shape = _rounded_rect(cv, x, y, x+card_width, y+ch, R_PANEL, fill=t.btn, outline=t.border)
-            badge = ImageTk.PhotoImage(_badge(key, color, t.btn), master=cv)
-            self._icons.append(badge)
-            cy = y + ch//2
-            cv.create_image(x+18, cy, image=badge, anchor='w')
-            cv.create_text(x+76, cy-10, text=label, anchor='w', fill=t.txt, font=TYPE['strong'])
-            cv.create_text(x+76, cy+10, text='Already on your desktop' if active else desc,
-                           anchor='w', fill=t.txt2, font=TYPE['caption'])
-            if active:
-                cv.create_text(x+card_width-20, cy, text=ICON['check'], anchor='e',
-                               fill=t.ok, font=(theme_mod.ICON_FONT, -14))
-            else:
-                glyph(cv, x+card_width-28, cy, 'add', t.txt2, 13)
-            for item in set(cv.find_all())-before:
-                cv.addtag_withtag(tag, item)
-            if not active:
-                cv.tag_bind(tag, '<ButtonRelease-1>', lambda e, cmd=command: self._choose(cmd))
-                cv.tag_bind(tag, '<Enter>', lambda e, s=shape: self._hover(cv, s, True, t))
-                cv.tag_bind(tag, '<Leave>', lambda e, s=shape: self._hover(cv, s, False, t))
+        self.t = t = config.get_theme(mgr.data)
+        self.win, cv = open_window(mgr, W, H, t)
+        self.cv = cv
+        rounded_rect(cv, 1, 1, NAV_W, H - 1, th.R_WIN - 1, fill=th.mix(t.bg, t.txt, 0.05), corners="left")
+        cv.create_text(24, 37, text="Add widget", anchor="w", fill=t.txt, font=TYPE["display"])
+        self.nav = {}
+        holder = tk.Frame(cv, bg=th.mix(t.bg, t.txt, 0.05))
+        cv.create_window(12, 74, window=holder, anchor="nw")
+        for key, (name, icon, _question, _looks) in KINDS.items():
+            item = NavItem(holder, name, icon, lambda k=key: self.show(k), t, selected=key == kind,
+                           width=NAV_W - 24, height=38)
+            item.pack(pady=(0, 6))
+            self.nav[key] = item
+        close_button(cv, W - 44, 12, t, self.close)
+        self.kind = self.chosen = None
+        self._pictures: dict = {}
+        self._waiting = None
+        self.boxes: dict = {}
+        cv.bind("<Motion>", lambda e: self._point(self._at(e.x, e.y)))
+        cv.bind("<ButtonRelease-1>", lambda e: self._at(e.x, e.y) and self.add(self._at(e.x, e.y)))
+        for key, step in (("<Right>", 1), ("<Left>", -1), ("<Down>", 2), ("<Up>", -2)):
+            self.win.bind(key, lambda e, s=step: self._step(s))
+        self.win.bind("<Return>", lambda e: self.add(self.chosen))
+        self.win.bind("<Escape>", lambda e: self.close())
+        self.win.bind("<Destroy>", self._destroyed)
+        self.show(kind)
         self.win.focus_force()
-        self.win.bind('<Destroy>', self._destroyed)
 
-    @staticmethod
-    def _hover(cv, shape, on, t):
-        cv.config(cursor='hand2' if on else '')
-        recolor_shape(cv, shape, t.btn_h if on else t.btn)
+    def show(self, kind: str) -> None:
+        self.kind, t, cv = kind, self.t, self.cv
+        for key, item in self.nav.items():
+            item.set_selected(key == kind)
+        _name, _icon, question, looks = KINDS[kind]
+        self.now = current_look(self.mgr, kind)
+        cv.delete("page")
+        cv.create_text(NAV_W + 24, 34, text=question, anchor="w", fill=t.txt, font=TYPE["title"], tags="page")
+        self.boxes, self._photos = {}, []
+        for i, (look, name, detail) in enumerate(looks):
+            x, y = NAV_W + 24 + i % 2 * (CARD_W + 16), 60 + i // 2 * (CARD_H + 14)
+            self.boxes[look] = (x, y)
+            cv.addtag_withtag("page", rounded_rect(cv, x, y, x + CARD_W, y + CARD_H, 14, fill=t.btn, outline=t.border))
+            cv.create_image(x + 8, y + 8, anchor="nw", tags=("page", f"pic_{look}"))
+            cv.create_text(x + 14, y + PIC_H + 25, text=name, anchor="w", fill=t.txt, font=TYPE["strong"], tags="page")
+            cv.create_text(x + 14, y + PIC_H + 45, text=detail, anchor="w", fill=t.txt2, font=TYPE["caption"], tags="page")
+        self.chosen = None
+        self._point(self.now or looks[0][0])
+        self._draw_next()
 
-    def _destroyed(self, event):
+    def _draw_next(self) -> None:
+        """Pictures come in one at a time, so the screen itself opens at once."""
+        self._waiting = None
+        for look in self.boxes:
+            key = (self.kind, look)
+            if key not in self._pictures:
+                self._pictures[key] = self._picture(look)
+                self._waiting = self.win.after(1, self._draw_next)
+            self.cv.itemconfigure(f"pic_{look}", image=self._pictures[key])
+            if self._waiting:
+                return
+
+    def _picture(self, look: str):
+        w, h = CARD_W - 16, PIC_H
+        try:
+            image = previews.draw(self.kind, look, self.mgr.data, self.t, w, h)
+        except Exception as exc:                    # a picture must never stop someone adding a widget
+            print(f"[add widget] {self.kind}/{look}: {exc}")
+            image = Image.new("RGB", (w * 2, h * 2), self.t.btn_h)
+        mask = Image.new("L", image.size)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, image.width - 1, image.height - 1), radius=20, fill=255)
+        back = Image.new("RGB", image.size, self.t.btn)
+        back.paste(image, (0, 0), mask)
+        return ImageTk.PhotoImage(back.reduce(2), master=self.cv)
+
+    # ── Choosing ───────────────────────────────────────────
+
+    def _at(self, x, y) -> str | None:
+        return next((look for look, (bx, by) in self.boxes.items()
+                     if bx <= x < bx + CARD_W and by <= y < by + CARD_H), None)
+
+    def _point(self, look) -> None:
+        """Mark a card and show its button."""
+        over = look is not None
+        self.cv.config(cursor="hand2" if over and look != self.now else "")
+        if look is None or look == self.chosen:
+            return
+        self.chosen, t, cv = look, self.t, self.cv
+        cv.delete("mark")
+        for key, (x, y) in self.boxes.items():
+            if key != look and key != self.now:
+                continue
+            right, bottom = x + CARD_W - 12, y + CARD_H - 12
+            tags = ("page", "mark")
+            if key == look:
+                ring = rounded_rect(cv, x, y, x + CARD_W, y + CARD_H, 14, outline=t.accent, width=2)
+                cv.addtag_withtag("page", ring)
+                cv.addtag_withtag("mark", ring)
+            if key == self.now:
+                cv.create_text(right - 2, bottom - 15, text=ICON["check"], anchor="e", fill=t.ok,
+                               font=(th.ICON_FONT, -15), tags=tags)
+                continue
+            label = "Switch" if self.now else "Add"
+            pill = rounded_rect(cv, right - (72 if self.now else 60), bottom - 30, right, bottom, 8, fill=t.accent)
+            cv.addtag_withtag("page", pill)
+            cv.addtag_withtag("mark", pill)
+            cv.create_text(right - (36 if self.now else 30), bottom - 15, text=label, fill=on_color(t.accent),
+                           font=TYPE["strong"], tags=tags)
+
+    def _step(self, step: int) -> None:
+        looks = list(self.boxes)
+        self._point(looks[max(0, min(len(looks) - 1, looks.index(self.chosen) + step))])
+
+    def add(self, look: str) -> None:
+        if look == self.now:
+            return                                  # already on the desktop like this
+        kind = self.kind
+        self.close()
+        self.mgr.add_widget(kind, look)
+
+    def _destroyed(self, event) -> None:
         if event.widget is self.win:
             self.mgr._add_picker = None
 
-    def _choose(self, command):
-        self.close()
-        command()
-
-    def close(self):
+    def close(self) -> None:
+        if self._waiting:
+            self.win.after_cancel(self._waiting)
+            self._waiting = None
         motion.vanish(self.win)

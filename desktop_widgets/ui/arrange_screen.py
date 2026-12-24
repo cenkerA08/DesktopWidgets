@@ -31,8 +31,7 @@ class ArrangeScreen:
         self.started = False            # whether the desktop has been changed yet
         self._photos = {}
 
-        inputs = mgr._arrange_inputs()
-        self.blocks, by_area = inputs
+        by_area = mgr.widgets_by_area()
         # Preview the monitor that holds the most widgets.
         self.area = max(by_area, key=lambda a: len(by_area[a])) if by_area else \
             area_for(mgr.root, 0, 0)
@@ -43,7 +42,7 @@ class ArrangeScreen:
         current = {w: {"x": w._win_x(), "y": w._win_y(), "rw": w.W, "rh": w.H} for w in self.widgets}
         self.plans = [("current", "As it is now", "Your current arrangement", current)]
         for key, name, hint in arrange.STYLES:
-            spots = mgr.plan_arrangement(key, inputs)
+            spots = mgr.plan_arrangement(key)
             self.plans.append((key, name, hint, {w: s for w, s in spots.items() if w in self.widgets}))
 
         cols = 3
@@ -97,10 +96,7 @@ class ArrangeScreen:
 
     def _app_colors(self, widget):
         from desktop_widgets.ui.tiles import icon_color
-        blk = self.blocks.get(widget, {})
-        apps = blk.get("apps") or blk.get("files") or []
-        if hasattr(widget, "group"):
-            apps = widget.group.get("apps", apps)
+        apps = widget.group["apps"] if widget.KIND == "apps" else widget._items()
         colors = []
         for app in apps[:60]:
             try:
@@ -114,73 +110,68 @@ class ArrangeScreen:
         S, t = 2, self.t
         k = self.scale * S
         al, at = self.area[0], self.area[1]
-        # A plain screen in the theme's colours: a little darker than the widgets.
-        screen = mix(t.bg, "#000000" if not th.is_light(t) else "#ffffff", 0.45)
+        screen = "#d5dde9" if th.is_light(t) else "#2c3a55"         # as in Add widget
         img = Image.new("RGBA", (THUMB_W * S, self.thumb_h * S), screen)
         d = ImageDraw.Draw(img)
         for widget, spot in spots.items():
             x1, y1 = (spot["x"] - al) * k, (spot["y"] - at) * k
             x2, y2 = x1 + spot["rw"] * k, y1 + spot["rh"] * k
-            d.rounded_rectangle((x1, y1, x2, y2), radius=max(2, 6 * k), fill=t.bg,
+            d.rounded_rectangle((x1, y1, x2, y2), radius=max(3, 18 * k), fill=t.bg,
                                 outline=mix(t.bg, t.txt, 0.18))
-            hdr = 40 * k
-            if widget.__class__.__name__ != "DockWidget":
-                d.rounded_rectangle((x1 + 4 * k * 3, y1 + hdr * 0.38, x1 + min(x2 - x1, 150 * k), y1 + hdr * 0.58),
-                                radius=2, fill=mix(t.bg, t.txt, 0.45))
-            kind = getattr(widget, "__class__").__name__
-            body_top = y1 + hdr + (36 * k if kind == "StackWidget" else 0)
-            if kind == "DockWidget":
-                colors = self._app_colors(widget)
-                size = 30 * k
-                for i, color in enumerate(colors):
-                    cx = x1 + (i + 0.5) * (x2 - x1) / len(colors)
-                    d.rounded_rectangle((cx - size / 2, y2 - 16 * k - size, cx + size / 2, y2 - 16 * k),
-                                        radius=max(1, size * 0.25), fill=color)
-            elif kind in ("GroupWidget", "StackWidget") and widget.style != "grid" and not widget._collapsed:
-                from desktop_widgets.ui.app_cards import bento, slot_box
-                colors, order = self._app_colors(widget), widget._bento_order(widget.group)
-                slots = bento(len(order), widget.cols, hug=widget._hugs)[2]
-                for i, slot in zip(order, slots):
-                    if i >= len(colors):
-                        continue
-                    bx, by, bw, bh = slot_box(slot, 14, 0)
-                    box = (x1 + bx * k, body_top + by * k, x1 + (bx + bw) * k, body_top + (by + bh) * k)
-                    if box[3] <= y2:
-                        d.rounded_rectangle(box, radius=max(1, 12 * k), fill=mix(t.bg, colors[i], 0.6))
-            elif kind in ("GroupWidget", "StackWidget", "DocsWidget") and not widget._collapsed:
-                cols = max(1, round((spot["rw"] - 28) / 88))
-                cell_w, cell_h = (spot["rw"] - 28) / cols * k, 90 * k
-                size = min(cell_w, cell_h) * 0.5
-                for i, color in enumerate(self._app_colors(widget)):
-                    cx = x1 + 14 * k + (i % cols + 0.5) * cell_w
-                    cy = body_top + (i // cols + 0.42) * cell_h
-                    if cy + size / 2 > y2 - 4:
-                        break
-                    d.rounded_rectangle((cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2),
-                                        radius=max(1, size * 0.25), fill=color)
-            elif kind == "StatsPlusWidget":
-                pts = [(x1 + 20 * k + i * (x2 - x1 - 40 * k) / 9,
-                        y1 + hdr + 100 * k - [30, 45, 38, 60, 52, 70, 58, 80, 66, 74][i] * k) for i in range(10)]
-                d.line(pts, fill=t.accent, width=max(1, round(2 * k)))
-            elif kind == "MediaWidget":
-                a = 120 * k
-                d.rounded_rectangle((x1 + 30 * k, y1 + hdr + 16 * k, x1 + 30 * k + a, y1 + hdr + 16 * k + a),
-                                    radius=3, fill=mix(t.accent, t.bg, 0.35))
-                d.ellipse((x1 + (x2 - x1) / 2 - 22 * k, y2 - 70 * k, x1 + (x2 - x1) / 2 + 22 * k, y2 - 26 * k),
-                          fill=t.accent)
-            elif kind == "NotesWidget":
-                for i in range(4):
-                    yy = y1 + hdr + (24 + i * 26) * k
-                    if yy > y2 - 10:
-                        break
-                    d.line((x1 + 20 * k, yy, x2 - (40 + 50 * (i % 2)) * k, yy),
-                           fill=mix(t.bg, t.txt, 0.35), width=max(1, round(3 * k)))
+            self._contents(d, widget, x1, y1, spot["rw"], spot["rh"], k)
         img = img.resize((THUMB_W, self.thumb_h), Image.Resampling.LANCZOS)
         mask = Image.new("L", img.size)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, THUMB_W - 1, self.thumb_h - 1), radius=6, fill=255)
         out = Image.new("RGBA", img.size, t.bg)
         out.paste(img, (0, 0), mask)
         return out
+
+    def _contents(self, d, widget, x, y, w, h, k):
+        """A hint of what is in a widget, in its own pixels times k."""
+        t = self.t
+        def box(x1, y1, x2, y2, r, fill):
+            d.rounded_rectangle((x + x1 * k, y + y1 * k, x + x2 * k, y + y2 * k), radius=max(1, r * k), fill=fill)
+        faint = mix(t.bg, t.txt, 0.35)
+        kind = widget.KIND
+        if kind in ("apps", "files"):
+            colors = self._app_colors(widget)
+            if hasattr(widget, "_centres"):                         # a dock
+                size = widget._icon
+                for color, (cx, cy) in zip(colors, widget._centres):
+                    box(cx - size / 2, cy - size, cx + size / 2, cy, 12, color)
+            elif getattr(widget, "style", "") == "tiles" and colors:
+                from desktop_widgets.ui.app_cards import bento, pitch, slot_box
+                order = widget._bento_order(widget.group)
+                for i, slot in zip(order, bento(len(order), widget.cols, hug=False)[2]):
+                    bx, by, bw, bh = slot_box(slot, th.PAD, th.PAD, pitch(w, widget.cols))
+                    if i < len(colors) and by + bh <= h:
+                        box(bx, by, bx + bw, by + bh, 12, mix(t.bg, colors[i], 0.6))
+            else:
+                top, size = getattr(widget, "body_top", th.HDR_H + 4), th.ICON_SZ
+                box(16, 16, min(w - 16, 110), 28, 4, faint)
+                cols, cell = widget.grid_cols_at(w), widget.cell_h()
+                for i, color in enumerate(colors):
+                    cx, cy = 10 + (w - 20) * (i % cols + 0.5) / cols, top + 4 + i // cols * cell
+                    if cy + size > h:
+                        break
+                    box(cx - size / 2, cy, cx + size / 2, cy + size, 12, color)
+        elif kind == "media":
+            ax, ay, size = widget.geo.art
+            box(ax, ay, ax + size, ay + size, 10, mix(t.accent, t.bg, 0.35))
+            cx, r = widget.geo.controls["play_pause"]
+            box(cx - r, widget.geo.controls_y - r, cx + r, widget.geo.controls_y + r, r, t.accent)
+        elif kind == "steam":
+            box(14, 14, w - 14, min(h - 14, 164), 10, mix(t.accent, t.bg, 0.45))
+            for i in range(4):
+                if h > 200:
+                    box(14 + i * 84, 176, 90 + i * 84, 290, 8, mix(t.accent, t.bg, 0.6))
+        elif kind == "system":
+            for i in range(3):
+                cx = w * (i + 0.5) / 3
+                box(cx - 28, 20, cx + 28, 76, 28, mix(t.bg, t.accent, 0.55))
+        else:
+            for i in range(int((h - 60) // 24)):
+                box(16, 48 + i * 24, w - 24 - 30 * (i % 2), 54 + i * 24, 3, faint)
 
     def _draw_rings(self):
         self.cv.delete("ring")
@@ -200,7 +191,7 @@ class ArrangeScreen:
         if key == "current":
             snap = self.mgr.data.get("arrange_undo")
             if self.started and snap:
-                self.mgr._apply_snapshot(snap, animate=True)
+                self.mgr.undo_auto_arrange(forget=False)
             self.chosen = None
         else:
             self.mgr.auto_arrange(key, keep_undo=self.started)

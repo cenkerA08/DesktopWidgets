@@ -21,7 +21,8 @@ class WidgetUiTests(unittest.TestCase):
         self.root.withdraw()
         self.data = config._default()
         self.mgr = SimpleNamespace(root=self.root, data=self.data, wins={}, focus=None,
-                                   all_rects=lambda **kw: [], reflow_after_collapse=lambda w: None)
+                                   all_rects=lambda **kw: [], after_resize=Mock(), make_room=Mock(),
+                                   stack_wins={}, docs_wins={})
         self.saver = patch('desktop_widgets.config.save')
         self.saver.start()
 
@@ -29,16 +30,19 @@ class WidgetUiTests(unittest.TestCase):
         alpha = rounded_image(80, 40, 12, '#ffffff').getchannel('A')
         self.assertTrue(any(0 < value < 255 for value in alpha.tobytes()))
 
-    def test_add_widget_cards_form_an_even_grid(self):
-        for method in ('new_group_dialog', 'new_docs_dialog', 'toggle_statsplus', 'toggle_notes',
-                       'toggle_media', 'new_stack_dialog', 'toggle_steam'):
-            setattr(self.mgr, method, Mock())
-        screen = AddWidgetScreen(self.mgr)
-        folder, stack = screen.card_bounds['folder'], screen.card_bounds['stack']
-        self.assertEqual(folder[2], stack[2])                 # six cards, all the same width
-        self.assertGreater(stack[1], screen.card_bounds['docs'][1])
-        self.assertEqual(len(screen._icons), 7)
-        screen.close()
+    def test_add_widget_shows_every_type_and_adds_the_clicked_one(self):
+        from desktop_widgets.ui.add_widget_screen import KINDS
+        self.mgr.add_widget = Mock()
+        for key in ('statsplus', 'notes', 'media', 'steam'):
+            setattr(self.mgr, f'{key}_win', None)
+        for kind, (*_rest, looks) in KINDS.items():
+            screen = AddWidgetScreen(self.mgr, kind)
+            while screen._waiting:
+                self.root.update()
+            self.assertGreaterEqual(len(looks), 2)
+            look = looks[-1][0]
+            screen.add(look)
+            self.mgr.add_widget.assert_called_with(kind, look)
 
     def test_settings_navigation_has_uniform_dimensions(self):
         screen = SettingsScreen(self.mgr)
@@ -53,7 +57,7 @@ class WidgetUiTests(unittest.TestCase):
                 labels += [widget.itemcget(i, 'text') for i in widget.find_all()
                            if widget.type(i) == 'text' and widget.itemcget(i, 'text').isalpha()]
                 nav.append((int(widget.cget('width')), int(widget.cget('height'))))
-        self.assertEqual(labels, ['Appearance', 'Widgets', 'System'])
+        self.assertEqual(labels, ['Look', 'Desktop', 'System'])
         self.assertEqual(len(set(nav)), 1)
         screen.close()
 
@@ -68,7 +72,6 @@ class WidgetUiTests(unittest.TestCase):
         widget.win.geometry('300x200+-500+-200')
         self.root.update_idletasks()
         self.assertEqual((widget._win_x(), widget._win_y()), (-500, -200))
-        widget.toggle_collapse()
         widget.redraw()
         self.assertTrue(widget.cv.find_all())
 

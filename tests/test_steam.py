@@ -45,17 +45,12 @@ class SteamLibraryTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from desktop_widgets.manager import Manager
-        class Widget:
-            def rect(self):
-                return (100, 100, 380, 500)
-        steam_widget = Widget()
+        steam_widget = SimpleNamespace(rect=lambda: (100, 100, 380, 500))
         mgr = SimpleNamespace(wins={}, stack_wins={}, docs_wins={}, statsplus_win=None, media_win=None,
-                              notes_win=None, steam_win=steam_widget, root=None,
-                              data={'steam': {'enabled': True}})
-        with patch('desktop_widgets.services.screens.area_for', return_value=(0, 0, 1920, 1040)):
-            blocks, by_area = Manager._arrange_inputs(mgr)
-        self.assertIs(blocks[steam_widget], mgr.data['steam'])
-        self.assertIn(steam_widget, by_area[(0, 0, 1920, 1040)])
+                              notes_win=None, steam_win=steam_widget, root=None)
+        mgr.all_widgets = lambda: Manager.all_widgets(mgr)
+        with patch('desktop_widgets.manager.area_for', return_value=(0, 0, 1920, 1040)):
+            self.assertEqual(Manager.widgets_by_area(mgr), {(0, 0, 1920, 1040): [steam_widget]})
 
     def test_launch_url(self):
         self.assertEqual(steam.launch_url('440'), 'steam://rungameid/440')

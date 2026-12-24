@@ -102,7 +102,7 @@ def area_for(root, x, y, w=1, h=1):
     return select_area(x, y, w, h, work_areas(root))
 
 
-def clamp(x, y, w, h, area, margin=10):
+def clamp(x, y, w, h, area, margin=12):
     left, top, right, bottom = area
     return (max(left + margin, min(x, right - w - margin)),
             max(top + margin, min(y, bottom - h - margin)))

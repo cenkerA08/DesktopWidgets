@@ -1,10 +1,10 @@
-"""Quick launcher search and saved layouts."""
+"""Quick launcher search."""
 import gc
 import unittest
 from unittest.mock import patch
 
 from desktop_widgets import config
-from desktop_widgets.services import search, layouts
+from desktop_widgets.services import search
 import desktop_widgets.manager as manager_mod
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
@@ -55,25 +55,7 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(self.names("", data["usage"]), ["Far Cry 4"])
 
 
-class LayoutDataTests(unittest.TestCase):
-    def test_snapshot_round_trip(self):
-        d = _data()
-        layouts.save(d, "Work")
-        d["groups"][0].update(x=900, y=500, collapsed=True)
-        d["notes"]["enabled"] = True
-        layouts.apply_to_data(d, layouts.find(d, "work"))
-        self.assertEqual((d["groups"][0]["x"], d["groups"][0]["y"], d["groups"][0]["collapsed"]),
-                         (100, 100, False))
-        self.assertFalse(d["notes"]["enabled"])
-
-    def test_saving_same_name_replaces(self):
-        d = _data()
-        layouts.save(d, "Gaming")
-        layouts.save(d, "gaming")
-        self.assertEqual(len(d["layouts"]), 1)
-
-
-class LayoutManagerTests(unittest.TestCase):
+class LauncherTests(unittest.TestCase):
     def setUp(self):
         self.patches = [patch.object(config, "save"), patch.object(config, "load", return_value=_data()),
                         patch.object(manager_mod, "TRAY_OK", False),
@@ -92,20 +74,6 @@ class LayoutManagerTests(unittest.TestCase):
         gc.collect()   # free Tk on the main thread
         for p in self.patches:
             p.stop()
-
-    def test_switching_layouts_moves_widgets_and_toggles_extras(self):
-        self.mgr.save_layout("Work")
-        racing = self.mgr.wins[1]
-        racing.win.geometry("+700+400"); racing._save_geometry()
-        self.mgr.toggle_notes()
-        self.mgr.save_layout("Gaming")
-        self.mgr.apply_layout("Work")
-        self.assertEqual((racing._win_x(), racing._win_y()), (100, 100))
-        self.assertIsNone(self.mgr.notes_win)
-        self.mgr.apply_layout("Gaming")
-        self.assertEqual((racing._win_x(), racing._win_y()), (700, 400))
-        self.assertIsNotNone(self.mgr.notes_win)
-        self.assertEqual(self.mgr.data["active_layout"], "Gaming")
 
     def test_launcher_opens_and_closes(self):
         self.mgr.toggle_launcher()

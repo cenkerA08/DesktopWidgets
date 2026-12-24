@@ -1,11 +1,11 @@
 """Shared Windows 11 style controls for application screens: window shell,
-buttons, option cards, navigation items, scrollbars and the theme picker."""
+buttons, option cards, navigation items and scrollbars."""
 import tkinter as tk
 import tkinter.font as tkfont
-from desktop_widgets.widgets.base_widget import _rounded_rect
+from desktop_widgets.ui.drawing import rounded_rect as _rounded_rect
 from desktop_widgets.ui.drawing import recolor_shape
 from desktop_widgets import theme as th
-from desktop_widgets.theme import PRESETS, TYPE, R_WIN, R_CTRL, R_PANEL, mix, on_color
+from desktop_widgets.theme import TYPE, R_WIN, R_CTRL, R_PANEL, mix, on_color
 from desktop_widgets.ui import motion
 
 
@@ -98,6 +98,27 @@ def paint_shell(cv, width, height, theme, title, close, eyebrow='', glows=None, 
     close_button(cv, width-44, 12, theme, close)
 
 
+def open_window(mgr, width, height, theme, x=None, y=None):
+    """A borderless rounded window on the screen in use, in the middle unless a
+    spot is given. Returns (window, canvas); the canvas fills it."""
+    from desktop_widgets.services.screens import area_for, clamp
+    area = area_for(mgr.root, *((mgr.root.winfo_pointerx(), mgr.root.winfo_pointery()) if x is None else (x, y)))
+    if x is None:
+        x, y = (area[0]+area[2]-width)//2, (area[1]+area[3]-height)//2
+    x, y = clamp(x, y, width, height, area)
+    win = tk.Toplevel(mgr.root)
+    win.overrideredirect(True)
+    win.attributes('-topmost', True)
+    win.attributes('-transparentcolor', th.CHROMA)
+    win.configure(bg=th.CHROMA)
+    win.geometry(f'{width}x{height}+{x}+{y}')
+    cv = tk.Canvas(win, bg=th.CHROMA, highlightthickness=0)
+    cv.pack(fill='both', expand=True)
+    motion.appear(win)
+    _rounded_rect(cv, 0, 0, width, height, R_WIN, fill=theme.bg, outline=theme.border, hard=True)
+    return win, cv
+
+
 class RoundedButton(tk.Canvas):
     """Windows 11 button. accent=True is the filled primary button; set_selected
     turns a standard button into a toggled (accent) one."""
@@ -112,8 +133,10 @@ class RoundedButton(tk.Canvas):
         height = kw.pop('height', measure.metrics('linespace')+2*pady)
         fixed_bg = kw.pop('bg', None)
         fixed_fg = kw.pop('fg', None)
-        super().__init__(parent, width=width, height=height,
-                         bg=parent.cget('bg'), highlightthickness=0, cursor='hand2', takefocus=True)
+        under = parent.cget('bg')
+        super().__init__(parent, width=width, height=height,       # never a hole in the window
+                         bg=theme.bg if under == th.CHROMA else under,
+                         highlightthickness=0, cursor='hand2', takefocus=True)
         radius = height//2 if pill else R_CTRL
         light = th.is_light(theme)
         state = {'hover': False, 'press': False, 'focus': False}
@@ -181,7 +204,7 @@ class NavItem(tk.Canvas):
         def draw():
             self.delete('all')
             if state['selected'] or state['hover']:
-                fill = theme.btn if state['selected'] else theme.hov
+                fill = mix(self.cget('bg'), theme.txt, 0.09 if state['selected'] else 0.05)
                 _rounded_rect(self, 0, 0, width, height, R_CTRL, fill=fill)
             if state['selected']:
                 _rounded_rect(self, 0, height//2-8, 3, height//2+8, 1, fill=theme.accent)
@@ -230,55 +253,6 @@ class OptionButton(tk.Canvas):
         self.bind('<ButtonRelease-1>', lambda e: command())
         self.bind('<Return>', lambda e: command())
         self.bind('<space>', lambda e: command())
-
-
-def theme_picker(parent, theme, current, on_select, bg=None):
-    """Preview thumbnails of every theme, reused for global and per-widget themes."""
-    from desktop_widgets.theme import LEGACY_PRESETS
-    current = current if current in PRESETS else LEGACY_PRESETS.get(current, current)
-    background = bg or theme.bg
-    gallery = tk.Frame(parent, bg=background)
-    gallery.pack(fill='x')
-    cards = []
-    W, H = 128, 108
-    from desktop_widgets.services import wallpaper
-    choices = list(PRESETS.items())
-    live = wallpaper.theme()
-    if live is not None:
-        choices.insert(0, (wallpaper.NAME, live))
-    for name, preset in choices:
-        chosen = current == name
-        cv = tk.Canvas(gallery, width=W, height=H, bg=background,
-                       highlightthickness=0, cursor='hand2')
-        cards.append(cv)
-        cv.grid(row=(len(cards)-1)//4, column=(len(cards)-1) % 4, padx=(0, 10), pady=(0, 6))
-        # A small window: its surface, a card with a title line and an accent button.
-        _rounded_rect(cv, 0, 0, W, 80, R_PANEL, fill=preset.bg,
-                      outline=theme.accent if chosen else preset.border, width=2 if chosen else 1)
-        _rounded_rect(cv, 12, 14, W-12, 66, 6, fill=preset.btn, outline=preset.border)
-        cv.create_line(22, 28, 64, 28, fill=preset.txt, width=3, capstyle='round')
-        cv.create_line(22, 38, 52, 38, fill=preset.txt2, width=3, capstyle='round')
-        _rounded_rect(cv, 22, 46, 62, 58, 4, fill=preset.accent)
-        _rounded_rect(cv, 68, 46, 98, 58, 4, fill=preset.btn_h, outline=preset.border)
-        if chosen:
-            cv.create_oval(W-24, 6, W-6, 24, fill=theme.accent, outline='')
-            cv.create_text(W-15, 15, text=th.ICON['check'], fill=on_color(theme.accent),
-                           font=(th.ICON_FONT, -10))
-        if name == wallpaper.NAME:     # mark it as following the wallpaper
-            cv.create_text(W-14 if not chosen else W-34, 70, text=th.ICON['picture'], fill=preset.txt2,
-                           font=(th.ICON_FONT, -11))
-        cv.create_text(2, 95, text='Match wallpaper' if name == wallpaper.NAME else name, anchor='w',
-                       fill=theme.txt if chosen else theme.txt3, font=TYPE['caption'])
-        cv.bind('<ButtonRelease-1>', lambda e, n=name: on_select(n))
-    last_cols = [None]
-    def arrange(event):
-        cols = max(1, event.width // (W + 10))
-        if cols == last_cols[0]:
-            return
-        last_cols[0] = cols
-        for i, card in enumerate(cards):
-            card.grid_configure(row=i//cols, column=i % cols)
-    gallery.bind('<Configure>', arrange)
 
 
 class ToggleSwitch(tk.Canvas):

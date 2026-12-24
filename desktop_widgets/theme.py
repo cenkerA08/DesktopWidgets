@@ -10,29 +10,32 @@ from dataclasses import dataclass, asdict
 
 CHROMA = "#010203"
 
-SNAP        = 10
-MARGIN      = 10
-HDR_H       = 40
-RSZ         = 14
-CELL_W      = 88
-CELL_H      = 90
-PAD         = 14
-MIN_COLS    = 1
-MAX_COLS    = 12
+MARGIN      = 12      # between widgets, and to the screen edges
+HDR_H       = 40      # a widget's title line
+RSZ         = 10      # how close to an edge resizing starts
+PAD         = 14      # inside a widget
 ICON_SZ     = 48
-ICON_NAT    = 256
-COLLAPSE_BTN_W = 28
 
-_CELL_SIZES = {"compact": (72, 76, 8), "normal": (88, 90, 14), "spacious": (104, 108, 16)}
+# Every widget is one or more columns wide, so their edges always line up:
+# 174, 360, 546, 732... pixels, with MARGIN between two neighbours.
+UNIT        = 174
+MAX_UNITS   = 6
+
+
+def units_w(units: int) -> int:
+    """Width in pixels of a widget that is `units` columns wide."""
+    return units * (UNIT + MARGIN) - MARGIN
+
+
+def units_for(width: float) -> int:
+    """The number of columns closest to a width in pixels."""
+    return max(1, min(MAX_UNITS, round((width + MARGIN) / (UNIT + MARGIN))))
 
 
 def apply_sizes(data: dict) -> None:
-    """Apply the saved icon/tile size settings; tiles always fit their icon."""
-    global ICON_SZ, CELL_W, CELL_H, PAD
-    ICON_SZ = int(data.get("icon_size", 48))
-    CELL_W, CELL_H, PAD = _CELL_SIZES.get(data.get("cell_size", "normal"), _CELL_SIZES["normal"])
-    CELL_W = max(CELL_W, ICON_SZ + 32)
-    CELL_H = max(CELL_H, ICON_SZ + 36)
+    """Apply the saved icon size."""
+    global ICON_SZ
+    ICON_SZ = max(36, min(64, int(data.get("icon_size", 48))))
 
 
 # ── Type ramp (Windows 11) ─────────────────────────────────
@@ -52,7 +55,7 @@ TYPE = {
     "strong":  (FONT_SEMI, 10),
     "label":   (FONT, 9),            # small button text
     "caption": (FONT, 9),
-    "meta":    (FONT, 9),            # header status (Live, 7 apps)
+    "tiny":    (FONT, -11),          # names under icons
 }
 
 # PIL font files for images rendered off-screen (stats, media, focus hero).
@@ -60,10 +63,10 @@ PIL_FONT = "segoeui.ttf"
 PIL_SEMI = "seguisb.ttf"
 PIL_ICONS = "segmdl2.ttf"
 
-R_WIN   = 8      # screens, dialogs, menus
-R_PANEL = 8      # cards inside a widget or screen
+R_WIN   = 16     # screens, dialogs, menus
+R_PANEL = 12     # cards inside a widget or screen
 R_TILE  = 6      # app / file tiles
-R_CTRL  = 5      # buttons, inputs
+R_CTRL  = 8      # buttons, inputs
 INSET   = 10     # gap between widget edge and its inset panel
 ACTION_R = 14    # header button half-size
 
@@ -78,7 +81,8 @@ ICON = {
     "desktop": "\uE7F4", "picture": "\uE8B9", "remove": "\uE738", "rename": "\uE8AC",
     "palette": "\uE790", "apps": "\uE71D", "info": "\uE946", "sync": "\uE895",
     "heart": "\uEB51", "emoji": "\uE76E", "game": "\uE7FC", "link": "\uE71B",
-    "focus": "\uE740", "grip": "\uE784", "copy": "\uE8C8", "stack": "\uE8F1", "sparkle": "\uE945",
+    "focus": "\uE740", "grip": "\uE784", "copy": "\uE8C8", "stack": "\uE8F1", "sparkle": "\uE945", "more": "\uE712",
+    "up": "\uE74A", "down": "\uE74B", "pin": "\uE718", "split": "\uE8E3",
 }
 
 
@@ -113,7 +117,7 @@ def init_fonts(root) -> None:
     TYPE.update({
         "display": (FONT_DISPLAY, 20), "title": (FONT_SEMI, 13), "subtitle": (FONT_SEMI, 11),
         "header": (FONT_SEMI, 10), "body": (FONT, 10), "strong": (FONT_SEMI, 10),
-        "label": (FONT, 9), "caption": (FONT, 9), "meta": (FONT, 9),
+        "label": (FONT, 9), "caption": (FONT, 9), "tiny": (FONT, -11),
     })
     _fonts_ready = True
 
@@ -142,23 +146,22 @@ def is_light(t) -> bool:
 
 @dataclass
 class Theme:
-    # Surfaces: bg is the window/widget (Mica), btn the card/control layer on it.
-    bg:       str = "#202020"
-    hdr:      str = "#202020"
-    border:   str = "#333333"
-    hov:      str = "#2d2d2d"
-    btn:      str = "#2b2b2b"
-    btn_h:    str = "#323232"
+    # bg is the window or widget, btn the cards and controls on it.
+    bg:       str = "#1c1d22"
+    hdr:      str = "#1c1d22"
+    border:   str = "#393b43"
+    hov:      str = "#282a30"
+    btn:      str = "#292b32"
+    btn_h:    str = "#33363e"
     txt:      str = "#ffffff"
-    txt2:     str = "#a8a8a8"
-    txt3:     str = "#d4d4d4"
-    accent:   str = "#60cdff"
+    txt2:     str = "#b2b4bc"
+    txt3:     str = "#d8dae0"
+    accent:   str = "#4cc2ff"
     ok:       str = "#6ccb5f"
     warn:     str = "#fce100"
     danger:   str = "#ff99a4"
-    up_col:   str = "#60cdff"
+    up_col:   str = "#4cc2ff"
     dn_col:   str = "#6ccb5f"
-    stat_font: str = "Segoe UI"
 
     def copy(self) -> "Theme":
         return Theme(**asdict(self))
@@ -175,65 +178,37 @@ class Theme:
         return t
 
 
-def _dark(bg, layer, accent, **kw):
-    """A dark theme from its two surface colours and accent; the rest follows."""
-    base = dict(bg=bg, hdr=bg, btn=layer, border=mix(layer, "#ffffff", 0.07),
-                hov=mix(bg, "#ffffff", 0.05), btn_h=mix(layer, "#ffffff", 0.05),
-                txt="#ffffff", txt2="#a8a8a8", txt3="#d4d4d4",
-                accent=accent, ok="#6ccb5f", warn="#fce100", danger="#ff99a4",
-                up_col=accent, dn_col="#6ccb5f")
-    base.update(kw)
-    return Theme(**base)
-
-
-def _light(bg, layer, accent, **kw):
-    base = dict(bg=bg, hdr=bg, btn=layer, border=mix(bg, "#000000", 0.09),
-                hov=mix(bg, "#000000", 0.04), btn_h=mix(layer, "#000000", 0.03),
-                txt="#1b1b1b", txt2="#5f5f5f", txt3="#2f2f2f",
-                accent=accent, ok="#0f7b0f", warn="#9d5d00", danger="#c42b1c",
-                up_col=accent, dn_col="#0f7b0f")
-    base.update(kw)
-    return Theme(**base)
-
-
 PRESETS: dict[str, Theme] = {
-    # Windows 11 dark: neutral grey and the default blue accent.
-    "Dark":     Theme(),
-    "Light":    _light("#f3f3f3", "#fbfbfb", "#005fb8"),
-    "Black":    _dark("#0f0f0f", "#1c1c1c", "#99ebff", txt2="#9a9a9a"),
-    "Slate":    _dark("#1c2028", "#262b35", "#8ab4f8", txt2="#a3abba", txt3="#d3d9e4"),
-    "Ocean":    _dark("#16222b", "#1f2e39", "#5fd4e8", txt2="#9fb4c2", txt3="#cfe0ea"),
-    "Forest":   _dark("#18201b", "#212b25", "#7fd6a0", txt2="#a2b3a8", txt3="#d1ded5",
-                      ok="#7fd6a0", dn_col="#7fd6a0"),
-    "Plum":     _dark("#211c26", "#2b2533", "#c8a2ff", txt2="#b0a6bd", txt3="#ddd3e8"),
-    "Rose":     _dark("#241c1f", "#2f2529", "#ff9ab8", txt2="#bba5ad", txt3="#e6d2d9"),
-    "Mocha":    _dark("#221e1b", "#2d2824", "#f2b880", txt2="#b5aa9f", txt3="#e3d8cd"),
-    "Mist":     _light("#eef2f6", "#f9fbfd", "#2167d1", txt2="#5a6472"),
-    "Sand":     _light("#f4f0ea", "#fcfaf6", "#a35a14", txt2="#6b6158", ok="#4f7a28",
-                       dn_col="#4f7a28"),
-    # Playful palettes.
-    "Spooky":   _dark("#15111b", "#211a29", "#ff8a2b", txt2="#b0a3bd", txt3="#e2d8ec",
-                      ok="#9be15d", dn_col="#9be15d", up_col="#ff8a2b"),
-    "Cyberpunk": _dark("#0d0b14", "#17132a", "#ff2bd6", txt2="#a59bc4", txt3="#e3dcff",
-                       up_col="#00e5ff", dn_col="#00ff9c", ok="#00ff9c"),
-    "Winter":   _light("#eaf2fa", "#f8fbff", "#2b6fd6", txt2="#56657a", ok="#1d7f5b",
-                       dn_col="#1d7f5b"),
-    "Space":    _dark("#0b1020", "#141b33", "#9aa6ff", txt2="#9aa3c7", txt3="#d6dbf5",
-                      up_col="#ffb86b"),
+    "Dark":  Theme(),
+    "Light": Theme(bg="#f5f6f9", hdr="#f5f6f9", border="#d9dbe1", hov="#eaebef", btn="#ffffff", btn_h="#f0f1f5",
+                   txt="#1a1b1f", txt2="#585b64", txt3="#35373e", accent="#0067c0", ok="#0f7b0f",
+                   warn="#9d5d00", danger="#c42b1c", up_col="#0067c0", dn_col="#0f7b0f"),
 }
 
-# Themes from earlier versions, mapped to the closest one in the current set.
-LEGACY_PRESETS = {
-    "Graphite": "Dark", "Dark Blue": "Dark", "Tokyo Night": "Slate", "Nord": "Slate",
-    "Dracula": "Plum", "Void": "Plum", "Vaporwave": "Plum", "Midnight": "Rose",
-    "Rose Quartz": "Rose", "Aurora": "Forest", "Forest": "Forest", "Ocean Mist": "Ocean",
-    "Ocean": "Ocean", "Abyss": "Ocean", "Neural": "Ocean", "Solarized": "Ocean",
-    "Porcelain": "Light", "Silver": "Light", "Ice": "Mist", "Parchment": "Sand",
-    "Dusk": "Mocha", "Ember": "Mocha", "Rust": "Mocha",
-    "Mono": "Black", "Launch": "Black", "Crimson": "Black",
-}
+# What earlier versions called their light themes; all others were dark.
+OLD_LIGHT = {"Light", "Mist", "Sand", "Winter", "Porcelain", "Silver", "Ice", "Parchment"}
+MODES = ("auto", "light", "dark")
+_windows = [0.0, False]     # when we last asked Windows, and whether apps are light
 
-active: Theme = Theme()
+
+def windows_is_light() -> bool:
+    """The app mode chosen in Windows' own settings."""
+    import time
+    if time.monotonic() - _windows[0] > 2 or not _windows[0]:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+                _windows[1] = bool(winreg.QueryValueEx(key, "AppsUseLightTheme")[0])
+        except OSError:
+            _windows[1] = False
+        _windows[0] = time.monotonic()
+    return _windows[1]
+
+
+def for_mode(mode: str) -> Theme:
+    light = windows_is_light() if mode == "auto" else mode == "light"
+    return PRESETS["Light" if light else "Dark"]
 
 
 def ui_font(data: dict) -> str:

@@ -23,38 +23,37 @@ STEPS = [
     },
     {
         "icon":  "folder",
-        "title": "Organizer widgets",
+        "title": "Your apps, your way",
         "body":  (
-            "Create folders to group your apps, files\n"
-            "and shortcuts. Drag & drop anything onto\n"
-            "a widget to add it instantly."
+            "Show them as a dock, icons, tiles or tabs.\n"
+            "Drop a shortcut on a widget to add it,\n"
+            "and drag widgets anywhere you like."
         ),
     },
     {
         "icon":  "stats",
-        "title": "Stats & system info",
+        "title": "Your PC at a glance",
         "body":  (
-            "The System stats widget shows CPU, RAM, GPU\n"
-            "and disk usage in real time, so you always\n"
-            "know what your PC is doing."
+            "The System widget shows how busy your\n"
+            "processor, memory and graphics card are,\n"
+            "as rings or as graphs."
         ),
     },
     {
         "icon":  "music",
-        "title": "Media & Notes",
+        "title": "Media, Steam and notes",
         "body":  (
             "The Media widget shows what's playing in\n"
-            "Spotify or any other player. Notes keeps\n"
-            "a sticky pad right on your desktop."
+            "Spotify or any other player. Steam keeps\n"
+            "your last games ready to play."
         ),
     },
     {
         "icon":  "palette",
         "title": "Make it yours",
         "body":  (
-            "Choose a theme that suits your wallpaper.\n"
-            "Open Settings with the gear button\n"
-            "to get started."
+            "Press + in the corner to add a widget.\n"
+            "Right-click any widget to change it."
         ),
     },
 ]
@@ -124,8 +123,8 @@ class WelcomeScreen:
         W, H = self.PW, self.PH
         cv = tk.Canvas(self.win, width=W, height=H, bg=CHROMA, highlightthickness=0)
         cv.pack(fill="both", expand=True)
-        rounded_rect(cv, 0, 0, W, H, 8, fill=t.bg, outline=t.border, hard=True)
-        rounded_rect(cv, 1, H - 72, W - 1, H - 1, 7, fill=t.btn, corners="bottom")
+        rounded_rect(cv, 0, 0, W, H, th.R_WIN, fill=t.bg, outline=t.border, hard=True)
+        rounded_rect(cv, 1, H - 72, W - 1, H - 1, th.R_WIN - 1, fill=t.btn, corners="bottom")
         cv.create_line(1, H - 72, W - 1, H - 72, fill=t.border)
 
         # Icon on a softly tinted tile

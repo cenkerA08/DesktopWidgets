@@ -59,12 +59,6 @@ def ease_in_out(t: float) -> float:
     return 4 * t ** 3 if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2
 
 
-def ease_back(t: float, overshoot: float = 1.4) -> float:
-    """Ends with a small, soft overshoot (for things that pop in)."""
-    t -= 1
-    return 1 + (overshoot + 1) * t ** 3 + overshoot * t ** 2
-
-
 def animate(widget, ms: int, step, done=None, ease=ease_out) -> None:
     """Call step(progress 0..1, eased) every frame for `ms`, then done()."""
     _fine_timer(True)
@@ -159,6 +153,7 @@ def glide(win, x: int, y: int, ms: int = 200, done=None) -> None:
 
     def finish():
         if getattr(win, "_motion_glide", None) is token:
+            win._motion_glide = None
             land()
     animate(win, ms, step, finish, ease=ease_out)
 
@@ -225,31 +220,3 @@ def vanish(win, then=None, drop: int = 0, ms: int = 150) -> None:
     animate(win, ms, lambda t, e: _alpha(win, begin * (1 - e)), finish,
             ease=lambda t: t * t)               # accelerate away, like Windows
 
-
-def resize_height(win, canvas, h0: int, h1: int, ms: int = 180, done=None, follow=None) -> None:
-    """Grow or shrink a window's height smoothly (content stays as drawn).
-    follow(eased progress) runs every frame, e.g. to move the widgets below along."""
-    if not enabled() or h0 == h1:
-        win.geometry(f"{win.winfo_width()}x{h1}")
-        canvas.config(height=h1)
-        if done:
-            done()
-        return
-    width = int(win.geometry().split("x")[0])
-    canvas.config(height=max(h0, h1))         # draw area covers the whole animation
-    last = [h0]
-
-    def step(t, e):
-        h = round(h0 + (h1 - h0) * e)
-        if h != last[0]:                      # no geometry call when nothing changed
-            last[0] = h
-            win.geometry(f"{width}x{h}")
-            if follow:
-                follow((h - h0) / (h1 - h0))  # exactly in step with the edge
-
-    def finish():
-        win.geometry(f"{width}x{h1}")
-        canvas.config(height=h1)
-        if done:
-            done()
-    animate(win, ms, step, finish, ease=ease_in_out)

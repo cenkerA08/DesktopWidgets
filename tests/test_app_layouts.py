@@ -41,11 +41,11 @@ class AppsWidgetTests(unittest.TestCase):
         self.root = tk.Tk(); self.root.withdraw()
         apps = [{'name': f'App {i}', 'path': f'C:/none/{i}.exe'} for i in range(6)]
         data = config._default()
-        data['groups'] = [{'id': 1, 'name': 'Apps', 'apps': apps, 'cols': 4, 'x': 20, 'y': 20}]
+        data['groups'] = [{'id': 1, 'name': 'Apps', 'apps': apps, 'units': 2, 'layout': 'tiles', 'x': 20, 'y': 20}]
         data['usage'] = {'C:/none/3.exe': {'count': 9, 'last': 1}}
         self.group = data['groups'][0]
         self.mgr = SimpleNamespace(root=self.root, data=data, launch=Mock(), add_app=Mock(), app_ctx=Mock(),
-                                   reflow_after_resize=Mock(), all_rects=lambda **k: [], all_widgets=lambda: [])
+                                   after_resize=Mock(), make_room=Mock(), all_rects=lambda **k: [], all_widgets=lambda: [])
         for target in ('desktop_widgets.config.save', 'desktop_widgets.services.running.watch',
                        'desktop_widgets.widgets.base_widget.push_desktop'):
             p = patch(target); p.start(); self.addCleanup(p.stop)
@@ -91,14 +91,11 @@ class AppsWidgetTests(unittest.TestCase):
                     self.assertLessEqual(x + size / 2, dock.W, (count, px))
             dock.destroy()
 
-    def test_dock_ignores_a_saved_collapsed_state(self):
-        dock = DockWidget(self.mgr, dict(self.group, collapsed=True))
-        self.assertFalse(dock._collapsed)
-        self.assertGreater(dock.H, 60)
+    def test_empty_dock_offers_to_add_apps(self):
         empty = DockWidget(self.mgr, dict(self.group, apps=[]))
         next(s for s in empty._spots if 'click' in s)['click']()
         self.mgr.add_app.assert_called_once()
-        dock.destroy(); empty.destroy()
+        empty.destroy()
 
 
 if __name__ == '__main__':

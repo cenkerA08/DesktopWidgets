@@ -34,6 +34,7 @@ class BootLayoutTests(unittest.TestCase):
             patch.object(manager_mod, "TRAY_OK", False),
             patch("desktop_widgets.services.apps.repair_missing_shortcuts", return_value=False),
             patch("desktop_widgets.services.screens.work_areas", side_effect=lambda root: self.areas),
+            patch.object(manager_mod, "work_areas", side_effect=lambda root: self.areas),
         ]
         for p in self.patches:
             p.start()
@@ -54,13 +55,23 @@ class BootLayoutTests(unittest.TestCase):
         self.assertEqual((programs._win_x(), programs._win_y()), (1800, 900))
         self.assertEqual((self.mgr.wins[2]._win_x(), self.mgr.wins[2]._win_y()), (3000, 200))
         notes = self.mgr.notes_win
-        self.assertEqual((notes._win_x(), notes._win_y(), notes.W, notes.H), (2200, 300, 300, 400))
+        self.assertEqual((notes._win_x(), notes._win_y(), notes.H), (2200, 300, 400))
+
+    def test_tidying_after_an_update_waits_for_the_real_screens(self):
+        self.saved["tidy_once"] = True
+        self.mgr._tidy_after_update()                        # their screens are not there yet
+        self.assertEqual(self.saved["groups"][1]["x"], 3000)
+        self.assertTrue(self.saved["tidy_once"])
+        self.areas = REAL
+        self.mgr._check_screens()
+        self.assertNotIn("tidy_once", self.saved)
+        self.assertGreater(self.saved["groups"][1]["x"], 2560)          # still on the second screen
 
     def test_saved_layout_is_not_overwritten_while_screen_is_wrong(self):
         self.mgr._screen_areas = REAL                        # pretend the screen just shrank
         self.mgr._check_screens()
         self.assertEqual((self.saved["groups"][0]["x"], self.saved["groups"][0]["y"]), (1800, 900))
-        self.assertEqual((self.saved["notes"]["w"], self.saved["notes"]["h"]), (300, 400))
+        self.assertEqual((self.saved["notes"]["x"], self.saved["notes"]["h"]), (2200, 400))
 
 
 if __name__ == "__main__":
