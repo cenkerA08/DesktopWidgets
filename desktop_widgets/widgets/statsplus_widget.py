@@ -198,11 +198,15 @@ class _Sample:
     has_temp:  bool  = False
 
 
-class StatsPlusWidget(BaseWidget):
-    MIN_H = HDR_H + INSET + HERO_H
-    MAX_H = HDR_H + INSET + HERO_H + (CARD_H + GAP) * 11
+class _StatsPoller:
+    """Reads CPU/RAM/GPU/disk/network on a background thread.
 
-    def __init__(self, mgr: "Manager") -> None:
+    Holds plain data only (no Tk objects). If the thread held the widget, it
+    could release the last reference to a closed window off the main thread,
+    which makes Tk abort with "Tcl_AsyncDelete".
+    """
+
+    def __init__(self) -> None:
         self._sample      = _Sample()
         self._lock        = threading.Lock()
         self._gpu_ok      = False
@@ -211,52 +215,11 @@ class StatsPlusWidget(BaseWidget):
         self._prev_net    = None
         self._prev_net_t  = None
         self._running     = True
-        self._tile_refs: list = []   # keep ImageTk refs alive
         self._history: dict[str, deque] = {}   # metric -> recent raw values
 
-        cols   = mgr.data.get("statsplus", {}).get("cols", DEF_COLS)
-        fixed_w = self._width_for_cols(cols)
-        self.MIN_W = fixed_w
-        self.MAX_W = fixed_w
-
-        super().__init__(mgr)
-
-        blk = self.mgr.data.get("statsplus", {})
-        self.place(
-            x=blk.get("x", 460),
-            y=blk.get("y", 60),
-            w=fixed_w,
-            h=self._natural_h(),
-            collapsed=blk.get("collapsed", False),
-        )
-        self.cv.bind("<Button-3>", self._right_click)
-
-        threading.Thread(target=self._check_gpu,  daemon=True).start()
-        threading.Thread(target=self._poll_loop,  daemon=True).start()
-        self._schedule_redraw()
-
-    @staticmethod
-    def _tile_w_for_cols(cols: int) -> int:
-        """Width of one metric card for the chosen column count."""
-        return {1: 276, 2: 140, 3: 122, 4: 110}.get(max(1, min(4, cols)), 140)
-
-    @classmethod
-    def _width_for_cols(cls, cols: int) -> int:
-        cols = max(MIN_COLS, min(MAX_COLS, cols))
-        return 2*INSET + cols*cls._tile_w_for_cols(cols) + (cols-1)*GAP
-
-    def _visible_metrics(self) -> list[str]:
-        has_gpu = getattr(self, "_sample", None) is not None and self._sample.has_gpu
-        return [m for m in self._active_metrics()
-                if has_gpu or m not in ("gpu_pct", "gpu_temp")]
-
-    def _natural_h(self) -> int:
-        """Hero card plus rows of small cards; the widget never clips."""
-        n = len(self._visible_metrics())
-        if not n:
-            return HDR_H + INSET + CARD_H
-        rows = -(-(n - 1) // max(1, self._cols()))
-        return HDR_H + INSET + HERO_H + rows*(CARD_H + GAP)
+    def start(self) -> None:
+        threading.Thread(target=self._check_gpu, daemon=True).start()
+        threading.Thread(target=self._poll_loop, daemon=True).start()
 
     # ── Polling ────────────────────────────────────────────
 
@@ -374,6 +337,70 @@ class StatsPlusWidget(BaseWidget):
                                    ("net_up", s.net_up), ("net_down", s.net_down)):
                     self._history.setdefault(key, deque(maxlen=HISTORY)).append(value)
             time.sleep(1.5)
+
+
+
+def _delegate(name):
+    """Widget attribute that lives on its poller."""
+    return property(lambda self: getattr(self._poller, name),
+                    lambda self, value: setattr(self._poller, name, value))
+
+
+class StatsPlusWidget(BaseWidget):
+    MIN_H = HDR_H + INSET + HERO_H
+    MAX_H = HDR_H + INSET + HERO_H + (CARD_H + GAP) * 11
+
+    _sample = _delegate('_sample')
+    _lock = _delegate('_lock')
+    _history = _delegate('_history')
+    _running = _delegate('_running')
+
+    def __init__(self, mgr: "Manager") -> None:
+        self._poller = _StatsPoller()
+        self._tile_refs: list = []   # keep ImageTk refs alive
+
+        cols   = mgr.data.get("statsplus", {}).get("cols", DEF_COLS)
+        fixed_w = self._width_for_cols(cols)
+        self.MIN_W = fixed_w
+        self.MAX_W = fixed_w
+
+        super().__init__(mgr)
+
+        blk = self.mgr.data.get("statsplus", {})
+        self.place(
+            x=blk.get("x", 460),
+            y=blk.get("y", 60),
+            w=fixed_w,
+            h=self._natural_h(),
+            collapsed=blk.get("collapsed", False),
+        )
+        self.cv.bind("<Button-3>", self._right_click)
+
+        self._poller.start()
+        self._schedule_redraw()
+
+    @staticmethod
+    def _tile_w_for_cols(cols: int) -> int:
+        """Width of one metric card for the chosen column count."""
+        return {1: 276, 2: 140, 3: 122, 4: 110}.get(max(1, min(4, cols)), 140)
+
+    @classmethod
+    def _width_for_cols(cls, cols: int) -> int:
+        cols = max(MIN_COLS, min(MAX_COLS, cols))
+        return 2*INSET + cols*cls._tile_w_for_cols(cols) + (cols-1)*GAP
+
+    def _visible_metrics(self) -> list[str]:
+        has_gpu = getattr(self, "_sample", None) is not None and self._sample.has_gpu
+        return [m for m in self._active_metrics()
+                if has_gpu or m not in ("gpu_pct", "gpu_temp")]
+
+    def _natural_h(self) -> int:
+        """Hero card plus rows of small cards; the widget never clips."""
+        n = len(self._visible_metrics())
+        if not n:
+            return HDR_H + INSET + CARD_H
+        rows = -(-(n - 1) // max(1, self._cols()))
+        return HDR_H + INSET + HERO_H + rows*(CARD_H + GAP)
 
     def _schedule_redraw(self) -> None:
         if not self._running: return

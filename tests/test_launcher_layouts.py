@@ -1,4 +1,5 @@
 """Quick launcher search and saved layouts."""
+import gc
 import unittest
 from unittest.mock import patch
 
@@ -81,6 +82,8 @@ class LayoutManagerTests(unittest.TestCase):
 
     def tearDown(self):
         self.mgr.root.destroy()
+        self.mgr = None
+        gc.collect()   # free Tk on the main thread
         for p in self.patches:
             p.stop()
 

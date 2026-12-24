@@ -1,4 +1,5 @@
 """Auto arrange: every style is neat, keeps sizes, fits, and can be undone."""
+import gc
 import unittest
 from unittest.mock import patch
 
@@ -97,6 +98,8 @@ class ManagerTests(unittest.TestCase):
 
     def tearDown(self):
         self.mgr.root.destroy()
+        self.mgr = None
+        gc.collect()   # free Tk on the main thread
         for p in self.patches:
             p.stop()
 

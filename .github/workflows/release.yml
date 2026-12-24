@@ -1,0 +1,47 @@
+# Builds and publishes a release when a vX.Y.Z tag is pushed.
+# Start it from your PC with:  python build.py --ship   (or release.bat)
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write          # create the GitHub release and upload the zip
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # tags, for the release notes fallback
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build and publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python build.py --ci-release
+
+      - name: Keep the build for 14 days
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DesktopWidget-${{ github.ref_name }}
+          path: dist/*.zip
+          retention-days: 14

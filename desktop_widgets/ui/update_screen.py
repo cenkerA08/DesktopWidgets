@@ -66,8 +66,9 @@ class UpdateScreen:
         for child in self.actions.winfo_children(): child.destroy()
         self.status.configure(text='Preparing download…')
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='update-install')
+        events = self.events      # the download thread must not hold the window (see media_widget)
         self.future = pool.submit(updater.apply_update, self.release,
-                                  progress=lambda label, fraction: self.events.put((label, fraction)),
+                                  progress=lambda label, fraction: events.put((label, fraction)),
                                   restart=False)
         pool.shutdown(wait=False)
         self._poll_id = self.root.after(100, self.poll)

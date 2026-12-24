@@ -1,3 +1,4 @@
+import gc
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
@@ -6,7 +7,7 @@ from unittest.mock import patch
 from PIL import Image
 from desktop_widgets import config
 from desktop_widgets.theme import PRESETS, HDR_H
-from desktop_widgets.widgets.media_widget import MediaWidget, _Track, _render_media, _layout, FIXED_H, W_FIXED
+from desktop_widgets.widgets.media_widget import MediaWidget, _MediaPoller, _Track, _render_media, _layout, FIXED_H, W_FIXED
 
 
 class MediaDesignTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class MediaDesignTests(unittest.TestCase):
         mgr = SimpleNamespace(root=root, data=config._default(), reflow_after_collapse=lambda w: None)
         try:
             with patch('desktop_widgets.widgets.media_widget.WINSDK_OK', True), \
-                 patch.object(MediaWidget, '_poll_loop'), patch('desktop_widgets.config.save'):
+                 patch.object(_MediaPoller, '_poll_loop'), patch('desktop_widgets.config.save'):
                 widget = MediaWidget(mgr)
                 tr = _Track()
                 tr.title, tr.artist, tr.duration = 'Night Drive', 'Sample artist', 240
@@ -52,3 +53,4 @@ class MediaDesignTests(unittest.TestCase):
                 widget.destroy()
         finally:
             root.destroy()
+            gc.collect()   # free Tk on the main thread

@@ -1,4 +1,5 @@
 """Organize folders and the wallpaper theme."""
+import gc
 import os
 import tempfile
 import unittest
@@ -72,6 +73,8 @@ class ApplyTests(unittest.TestCase):
 
     def tearDown(self):
         self.mgr.root.destroy()
+        self.mgr = None
+        gc.collect()   # free Tk on the main thread
         for p in self.patches:
             p.stop()
 

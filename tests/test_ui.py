@@ -1,4 +1,5 @@
 """Small real-Tk checks for rounded cards and focus navigation on Windows."""
+import gc
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
@@ -56,6 +57,8 @@ class WidgetUiTests(unittest.TestCase):
 
     def tearDown(self):
         self.root.destroy()
+        self.root = self.mgr = None
+        gc.collect()   # free Tk on the main thread
         self.saver.stop()
 
     def test_rounded_widget_and_negative_geometry(self):

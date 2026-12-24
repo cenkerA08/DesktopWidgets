@@ -350,46 +350,24 @@ def _truncate(text: str, font, max_px: int) -> str:
     return ""
 
 
-class MediaWidget(BaseWidget):
-    MIN_W = W_FIXED
-    MAX_W = W_FIXED
-    MIN_H = FIXED_H
-    MAX_H = FIXED_H
+class _MediaPoller:
+    """Reads the now-playing track on a background thread.
 
-    def __init__(self, mgr: "Manager") -> None:
-        self._track         = _Track()
-        self._art_img_raw   = None
-        self._lock          = threading.Lock()
-        self._running       = True
-        self._ctrl_hitboxes: dict = {}
-        self._prog_hitbox:  tuple = (0, 0, 0, 0)   # x1,y1,x2,y2 of progress bar
-        self._pending_cmd: str | None = None
-        self._body_photo    = None   # keep ImageTk alive
-        self._poll_time: float = 0.0  # time.time() when last poll completed
-        self._hover_control = None
-        self._tick_id = None
-        self._dirty = False
-        self._last_art_bytes = None
+    Plain data only (no Tk objects): a thread holding the widget could release
+    the last reference to a closed window off the main thread, and Tk then
+    aborts with "Tcl_AsyncDelete".
+    """
 
-        super().__init__(mgr)
+    def __init__(self) -> None:
+        self._track          = _Track()
+        self._art_img_raw    = None
+        self._lock           = threading.Lock()
+        self._running        = True
+        self._poll_time      = 0.0   # time.time() when last poll completed
+        self._dirty          = False
 
-        blk = self.mgr.data.get("media", {})
-        self.place(
-            x=blk.get("x", 100),
-            y=blk.get("y", 100),
-            w=W_FIXED,
-            h=FIXED_H,          # always use computed height, ignore saved h
-            collapsed=blk.get("collapsed", False),
-        )
-        self.cv.bind("<Button-3>", self._right_click)
-
-        if WINSDK_OK:
-            threading.Thread(target=self._poll_loop, daemon=True).start()
-            self._tick()   # start smooth progress interpolation
-        else:
-            self.redraw()
-
-    # ── Polling ────────────────────────────────────────────
+    def start(self) -> None:
+        threading.Thread(target=self._poll_loop, daemon=True).start()
 
     def _poll_loop(self) -> None:
         loop = asyncio.new_event_loop()
@@ -469,6 +447,56 @@ class MediaWidget(BaseWidget):
             pass
         return tr
 
+
+
+def _delegate(name):
+    """Widget attribute that lives on its poller."""
+    return property(lambda self: getattr(self._poller, name),
+                    lambda self, value: setattr(self._poller, name, value))
+
+
+class MediaWidget(BaseWidget):
+    MIN_W = W_FIXED
+    MAX_W = W_FIXED
+    MIN_H = FIXED_H
+    MAX_H = FIXED_H
+
+    _track = _delegate('_track')
+    _lock = _delegate('_lock')
+    _running = _delegate('_running')
+    _poll_time = _delegate('_poll_time')
+    _dirty = _delegate('_dirty')
+
+    def __init__(self, mgr: "Manager") -> None:
+        self._poller = _MediaPoller()
+        self._ctrl_hitboxes: dict = {}
+        self._prog_hitbox:  tuple = (0, 0, 0, 0)   # x1,y1,x2,y2 of progress bar
+        self._pending_cmd: str | None = None
+        self._body_photo    = None   # keep ImageTk alive
+        self._hover_control = None
+        self._tick_id = None
+        self._last_art_bytes = None
+
+        super().__init__(mgr)
+
+        blk = self.mgr.data.get("media", {})
+        self.place(
+            x=blk.get("x", 100),
+            y=blk.get("y", 100),
+            w=W_FIXED,
+            h=FIXED_H,          # always use computed height, ignore saved h
+            collapsed=blk.get("collapsed", False),
+        )
+        self.cv.bind("<Button-3>", self._right_click)
+
+        if WINSDK_OK:
+            self._poller.start()
+            self._tick()   # start smooth progress interpolation
+        else:
+            self.redraw()
+
+    # ── Polling ────────────────────────────────────────────
+
     def _tick(self) -> None:
         """Called every 500ms — interpolates progress bar between WinRT polls."""
         if not self._running:
@@ -523,6 +551,11 @@ class MediaWidget(BaseWidget):
 
     def _send_command(self, cmd: str) -> None:
         if not WINSDK_OK: return
+        # The worker thread gets plain values only, never `self`: if it held the
+        # widget, a thread finishing after the window closed would free Tk
+        # objects off the main thread and crash ("Tcl_AsyncDelete").
+        with self._lock:
+            dur = self._track.duration
         async def _run():
             try:
                 mgr_obj = await wmc.GlobalSystemMediaTransportControlsSessionManager\
@@ -535,8 +568,6 @@ class MediaWidget(BaseWidget):
                 elif cmd.startswith("seek:"):
                     import winsdk.windows.foundation as wf
                     frac = float(cmd.split(":")[1])
-                    with self._lock:
-                        dur = self._track.duration
                     if dur > 0:
                         target_s = frac * dur
                         # TimeSpan in 100-nanosecond ticks

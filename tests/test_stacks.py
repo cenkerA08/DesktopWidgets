@@ -1,4 +1,5 @@
 """Folder stacks: several folders in one widget with tabs to flip between them."""
+import gc
 import unittest
 from unittest.mock import patch
 
@@ -31,6 +32,8 @@ class StackTests(unittest.TestCase):
 
     def tearDown(self):
         self.mgr.root.destroy()
+        self.mgr = None
+        gc.collect()   # free Tk on the main thread
         for p in self.patches:
             p.stop()
 

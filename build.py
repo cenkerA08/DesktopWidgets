@@ -437,6 +437,64 @@ def release(part: str = "patch") -> None:
     print(f"Release workflow finished for {new_version}")
 
 
+def _git(*args: str) -> str:
+    result = subprocess.run(["git", *args], cwd=PROJECT_DIR, capture_output=True, text=True, encoding="utf-8")
+    if result.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def ship(part: str = "patch") -> None:
+    """Release from your PC with one command; GitHub Actions does the building.
+
+    Checks the notes, bumps the version, archives the notes, commits, tags vX.Y.Z
+    and pushes. The tag starts .github/workflows/release.yml, which runs the
+    tests, builds the exe and publishes the GitHub release.
+    """
+    old_version = VERSION
+    new_version = bump_semver(old_version, part)
+    if not DRAFT_NOTES.exists():
+        raise RuntimeError("Write your notes first: python build.py --prepare-release")
+    draft_version, body = read_release_draft()
+    if draft_version != new_version:
+        raise ValueError(f"Notes target {draft_version}, but this command would release {new_version}. "
+                         "Use --minor/--major or correct the heading in release_notes/next.md.")
+    if 'Describe your changes here.' in body:
+        raise ValueError(f"Replace the placeholder notes in {DRAFT_NOTES} first.")
+    if (NOTES_DIR / f'{new_version}.md').exists():
+        raise ValueError(f"Release {new_version} already has archived notes.")
+    # Everything except the notes draft must be committed, so the tag builds what you tested.
+    dirty = [line for line in _git("status", "--porcelain").splitlines()
+             if not line.endswith("release_notes/next.md")]
+    if dirty:
+        raise RuntimeError("Commit or stash your changes first:\n" + "\n".join(dirty))
+    if _git("ls-remote", "--tags", "origin", f"v{new_version}"):
+        raise ValueError(f"v{new_version} already exists on GitHub.")
+    print(f"Releasing {old_version} -> {new_version}")
+    write_version(new_version)
+    DRAFT_NOTES.replace(NOTES_DIR / f'{new_version}.md')
+    _git("add", "desktop_widgets/version.py", "release_notes")
+    _git("commit", "-m", f"Release {new_version}")
+    _git("tag", "-a", f"v{new_version}", "-m", f"DesktopWidget {new_version}")
+    _git("push", "origin", "HEAD")
+    _git("push", "origin", f"v{new_version}")
+    print(f"Pushed v{new_version}. GitHub is building it now:")
+    print(f"https://github.com/{GITHUB_REPO}/actions")
+
+
+def ci_release() -> None:
+    """Run by GitHub Actions for a pushed vX.Y.Z tag: build, zip and publish."""
+    tag = os.environ.get("GITHUB_REF_NAME", "")
+    if tag != f"v{VERSION}":
+        raise ValueError(f"Tag {tag!r} does not match version.py ({VERSION}).")
+    if not (NOTES_DIR / f"{VERSION}.md").exists():
+        raise ValueError(f"release_notes/{VERSION}.md is missing.")
+    build(VERSION)
+    write_release_notes(VERSION)
+    github_release(VERSION, make_zip(VERSION))
+    print(f"Published {tag}")
+
+
 def _part_from_args(args: list[str]) -> str:
     if "--major" in args:
         return "major"
@@ -448,7 +506,11 @@ def _part_from_args(args: list[str]) -> str:
 if __name__ == "__main__":
     if "--prepare-release" in sys.argv:
         prepare_release(_part_from_args(sys.argv))
-    elif "--release" in sys.argv:
+    elif "--ship" in sys.argv:
+        ship(_part_from_args(sys.argv))
+    elif "--ci-release" in sys.argv:
+        ci_release()
+    elif "--release" in sys.argv:          # old local build-and-upload path, still works
         release(_part_from_args(sys.argv))
     else:
         print(f"Building version {VERSION} (no release)")

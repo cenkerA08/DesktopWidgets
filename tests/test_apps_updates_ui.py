@@ -1,3 +1,4 @@
+import gc
 import tempfile
 import tkinter as tk
 import unittest
@@ -90,7 +91,7 @@ class AppTests(unittest.TestCase):
                 self.assertEqual(saved['path'], entry['path'])
             finally:
                 root.destroy()
-
+                gc.collect()   # free Tk on the main thread
     def test_game_and_store_shortcuts_are_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             for filename in ('Call of Duty.lnk', 'Xbox.lnk', 'Steam game.url', 'Game.EXE'):
@@ -160,6 +161,8 @@ class NewUiTests(unittest.TestCase):
         for job in self.root.tk.call('after', 'info'):
             self.root.tk.call('after', 'cancel', job)
         self.root.destroy()
+        self.root = self.mgr = None
+        gc.collect()   # free Tk on the main thread
         self.saver.stop()
 
     def test_later_never_downloads(self):

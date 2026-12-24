@@ -36,6 +36,37 @@ class ReleaseDraftTests(unittest.TestCase):
             compile_app.assert_not_called()
             write.assert_not_called()
 
+    def test_ship_commits_tags_and_pushes(self):
+        self.draft.write_text('# DesktopWidget 1.0.47\n\n- Fireworks\n')
+        calls = []
+        def git(*args):
+            calls.append(args)
+            return ''                      # clean tree, tag not on GitHub yet
+        with patch.object(build, '_git', side_effect=git), \
+             patch.object(build, 'write_version') as write, patch.object(build, 'build') as compile_app:
+            build.ship()
+        write.assert_called_once_with('1.0.47')
+        compile_app.assert_not_called()    # GitHub Actions builds, not this PC
+        self.assertTrue((self.notes / '1.0.47.md').exists())
+        self.assertIn(('tag', '-a', 'v1.0.47', '-m', 'DesktopWidget 1.0.47'), calls)
+        self.assertEqual(calls[-1], ('push', 'origin', 'v1.0.47'))
+
+    def test_ship_refuses_uncommitted_changes(self):
+        self.draft.write_text('# DesktopWidget 1.0.47\n\n- Fireworks\n')
+        status = ' M desktop_widgets/manager.py\n?? release_notes/next.md'
+        with patch.object(build, '_git', side_effect=lambda *a: status if a[0] == 'status' else ''), \
+             patch.object(build, 'write_version') as write:
+            with self.assertRaisesRegex(RuntimeError, 'manager.py'):
+                build.ship()
+        write.assert_not_called()
+
+    def test_ci_release_refuses_mismatched_tag(self):
+        with patch.dict('os.environ', {'GITHUB_REF_NAME': 'v9.9.9'}), \
+             patch.object(build, 'build') as compile_app:
+            with self.assertRaisesRegex(ValueError, 'does not match'):
+                build.ci_release()
+        compile_app.assert_not_called()
+
     def test_bundled_notes_match_draft_body(self):
         self.draft.write_text('# DesktopWidget 1.0.47\n\n## Fixed\n- Multiple monitors\n')
         with patch.object(build.subprocess, 'run', side_effect=OSError):
