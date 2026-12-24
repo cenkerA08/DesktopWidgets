@@ -43,7 +43,8 @@ class MascotteTests(unittest.TestCase):
         companion.sink = Spring(mascots.HIDE)
         companion._quiet_since = now - mascots.QUIET_S
         companion._peek_at, companion._peek_until = now + 60, 0.0
-        companion._wave_t0 = companion._slip_t0 = None
+        companion._wave_t0 = companion._slip_t0 = companion._boo_t0 = companion._trick = None
+        companion._hop_t0 = None
         companion._next_slip = now + 60
         host = SimpleNamespace(_track=SimpleNamespace(title='x', playing=False))
         companion._antics(host, now, False, True)
@@ -58,10 +59,16 @@ class MascotteTests(unittest.TestCase):
         self.assertEqual(mascots.wave(0.0)[0], 0.0)
         self.assertLess(mascots.wave(0.5)[0], -20)
         self.assertEqual(mascots.wave(1.0), (0.0, 0.0))
-        tilt, drop, hand_drop, alpha = mascots.slip(0.4)
-        self.assertLess(tilt, -10)
-        self.assertEqual(alpha, 0.0)                                 # the hand slipped off
-        self.assertEqual(mascots.slip(1.0), (0.0, 0.0, 0.0, 1.0))
+        swing, hand_alpha, mark = mascots.slip(0.4)
+        self.assertGreater(swing, 20)                                # hangs from the other hand
+        self.assertEqual(hand_alpha, 0.0)                            # the hand slipped off
+        self.assertGreater(mark, 0.9)                                # "!"
+        swing, hand_alpha, mark = mascots.slip(1.0)
+        self.assertAlmostEqual(swing, 0.0, places=6)
+        self.assertEqual((hand_alpha, mark), (1.0, 0.0))
+        for trick in (mascots.boing, mascots.shimmy):
+            self.assertAlmostEqual(trick(1.0)[-1], 0.0, places=6)    # lands where it started
+        self.assertEqual(mascots.boo(1.0), (mascots.HIDE, 0.0))      # boo ends tucked away
 
     def test_offer_is_shown_once_and_never_over_a_choice(self):
         from desktop_widgets.ui import mascot_offer

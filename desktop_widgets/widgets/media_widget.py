@@ -49,6 +49,7 @@ class _Track:
     position: float = 0.0   # 0.0–1.0 fraction at last poll
     duration: float = 0.0   # total seconds (0 = unknown)
     pos_secs: float = 0.0   # absolute seconds at last poll
+    pos_time: float = 0.0   # time.time() at which pos_secs was true (from the app's own stamp)
     playing:  bool  = False
     art_img:  object = None
     source:   str   = ""
@@ -609,6 +610,20 @@ class _MediaPoller:
                 pos   = tl.position.total_seconds()
                 tr.duration = total
                 tr.pos_secs = pos
+                tr.pos_time = time.time()
+                # Players report their position only every few seconds; the stamp
+                # says when that position was true, so the bar doesn't jump back.
+                try:
+                    from datetime import datetime, timezone
+                    stamp = tl.last_updated_time
+                    if stamp is not None:
+                        if stamp.tzinfo is None:
+                            stamp = stamp.replace(tzinfo=timezone.utc)
+                        age = (datetime.now(timezone.utc) - stamp).total_seconds()
+                        if 0 <= age < 6 * 3600:
+                            tr.pos_time = time.time() - age
+                except Exception:
+                    pass
                 tr.position = max(0.0, min(1.0, pos/total)) if total > 0 else 0.0
             except Exception:
                 pass
@@ -718,7 +733,7 @@ class MediaWidget(BaseWidget):
     # ── Polling ────────────────────────────────────────────
 
     def _tick(self) -> None:
-        """Called every 500ms — interpolates progress bar between WinRT polls."""
+        """Picks up new polls and moves the timeline smoothly in between."""
         if not self._running:
             return
         with self._lock:
@@ -727,21 +742,49 @@ class MediaWidget(BaseWidget):
         if dirty:
             self.redraw()
         if not self._collapsed:
-            with self._lock:
-                tr = self._track
-                pt = self._poll_time
-            # Only interpolate if playing and we have duration
-            if tr.duration > 0 and pt > 0:
-                elapsed = max(0, time.time() - pt) if tr.playing else 0
-                live_pos = max(0.0, min(1.0,
-                    (tr.pos_secs + elapsed) / tr.duration))
-                self._draw_progress_only(live_pos)
+            self._draw_progress_only(self._smooth_position())
         with self._lock:
             playing = self._track.playing
-        self._tick_id = self.win.after(120 if playing and motion.enabled() else 500, self._tick)
+        self._tick_id = self.win.after(50 if playing and motion.enabled() else 500, self._tick)
+
+    def _estimate(self):
+        """Where the song is right now, in seconds (None: unknown length)."""
+        with self._lock:
+            tr = self._track
+        if tr.duration <= 0 or not tr.title:
+            return None
+        base = tr.pos_time or self._poll_time
+        elapsed = max(0.0, time.time() - base) if tr.playing and base else 0.0
+        return max(0.0, min(tr.duration, tr.pos_secs + elapsed))
+
+    def _smooth_position(self) -> float:
+        """0..1 for the bar: moves at playback speed and eases out small
+        differences with the player instead of jumping; seeks and new songs snap."""
+        now = time.perf_counter()
+        dt = min(0.5, now - getattr(self, '_prog_clock', now))
+        self._prog_clock = now
+        with self._lock:
+            tr = self._track
+        estimate = self._estimate()
+        song = (tr.title, tr.duration)
+        shown = getattr(self, '_prog_shown', None)
+        if estimate is None:
+            self._prog_shown = None
+            return 0.0
+        if shown is None or song != getattr(self, '_prog_song', None) or abs(estimate - shown) > 2.5:
+            shown = estimate
+        else:
+            before = shown
+            if tr.playing:
+                shown += dt
+            shown += (estimate - shown) * min(1.0, dt * 2.0)
+            if tr.playing:
+                shown = max(before, shown)       # ahead of the player: slow down, never step back
+        self._prog_shown, self._prog_song = shown, song
+        return max(0.0, min(1.0, shown / tr.duration))
 
     def _draw_progress_only(self, position: float) -> None:
-        """Update only the timeline; artwork is retained between polls."""
+        """The timeline. Built once per full draw, then only moved (no flicker)."""
         from desktop_widgets.ui.drawing import rounded_rect
         from desktop_widgets.theme import TYPE, mix
         if not self._body_photo or self._collapsed:
@@ -750,26 +793,45 @@ class MediaWidget(BaseWidget):
         x1, y1, x2, y2 = _layout(self.W)['progress']
         y1 += HDR_H
         y2 += HDR_H
-        self.cv.delete('prog_tick')
-        before = set(self.cv.find_all())
-        rounded_rect(self.cv, x1, y1, x2, y2, 2, fill=mix(t.bg, t.txt, 0.18))
         with self._lock:
             tr = self._track
         known = bool(tr.title) and tr.duration > 0
         fraction = max(0, min(1, position)) if known else 0
+        items = getattr(self, '_prog_items', None)
+        if not items or not self.cv.type(items['track']):
+            self.cv.delete('prog_tick')
+            items = self._prog_items = {
+                'track': rounded_rect(self.cv, x1, y1, x2, y2, 2, fill=mix(t.bg, t.txt, 0.18)),
+                'fill': None, 'fill_w': -1,
+                'ring': self.cv.create_oval(0, 0, 0, 0, fill=t.btn_h, outline=t.border,
+                                            state='normal' if known else 'hidden'),
+                'dot': self.cv.create_oval(0, 0, 0, 0, fill=t.accent, outline='',
+                                           state='normal' if known else 'hidden'),
+                'left': self.cv.create_text(x1, y2+17, text='', fill=t.txt2, font=TYPE['caption'], anchor='w'),
+                'right': self.cv.create_text(x2, y2+17, text='', fill=t.txt2, font=TYPE['caption'], anchor='e'),
+            }
+            for item in ('track', 'ring', 'dot', 'left', 'right'):
+                self.cv.addtag_withtag('prog_tick', items[item])
         fill_w = int((x2-x1)*fraction)
-        if fill_w >= 4:
-            rounded_rect(self.cv, x1, y1, x1+fill_w, y2, 2, fill=t.accent)
-        if known:
-            tx = x1 + fill_w
-            self.cv.create_oval(tx-7, y1-5, tx+7, y2+5, fill=t.btn_h, outline=t.border)
-            self.cv.create_oval(tx-3, y1-1, tx+3, y2+1, fill=t.accent, outline='')
-        self.cv.create_text(x1, y2+17, text=_time_label(fraction*tr.duration) if known else '0:00',
-                            fill=t.txt2, font=TYPE['caption'], anchor='w')
-        self.cv.create_text(x2, y2+17, text=_time_label(tr.duration) if known else '0:00',
-                            fill=t.txt2, font=TYPE['caption'], anchor='e')
-        for item in set(self.cv.find_all())-before:
-            self.cv.addtag_withtag('prog_tick', item)
+        if fill_w != items['fill_w']:              # a new fill image only when it grows a pixel
+            if items['fill']:
+                self.cv.delete(items['fill'])
+            items['fill'] = None
+            if fill_w >= 4:
+                items['fill'] = rounded_rect(self.cv, x1, y1, x1+fill_w, y2, 2, fill=t.accent)
+                self.cv.addtag_withtag('prog_tick', items['fill'])
+                self.cv.tag_raise(items['ring'])
+                self.cv.tag_raise(items['dot'])
+            items['fill_w'] = fill_w
+        tx = x1 + (x2 - x1) * fraction
+        self.cv.coords(items['ring'], tx-7, y1-5, tx+7, y2+5)
+        self.cv.coords(items['dot'], tx-3, y1-1, tx+3, y2+1)
+        left = _time_label(fraction*tr.duration) if known else '0:00'
+        right = _time_label(tr.duration) if known else '0:00'
+        if self.cv.itemcget(items['left'], 'text') != left:
+            self.cv.itemconfigure(items['left'], text=left)
+        if self.cv.itemcget(items['right'], 'text') != right:
+            self.cv.itemconfigure(items['right'], text=right)
 
     def _send_command(self, cmd: str) -> None:
         if not WINSDK_OK: return
@@ -887,7 +949,8 @@ class MediaWidget(BaseWidget):
                                   for cmd,(cx,radius) in layout['controls'].items()}
         else:
             self._pending_cmd = None
-        self._draw_progress_only(tr.position)
+        self._prog_items = None                   # the full draw cleared the canvas
+        self._draw_progress_only(self._smooth_position())
 
     # ── Motion ─────────────────────────────────────────────
 
@@ -1157,6 +1220,13 @@ class MediaWidget(BaseWidget):
             spring.target = 0.0
         if cmd and not self._moved:
             self._ripple(cmd)
+            if cmd.startswith("seek:"):     # the bar goes there right away
+                with self._lock:
+                    tr = self._track
+                    if tr.duration > 0:
+                        tr.pos_secs = float(cmd.split(":")[1]) * tr.duration
+                        tr.pos_time = time.time()
+                self._prog_shown = None
             if cmd == "play_pause":         # answer right away; the next poll confirms
                 playing = self._morph.target < 0.5
                 self._morph.target = 1.0 if playing else 0.0

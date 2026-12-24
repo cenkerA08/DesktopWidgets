@@ -523,23 +523,71 @@ def wave(p: float) -> tuple[float, float]:
     return -24 * up, math.sin(p * math.pi * 7) * 26 * up
 
 
-def slip(p: float) -> tuple[float, float, float, float]:
-    """An almost-fall at progress p 0..1: (body tilt, body drop, hand drop, hand
-    opacity). One hand slips off the edge, it dangles and flails, then scrambles
-    back up with a little bounce."""
-    from desktop_widgets.ui.motion import ease_out, ease_back
-    if not 0 <= p <= 1:
-        return 0.0, 0.0, 0.0, 1.0
-    if p < 0.12:
-        k = ease_out(p / 0.12)
-        return -15 * k, 8 * k, 11 * k, 1 - k
-    if p < 0.62:
-        return -15 + 4 * math.sin((p - 0.12) * 42), 8, 11, 0.0
-    k = (p - 0.62) / 0.38
-    e = ease_back(k)
-    grab = min(1.0, k * 2.2)
-    return -15 * (1 - e), 8 * (1 - e), 11 * (1 - grab), grab
 NOTE_LIFE = 2.2             # seconds a music note floats
+SLIP_S, BOO_S, SHIMMY_S, BOING_S = 2.0, 1.5, 0.8, 0.85
+SLEEPY_S = 90.0             # quiet this long: it peeks half asleep
+
+
+def slip(p: float) -> tuple[float, float, float]:
+    """An almost-fall at progress p 0..1: (swing in degrees around the hand that
+    still holds on, opacity of the hand that slipped, "!" opacity).
+    The hand lets go, the body swings down like a pendulum and dangles, the
+    hand grabs the edge again and it hauls itself back up."""
+    from desktop_widgets.ui.motion import ease_out, ease_back
+    A = 30.0
+    if not 0 <= p <= 1:
+        return 0.0, 1.0, 0.0
+    mark = max(0.0, min(1.0, (p - 0.03) / 0.05, (0.66 - p) / 0.06))
+    if p < 0.07:                                   # lets go
+        k = p / 0.07
+        return A * 0.35 * k * k, 1 - k, mark
+    if p < 0.24:                                   # swings down
+        return A * (0.35 + 0.65 * ease_out((p - 0.07) / 0.17)), 0.0, mark
+    if p < 0.6:                                    # dangles
+        q = p - 0.24
+        return A + 7 * math.sin(q * 34) * math.exp(-q * 7), 0.0, mark
+    if p < 0.72:                                   # grabs the edge again
+        return A, min(1.0, (p - 0.6) / 0.06), mark
+    k = (p - 0.72) / 0.28                          # hauls itself up, with a bounce
+    return A * (1 - ease_back(k, 1.8)), 1.0, mark
+
+
+def shimmy(p: float) -> tuple[float, float]:
+    """A happy wiggle for a new song: (tilt, lift)."""
+    if not 0 <= p <= 1:
+        return 0.0, 0.0
+    return math.sin(p * math.pi * 6) * 10 * (1 - p), -5 * math.sin(math.pi * p)
+
+
+def boing(p: float) -> tuple[float, float, float]:
+    """Squash and stretch jump: (x scale, y scale, lift)."""
+    from desktop_widgets.ui.motion import ease_out
+    if not 0 <= p <= 1:
+        return 1.0, 1.0, 0.0
+    if p < 0.2:                                    # crouch
+        k = math.sin(p / 0.2 * math.pi / 2)
+        return 1 + 0.1 * k, 1 - 0.14 * k, 0.0
+    if p < 0.6:                                    # up, stretched
+        k = (p - 0.2) / 0.4
+        sq = 1 - abs(2 * k - 1)
+        return 1 - 0.06 * sq, 1 + 0.12 * sq, -14 * math.sin(math.pi * k)
+    if p < 0.78:                                   # land with a squash
+        k = math.sin((p - 0.6) / 0.18 * math.pi)
+        return 1 + 0.08 * k, 1 - 0.1 * k, 0.0
+    return 1.0, 1.0, 0.0
+
+
+def boo(p: float) -> tuple[float, float]:
+    """Pop up from a peek: (sink, how much both hands are up)."""
+    from desktop_widgets.ui.motion import ease_out
+    if not 0 <= p <= 1:
+        return PEEK, 0.0
+    if p < 0.1:
+        return PEEK * (1 - ease_out(p / 0.1)), ease_out(p / 0.1)
+    if p < 0.62:
+        return 0.0, 1.0
+    k = min(1.0, (p - 0.62) / 0.2)
+    return HIDE * k * k, 1 - k
 
 
 def drum(seconds: float, energy: float) -> tuple[float, float]:
@@ -592,7 +640,10 @@ class Companion:
         self._wave_t0 = None
         self._slip_t0 = None
         self._slip_side = 1
-        self._next_slip = self._t0 + random.uniform(25, 50)
+        self._next_slip = self._t0 + random.uniform(20, 40)   # the next trick while dancing
+        self._trick = None                                     # ("slip"|"boing"|"shimmy", start)
+        self._boo_t0 = None
+        self._next_z = 0.0
         self._clock = self._t0
         self._tick()
 
@@ -644,16 +695,22 @@ class Companion:
         return self._font
 
     def _music(self, host, now, playing):
-        """Notice the song changing (a happy hop) and puff out music notes."""
+        """Notice the song changing (a hop or a shimmy) and puff out music notes."""
         track = getattr(host, "_track", None)
         title = getattr(track, "title", "") if track is not None else ""
-        if title and self._song is not None and title != self._song:
-            self._hop_t0 = now
+        if title and self._song is not None and title != self._song and self._trick is None:
+            if random.random() < 0.5:
+                self._hop_t0 = now
+            else:
+                self._trick = ("shimmy", now)
         self._song = title or self._song
         if playing and self.energy > 0.8 and now >= self._next_note:
             self._next_note = now + random.uniform(1.1, 1.9)
-            self._notes.append((now, random.choice("♪♫"), random.uniform(-1, 1)))
+            self._notes.append((now, random.choice("\u266a\u266b"), random.uniform(-1, 1), None))
         self._notes = [n for n in self._notes if now - n[0] < NOTE_LIFE]
+
+    def _sleepy(self, now):
+        return self._quiet_since is not None and now - self._quiet_since > SLEEPY_S
 
     def _paint_notes(self, frame, now):
         from desktop_widgets import config
@@ -663,15 +720,35 @@ class Companion:
             accent = "#60cdff"
         rgb = tuple(int(accent.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
         draw = ImageDraw.Draw(frame)
-        for born, glyph, side in self._notes:
+        for born, glyph, side, color in self._notes:
             p = (now - born) / NOTE_LIFE
             alpha = round(255 * min(1.0, p * 5) * min(1.0, (1 - p) * 2.5))
             x = W - 22 + side * 6 + math.sin(p * math.pi * 2 + side) * 5
             y = TOP + 26 - p * 44
-            draw.text((x, y), glyph, font=self._note_font(), fill=rgb + (alpha,), anchor="mm")
+            draw.text((x, y), glyph, font=self._note_font(), fill=(color or rgb) + (alpha,), anchor="mm")
+
+    def _paint_word(self, frame, text, x, y, alpha, size=15):
+        """A little comic word ("!", "Boo!") with a dark outline, readable anywhere."""
+        if alpha <= 0.02:
+            return
+        from PIL import ImageFont
+        key = ("word", size)
+        font = _cache.get(key)
+        if font is None:
+            try:
+                font = ImageFont.truetype("segoeuib.ttf", size)
+            except OSError:
+                font = ImageFont.load_default()
+            _cache[key] = font
+        layer = Image.new("RGBA", frame.size)
+        ImageDraw.Draw(layer).text((x, y), text, font=font, fill=(255, 196, 60, 255), anchor="mm",
+                                   stroke_width=2, stroke_fill=(40, 30, 20, 255))
+        if alpha < 1:
+            layer.putalpha(layer.getchannel("A").point(lambda v: round(v * alpha)))
+        frame.alpha_composite(layer)
 
     def _antics(self, host, now, playing, animate):
-        """Decide where the mascot should be and start waves, peeks and slips."""
+        """Decide where the mascot should be and start waves, peeks and tricks."""
         dt, self._clock = min(0.1, now - self._clock), now
         media = hasattr(host, "_track")
         if playing or not media:
@@ -683,30 +760,49 @@ class Companion:
             up = now - self._quiet_since < QUIET_S
         if not animate:
             self.sink.snap(0.0 if up else HIDE)
-            self._wave_t0 = self._slip_t0 = None
+            self._wave_t0 = self._slip_t0 = self._boo_t0 = self._trick = None
             return
+        if self._trick is not None:
+            name, start = self._trick
+            if now - start > {"slip": SLIP_S, "boing": BOING_S, "shimmy": SHIMMY_S}[name]:
+                self._trick = None
         if up:
+            self._boo_t0 = None
             if self.sink.target != 0.0 and self.sink.value > 30:
                 self._wave_t0 = now + 0.5                # say hi once it is up
             self.sink.target = 0.0
-            busy = self._wave_t0 is not None or self._slip_t0 is not None
-            if not busy and self.sink.value < 2 and now >= self._next_slip:
-                self._slip_t0, self._slip_side = now, random.choice((-1, 1))
-                self._next_slip = now + random.uniform(35, 80)
+            busy = self._wave_t0 is not None or self._trick is not None or self._hop_t0 is not None
+            if not busy and self.sink.value < 2 and now >= self._next_slip and playing:
+                pick = random.choices(("slip", "boing", "shimmy"), (0.35, 0.4, 0.25))[0]
+                self._trick = (pick, now)
+                if pick == "slip":
+                    self._slip_side = random.choice((-1, 1))
+                self._next_slip = now + random.uniform(16, 34)
         else:
+            self._trick = None
             peeking = now < self._peek_until
             if not peeking and self.sink.value > HIDE - 2 and now >= self._peek_at:
-                self._peek_until = now + random.uniform(2.2, 3.6)
+                self._peek_until = now + random.uniform(2.4, 3.8)
                 self._peek_at = self._peek_until + random.uniform(8, 18)
                 peeking = True
+                if not self._sleepy(now) and random.random() < 0.35:
+                    self._boo_t0 = now + 1.0             # peek... then BOO!
             if self.sink.target == 0.0:          # just ducked: wait a bit before peeking
                 self._peek_at = max(self._peek_at, now + random.uniform(5, 10))
             self.sink.target = PEEK if peeking else HIDE
+        if self._boo_t0 is not None and now >= self._boo_t0:
+            p = (now - self._boo_t0) / BOO_S
+            if p >= 1:
+                self._boo_t0 = None
+                self._peek_until = now
+                self.sink.snap(HIDE)
+            else:
+                self.sink.snap(boo(p)[0])
+                self.sink.target = self.sink.value
+                return
         self.sink.step(dt)
         if self._wave_t0 is not None and now - self._wave_t0 > 1.7:
             self._wave_t0 = None
-        if self._slip_t0 is not None and now - self._slip_t0 > 1.6:
-            self._slip_t0 = None
 
     def _update(self, animate: bool):
         name, host = self._mascot_name(), self._host()
@@ -733,77 +829,111 @@ class Companion:
             self.energy = target
         self._antics(host, now, playing, animate)
         sink = self.sink.value
-        lift_l = lift_r = 0.0
-        wave_lift = wave_tilt = 0.0
-        hands_alpha = (1.0, 1.0)
+        look = {"angle": 0.0, "dy": 0.0, "hop": 0.0, "lift": [0.0, 0.0], "alpha": [1.0, 1.0],
+                "wave": (0.0, 0.0), "both_up": 0.0, "pivot": W / 2, "scale": (1.0, 1.0),
+                "words": []}
         if animate:
             self._music(host, now, playing)
-            angle, dy = pose(now - self._t0, self.energy)
-            taps = drum(now - self._t0, self.energy)
-            lift_l, lift_r = taps
-            hop = 0.0
+            look["angle"], look["dy"] = pose(now - self._t0, self.energy)
+            look["lift"] = list(drum(now - self._t0, self.energy))
             if self._hop_t0 is not None:
                 p = (now - self._hop_t0) / 0.5
                 if p >= 1:
                     self._hop_t0 = None
                 else:
-                    hop = -11 * math.sin(math.pi * p) * (1 - p * 0.3)
-            if sink > PEEK - 4:                         # peeking: look left and right
-                angle += math.sin(now * 2.4) * 4
+                    look["hop"] = -11 * math.sin(math.pi * p) * (1 - p * 0.3)
+            if sink > PEEK - 4 and self._boo_t0 is None:        # peeking: look left and right
+                look["angle"] += math.sin(now * 2.4) * 4
+            if self._sleepy(now) and sink < HIDE - 10:
+                blink = True                                     # half asleep...
+                if now >= self._next_z:
+                    self._next_z = now + 0.9
+                    self._notes.append((now, "z", random.uniform(-1, 1), (170, 176, 196)))
             if self._wave_t0 is not None:
-                wave_lift, wave_tilt = wave((now - self._wave_t0) / 1.6)
-                lift_r = 0.0
-            if self._slip_t0 is not None:
-                tilt, drop, hand_drop, alpha = slip((now - self._slip_t0) / 1.6)
-                angle += tilt * self._slip_side
-                dy += drop
-                if self._slip_side > 0:
-                    lift_l, hands_alpha = hand_drop, (alpha, 1.0)
-                else:
-                    lift_r, hands_alpha = hand_drop, (1.0, alpha)
+                look["wave"] = wave((now - self._wave_t0) / 1.6)
+                look["lift"][1] = 0.0
+            if self._boo_t0 is not None and now >= self._boo_t0:
+                p = (now - self._boo_t0) / BOO_S
+                look["both_up"] = boo(p)[1]
+                look["words"].append(("Boo!", W / 2 + 30, TOP + 8, min(1.0, look["both_up"] * 2)))
+                blink = False
+            if self._trick is not None:
+                trick, start = self._trick
+                if trick == "slip":
+                    swing, hand_alpha, mark = slip((now - start) / SLIP_S)
+                    side = self._slip_side                  # +1: the right hand slips
+                    look["angle"] = -swing * side
+                    look["pivot"] = HANDS[0] if side > 0 else HANDS[1]
+                    look["dy"] = 0.0
+                    look["lift"] = [0.0, 0.0]
+                    look["alpha"][1 if side > 0 else 0] = hand_alpha
+                    look["words"].append(("!", W / 2 + 34 * side, TOP + 4, mark))
+                    blink = False
+                elif trick == "boing":
+                    sx, sy, lift = boing((now - start) / BOING_S)
+                    look["scale"], look["hop"] = (sx, sy), lift
+                elif trick == "shimmy":
+                    tilt, lift = shimmy((now - start) / SHIMMY_S)
+                    look["angle"] += tilt
+                    look["hop"] = lift
         else:
-            self._notes, angle, dy, hop = [], 0.0, 0.0, 0.0
-        if not playing:
-            self._notes = [n for n in self._notes if now - n[0] < NOTE_LIFE] if animate else []
+            self._notes = []
+        if not playing and animate:
+            self._notes = [n for n in self._notes if now - n[0] < NOTE_LIFE]
         # Hands let go as the body sinks below the edge (gone when hidden).
         grip = max(0.0, min(1.0, (62 - sink) / 14))
         notes = tuple((round(now - n[0], 2)) for n in self._notes)
-        state = (name, round(angle, 2), round(dy + sink, 2), blink, x, y, round(lift_l, 1), round(lift_r, 1),
-                 round(hop, 1), notes, round(grip, 2), round(wave_lift, 1), round(wave_tilt, 1),
-                 tuple(round(a, 2) for a in hands_alpha))
+        state = (name, blink, x, y, round(sink, 1), notes, round(grip, 2),
+                 repr({k: (tuple(round(v, 2) for v in val) if isinstance(val, (list, tuple))
+                           and val and isinstance(val[0], (int, float)) else val)
+                       for k, val in look.items()}))
         if state != self._last:
-            frame = self._compose(name, blink, angle, dy + sink, hop, lift_l, lift_r, grip,
-                                  wave_lift, wave_tilt, hands_alpha)
+            frame = self._compose(name, blink, sink, grip, look)
             if self._notes:
                 self._paint_notes(frame, now)
+            for text, wx, wy, alpha in look["words"]:
+                self._paint_word(frame, text, wx, wy, alpha)
             self.window.show(frame, x, y)
             self._last = state
         self._keep_above(host)
 
-    def _compose(self, name, blink, angle, dy, hop, lift_l, lift_r, grip, wave_lift, wave_tilt, hands_alpha):
-        """One frame: body (swayed, sunk, cut at the edge) and both hands."""
+    def _compose(self, name, blink, sink, grip, look):
+        """One frame: body (squashed, swayed, sunk, cut at the edge) and both hands."""
         body, hands = mascot_parts(name, blink)
-        if angle or dy:
-            # Sway around the point between the hands (sub-pixel smooth,
-            # premultiplied so the soft edges don't darken).
-            body = body.convert("RGBa").rotate(angle, resample=Image.Resampling.BICUBIC,
-                                               center=(W / 2, EDGE), translate=(0, dy)).convert("RGBA")
+        # never higher than "fully up": the body's cut-off bottom must stay behind the edge
+        angle, dy = look["angle"], look["dy"] + max(-1.0, sink)
+        sx, sy = look["scale"]
+        if sx != 1.0 or sy != 1.0 or angle or dy:
+            body = body.convert("RGBa")
+            if sx != 1.0 or sy != 1.0:              # squash and stretch from the edge line
+                cx = W / 2
+                body = body.transform((W, H), Image.Transform.AFFINE,
+                                      (1 / sx, 0, cx * (1 - 1 / sx), 0, 1 / sy, EDGE * (1 - 1 / sy)),
+                                      Image.Resampling.BICUBIC)
+            # Sway (or swing from one hand), sub-pixel smooth and premultiplied.
+            body = body.rotate(angle, resample=Image.Resampling.BICUBIC,
+                               center=(look["pivot"], EDGE), translate=(0, dy)).convert("RGBA")
             body.paste((0, 0, 0, 0), (0, EDGE, W, H))        # nothing of the body over the widget
         frame = Image.new("RGBA", (W, H + TOP))
-        hy = round(hop)
+        hy = round(look["hop"])
         frame.alpha_composite(body, (0, TOP + hy))
         if grip <= 0.01:
             return frame
         half = W // 2
-        for side, lift, alpha in ((0, lift_l, hands_alpha[0]), (1, lift_r, hands_alpha[1])):
+        wave_lift, wave_tilt = look["wave"]
+        up = look["both_up"]
+        for side in (0, 1):
             hand = hands.crop((side * half, 0, W if side else half, H))
-            offset = round(lift)
-            if side == 1 and wave_lift:
-                # Waving hello: the hand comes off the edge and swings
-                hand = hand.convert("RGBa").rotate(wave_tilt, resample=Image.Resampling.BICUBIC,
-                                                   center=(HANDS[1] - half, EDGE)).convert("RGBA")
-                offset = round(wave_lift)
-            a = alpha * grip
+            offset = round(look["lift"][side])
+            tilt = 0.0
+            if up:                                    # both hands up: "Boo!"
+                offset, tilt = round(-22 * up), (18 if side else -18) * up
+            elif side == 1 and wave_lift:             # waving hello
+                offset, tilt = round(wave_lift), wave_tilt
+            if tilt:
+                hand = hand.convert("RGBa").rotate(tilt, resample=Image.Resampling.BICUBIC,
+                                                   center=(HANDS[side] - side * half, EDGE)).convert("RGBA")
+            a = look["alpha"][side] * grip
             if a < 0.99:
                 hand.putalpha(hand.getchannel("A").point(lambda v, a=a: round(v * a)))
             frame.alpha_composite(hand, (side * half, max(0, TOP + hy + offset)))

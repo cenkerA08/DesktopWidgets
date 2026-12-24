@@ -45,6 +45,35 @@ class MediaDesignTests(unittest.TestCase):
         self.assertEqual(track.title, 'Song')
         self.assertIsNotNone(track.art_img)
 
+    def test_progress_glides_instead_of_jumping_back(self):
+        import time
+        root = tk.Tk(); root.withdraw()
+        mgr = SimpleNamespace(root=root, data=config._default(), reflow_after_collapse=lambda w: None)
+        try:
+            with patch('desktop_widgets.widgets.media_widget.WINSDK_OK', True),                  patch.object(_MediaPoller, '_poll_loop'), patch('desktop_widgets.config.save'):
+                widget = MediaWidget(mgr)
+                tr = _Track()
+                tr.title, tr.duration, tr.playing = 'Song', 200, True
+                tr.pos_secs, tr.pos_time = 50.0, time.time() - 2.0     # reported 2 s ago
+                widget._track = tr
+                first = widget._smooth_position() * 200
+                self.assertAlmostEqual(first, 52.0, delta=0.3)          # stamp respected
+                # The next poll reports a slightly stale position: no jump back.
+                tr2 = _Track()
+                tr2.title, tr2.duration, tr2.playing = 'Song', 200, True
+                tr2.pos_secs, tr2.pos_time = 51.0, time.time()
+                widget._track = tr2
+                time.sleep(0.05)
+                second = widget._smooth_position() * 200
+                self.assertGreaterEqual(second, first)
+                # A seek far away snaps straight there.
+                tr2.pos_secs, tr2.pos_time = 150.0, time.time()
+                self.assertAlmostEqual(widget._smooth_position() * 200, 150.0, delta=0.3)
+                widget.destroy()
+        finally:
+            root.destroy()
+            gc.collect()
+
     def test_cover_turns_in_3d(self):
         from desktop_widgets.widgets import media_widget as mw
         card = Image.new('RGBA', (100, 100), (200, 50, 50, 255))
