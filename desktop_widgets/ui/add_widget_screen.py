@@ -15,20 +15,21 @@ from desktop_widgets.ui.drawing import rounded_rect
 # kind: (name, icon, question, [(look, name, what it is)])
 KINDS = {
     "apps": ("Apps", "apps", "Choose how your apps look", [
-        ("dock", "Dock", "A slim bar, one click to open"),
-        ("icons", "Icons", "Apps in rows, with their names"),
-        ("tiles", "Tiles", "Your most used app is the biggest"),
-        ("tabs", "Tabs", "Several groups in one widget")]),
+        ("dock", "Dock", "One slim bar, one click"),
+        ("icons", "Icons", "Rows with their names"),
+        ("tiles", "Tiles", "Most used app is largest"),
+        ("tabs", "Tabs", "Several groups of apps"),
+        ("piles", "Collections", "Games in piles of covers")]),
     "today": ("Today", "calendar", "Choose what today looks like", [
         ("clock", "Clock", "The time, the date and the weather"),
         ("days", "Forecast", "With the weather of the coming days")]),
     "media": ("Media", "music", "Choose a media player", [
         ("player", "Player", "Large cover with a spinning record"),
         ("compact", "Compact", "One slim row")]),
-    "steam": ("Steam", "game", "Choose which games to show", [
-        ("recent", "Recent", "Your last game and four before it"),
-        ("library", "Library", "Recent games and all installed ones"),
-        ("banner", "Banner", "Only the game you played last")]),
+    "steam": ("Steam", "game", "Choose what to see from Steam", [
+        ("games", "Games", "Your last game, and the others below"),
+        ("achievements", "Achievements", "How far you are, and what is next"),
+        ("playtime", "Playtime", "Your hours of every day")]),
     "system": ("System", "stats", "Choose how your PC is shown", [
         ("rings", "Rings", "CPU, memory and GPU at a glance"),
         ("graphs", "Graphs", "A graph and the details you pick")]),
@@ -39,12 +40,20 @@ KINDS = {
         ("folder", "Folder", "What is in a folder, like Downloads"),
         ("shortcuts", "Shortcuts", "Files you pick yourself")]),
 }
-W, H, NAV_W = 900, 588, 212
-CARD_W, CARD_H, PIC_H = 312, 236, 172
+W, H, NAV_W = 1000, 588, 212
+CARD_H, PIC_H = 236, 172
+
+
+def columns(kind: str) -> tuple[int, int]:
+    """(cards next to each other, their width)."""
+    cols = 3 if len(KINDS[kind][3]) > 4 else 2
+    return cols, (W - NAV_W - 48 - (cols - 1) * 16) // cols
 
 
 def current_look(mgr, kind: str) -> str | None:
     """The look on the desktop now, for kinds there is only one widget of."""
+    if kind == "steam":                         # one of each type: none switches to another
+        return None
     key = "statsplus" if kind == "system" else kind
     widget = getattr(mgr, f"{key}_win", None) if kind not in ("apps", "files") else None
     if widget is None:
@@ -89,26 +98,29 @@ class AddWidgetScreen:
 
     def show(self, kind: str) -> None:
         self.kind, t, cv = kind, self.t, self.cv
+        cols, self.card_w = columns(kind)
         for key, item in self.nav.items():
             item.set_selected(key == kind)
         _name, _icon, question, looks = KINDS[kind]
         self.now = current_look(self.mgr, kind)
         dock = kind == "apps" and getattr(self.mgr, "dock", None) is not None
         self.there = {"dock"} if dock else {self.now}       # can't be added again
+        if kind == "steam":
+            self.there = {w.LOOK for w in self.mgr.all_widgets() if w.KIND == "steam"}
         cv.delete("page")
         cv.create_text(NAV_W + 24, 34, text=question, anchor="w", fill=t.txt, font=TYPE["title"], tags="page")
         self.boxes, self._photos = {}, []
         for i, (look, name, detail) in enumerate(looks):
             if dock and look == "dock":
-                detail = "You have it. Right-click it to add apps"
-            x, y = NAV_W + 24 + i % 2 * (CARD_W + 16), 60 + i // 2 * (CARD_H + 14)
+                detail = "You have it. Right-click to add"
+            x, y = NAV_W + 24 + i % cols * (self.card_w + 16), 60 + i // cols * (CARD_H + 14)
             self.boxes[look] = (x, y)
-            cv.addtag_withtag("page", rounded_rect(cv, x, y, x + CARD_W, y + CARD_H, 14, fill=t.btn, outline=t.border))
+            cv.addtag_withtag("page", rounded_rect(cv, x, y, x + self.card_w, y + CARD_H, 14, fill=t.btn, outline=t.border))
             cv.create_image(x + 8, y + 8, anchor="nw", tags=("page", f"pic_{look}"))
             cv.create_text(x + 14, y + PIC_H + 25, text=name, anchor="w", fill=t.txt, font=TYPE["strong"], tags="page")
             cv.create_text(x + 14, y + PIC_H + 45, text=detail, anchor="w", fill=t.txt2, font=TYPE["caption"], tags="page")
         self.chosen = None
-        self._point(self.now or next(look for look, *_ in looks if look not in self.there))
+        self._point(self.now or next((look for look, *_ in looks if look not in self.there), looks[0][0]))
         self._draw_next()
 
     def _draw_next(self) -> None:
@@ -124,7 +136,7 @@ class AddWidgetScreen:
                 return
 
     def _picture(self, look: str):
-        w, h = CARD_W - 16, PIC_H
+        w, h = self.card_w - 16, PIC_H
         try:
             image = previews.draw(self.kind, look, self.mgr.data, self.t, w, h)
         except Exception as exc:                    # a picture must never stop someone adding a widget
@@ -141,7 +153,7 @@ class AddWidgetScreen:
 
     def _at(self, x, y) -> str | None:
         return next((look for look, (bx, by) in self.boxes.items()
-                     if bx <= x < bx + CARD_W and by <= y < by + CARD_H), None)
+                     if bx <= x < bx + self.card_w and by <= y < by + CARD_H), None)
 
     def _point(self, look) -> None:
         """Mark a card and show its button."""
@@ -154,10 +166,10 @@ class AddWidgetScreen:
         for key, (x, y) in self.boxes.items():
             if key != look and key not in self.there:
                 continue
-            right, bottom = x + CARD_W - 12, y + CARD_H - 12
+            right, bottom = x + self.card_w - 12, y + CARD_H - 12
             tags = ("page", "mark")
             if key == look:
-                ring = rounded_rect(cv, x, y, x + CARD_W, y + CARD_H, 14, outline=t.accent, width=2)
+                ring = rounded_rect(cv, x, y, x + self.card_w, y + CARD_H, 14, outline=t.accent, width=2)
                 cv.addtag_withtag("page", ring)
                 cv.addtag_withtag("mark", ring)
             if key in self.there:

@@ -1,27 +1,47 @@
 """Which pinned apps are open right now (for the little pill under their icon).
 
 A background thread lists running programs every few seconds and resolves
-shortcuts (.lnk) to the program they start. It only holds plain strings, never
+shortcuts (.lnk) to the program they start. Store apps are recognised by
+their app id, and updates that move a program to a new version folder don't
+matter. It only holds plain strings, never
 Tk objects, so it can't free Tk things off the main thread. Widgets ask
 is_running(path) while drawing and redraw when version() changes.
 """
 from __future__ import annotations
 
+import ctypes
+import functools
 import os
+import re
 import threading
 import time
 
-INTERVAL = 4.0
+INTERVAL = 2.0
 _lock = threading.Lock()
-_running: set[str] = set()          # normalised exe paths
-_targets: dict[str, str | None] = {}  # app path -> exe path (None: unknown / not a program)
+_running: set[str] = set()          # normalised exe paths and Store app ids
+_targets: dict[str, str | None] = {}  # app path -> what runs (None: unknown / not a program)
 _wanted: set[str] = set()
 _version = 0
 _thread: threading.Thread | None = None
 
 
+STORE = "shell:appsfolder\\"
+# Folders that change with every update: Discord\app-1.0.9275, Apps\8.3.0.3497
+_VERSION_FOLDER = re.compile(r"\\(?:app-\d[\w.\-]*|version-[0-9a-f]{8,}|\d+(?:\.\d+)+)(?=\\)")
+# Programs that only start another one, and then close
+_STARTS = {"ealauncher.exe": "eadesktop.exe", "battle.net launcher.exe": "battle.net.exe",
+           "robloxstudioinstaller.exe": "robloxstudiobeta.exe"}
+
+
 def _norm(path: str) -> str:
-    return os.path.normcase(os.path.normpath(path))
+    """The same for every version of a program."""
+    return _VERSION_FOLDER.sub("", os.path.normcase(os.path.normpath(path)))
+
+
+def _program(exe: str) -> str:
+    """What to look for when this exe is pinned."""
+    folder, name = os.path.split(_norm(exe))
+    return os.path.join(folder, _STARTS.get(name, name))
 
 
 def watch(paths) -> None:
@@ -46,8 +66,10 @@ def version() -> int:
 
 def _target(path: str) -> str | None:
     low = path.lower()
+    if low.startswith(STORE):
+        return low
     if low.endswith(".exe"):
-        return _norm(path)
+        return _program(path)
     if low.endswith(".lnk"):
         try:
             from desktop_widgets.utils import resolve_lnk
@@ -55,11 +77,42 @@ def _target(path: str) -> str | None:
         except Exception:
             target = None
         if target and target.lower().endswith(".exe"):
-            return _norm(target)
-    return None                       # store apps, links, files: not tracked
+            return _program(target)
+    return None                       # links, files: not tracked
 
 
-def _snapshot() -> set[str]:
+@functools.lru_cache(maxsize=1)
+def _kernel():
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    return kernel
+
+
+def _store_id(pid: int) -> str:
+    """The Store app a process belongs to, as it is pinned ("" for none)."""
+    kernel = _kernel()
+    handle = kernel.OpenProcess(0x1000, False, pid)         # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        size, name = ctypes.c_uint(256), ctypes.create_unicode_buffer(256)
+        failed = kernel.GetApplicationUserModelId(ctypes.c_void_p(handle), ctypes.byref(size), name)
+        return "" if failed or not name.value else STORE + name.value.lower()
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _asleep(proc) -> bool:
+    """Windows keeps some closed Store apps in memory, suspended."""
+    try:
+        return proc.status() == "stopped"
+    except Exception:
+        return True                 # it is gone
+
+
+def _snapshot(only=None) -> set[str]:
+    """Everything that runs; of the Store apps only these, when given."""
     try:
         import psutil
     except ImportError:
@@ -69,6 +122,10 @@ def _snapshot() -> set[str]:
         exe = proc.info.get("exe")
         if exe:
             found.add(_norm(exe))
+            if "\\windowsapps\\" in exe.lower() or "\\systemapps\\" in exe.lower():
+                app = _store_id(proc.pid)
+                if app and app not in found and (only is None or app in only) and not _asleep(proc):
+                    found.add(app)
     return found
 
 
@@ -87,7 +144,7 @@ def _loop() -> None:
             with _lock:
                 _targets[path] = target
         try:
-            now = _snapshot()
+            now = _snapshot(set(_targets.values()))
         except Exception:
             now = set()
         with _lock:

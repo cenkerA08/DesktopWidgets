@@ -1,9 +1,10 @@
 """
 steam_widget.py — Your Steam games on the desktop.
 
-The game you played last as a banner with a Play button. Below it the four
-before that (Recent), your whole installed library as well (Library), or
-nothing (Banner). Everything comes from Steam's own files on this PC
+The game you played last as a banner with a Play button, and below it as many
+rows of covers as you like: first the four before that, then your whole
+installed library. Achievements and Playtime are in steam_card_widgets.py.
+Everything comes from Steam's own files on this PC
 (services/steam.py): no account or key needed.
 """
 from __future__ import annotations
@@ -30,6 +31,7 @@ LIB_COLS = 4
 LIB_W = (W_FIXED - 2 * SIDE - (LIB_COLS - 1) * GAP) // LIB_COLS
 LIB_H = round(LIB_W * 1.5)       # covers are 2:3, like Steam's library
 PAD_SHADOW = 8                   # room around a cover for its shadow and the hover lift
+MOST_ROWS = 7
 WATCH_MS = 10_000                # how often Steam's files are checked for changes
 S = 3                            # supersampling for the covers
 
@@ -287,8 +289,12 @@ def hero_photo(master, game: dict, w: int, h: int, theme, lift: float = 0.0):
     return _covers[key]
 
 
+def height_for(rows: int) -> int:
+    return HERO_H + 2 * SIDE + rows * (LIB_H + GAP) + (2 if rows else 0)
+
+
 class SteamWidget(BaseWidget):
-    KIND = "steam"
+    KIND, LOOK, KEY = "steam", "games", "steam"
 
     def __init__(self, mgr: "Manager") -> None:
         self._motion = None
@@ -310,13 +316,8 @@ class SteamWidget(BaseWidget):
         return self.mgr.data.setdefault("steam", {})
 
     @property
-    def style(self) -> str:
-        """"recent", "library" or "banner"."""
-        return self._home_block().get("layout", "recent")
-
-    @property
     def RESIZE_H(self):
-        return self.style == "library" and bool(self._games)
+        return bool(self._games)
 
     def _reload(self) -> None:
         self._stamp = steam.stamp()
@@ -350,7 +351,8 @@ class SteamWidget(BaseWidget):
 
     @property
     def rows(self) -> int:
-        return max(1, min(6, self._home_block().get("rows", 2)))
+        """Rows of covers below the banner; from the second on, the library."""
+        return max(0, min(MOST_ROWS, self._home_block().get("rows", 1)))
 
     @property
     def hero_game(self):
@@ -377,14 +379,11 @@ class SteamWidget(BaseWidget):
     def _natural_h(self) -> int:
         if not self._games:
             return 150
-        if self.style == "banner":
-            return HERO_H + 2 * SIDE
-        if self.style == "library":
-            return self._library_top + self.rows * (LIB_H + GAP) - GAP + SIDE
-        return self._covers_top + (LIB_H if self.more_recent else -GAP - 2) + SIDE
+        rows = self.rows if self.more_recent else 0
+        return height_for(rows)
 
     def _set_height(self, height: int) -> None:
-        self._home_block()["rows"] = max(1, min(6, round((height - self._library_top) / (LIB_H + GAP))))
+        self._home_block()["rows"] = max(0, min(MOST_ROWS, round((height - HERO_H - 2 * SIDE) / (LIB_H + GAP))))
 
     # ── Draw ───────────────────────────────────────────────
 
@@ -411,16 +410,16 @@ class SteamWidget(BaseWidget):
         # The round Play button starts the game with one click.
         cx, cy = x + w - 34, y + HERO_H - 32
         self._play_spot = (cx - 22, cy - 22, cx + 22, cy + 22, hero)
-        if self.style == "banner":
+        if not self.rows:
             return
         for i, game in enumerate(self.more_recent):
             self._cover(f"r{i}", game, SIDE + i * (LIB_W + GAP), self._covers_top, LIB_W, LIB_H, t)
-        if self.style != "library":
+        if self.rows < 2:
             return
         library, top = self.library, self._library_top
-        offset = self._scroll_rows(-(-len(library) // LIB_COLS), self.rows, top)
+        offset = self._scroll_rows(-(-len(library) // LIB_COLS), self.rows - 1, top)
         first = offset * LIB_COLS
-        for n, game in enumerate(library[first:first + self.rows * LIB_COLS]):
+        for n, game in enumerate(library[first:first + (self.rows - 1) * LIB_COLS]):
             self._cover(f"l{first + n}", game, SIDE + n % LIB_COLS * (LIB_W + GAP),
                         top + n // LIB_COLS * (LIB_H + GAP), LIB_W, LIB_H, t)
 

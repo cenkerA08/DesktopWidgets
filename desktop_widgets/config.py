@@ -43,7 +43,7 @@ def _default() -> dict:
             "text": "",
         },
         "docs_widgets": [],   # list of {id, name, files, x, y, units}
-        "stacks": [],         # list of {id, name, groups: [group ids], active, units, x, y}
+        "stacks": [],         # list of {id, name, look: "tabs" or "piles", groups: [group ids], active, units, x, y}
         "network": {
             "enabled":  False,
             "x": 300, "y": 360, "w": 240, "h": 120,
@@ -54,13 +54,21 @@ def _default() -> dict:
         },
         "steam": {
             "enabled":  False,
-            "x": 140, "y": 140, "rows": 1,
+            "x": 140, "y": 140, "layout": "games", "rows": 1,
+        },
+        "steam_awards": {
+            "enabled":  False,
+            "x": 160, "y": 160,
+        },
+        "steam_time": {
+            "enabled":  False,
+            "x": 180, "y": 160,
         },
         "today": {
             "enabled":  False,
             "x": 180, "y": 180,
         },
-        "design_revision": 9,
+        "design_revision": 10,
         "tray_corner": "bottom_right",
         "bar_used": 0,        # clicks on the corner bar; after a few it rests as a line
     }
@@ -133,6 +141,13 @@ def _migrate(d: dict) -> dict:
             any(d[key].get("enabled") for key in singles if isinstance(d.get(key), dict))
         d["bar_used"] = 3 if has else 0
         d["design_revision"] = 9
+    if d["design_revision"] < 10:               # Recent, Library and Banner are now one type: Games
+        for blk in (d.get("steam"), (d.get("desktop_before") or {}).get("singles", {}).get("steam")):
+            if isinstance(blk, dict):
+                old = blk.get("layout", "recent")
+                blk["rows"] = {"banner": 0, "library": 1 + max(1, min(6, blk.get("rows", 2)))}.get(old, 1)
+                blk["layout"] = "games"
+        d["design_revision"] = 10
     # Apps dropped from Explorer were saved with forward slashes, which
     # broke their icons. Normalise them once on load.
     from desktop_widgets.services.apps import normalize_path
@@ -191,7 +206,7 @@ def _migrate(d: dict) -> dict:
     from desktop_widgets.services.screens import CORNERS
     if d.get("tray_corner") not in CORNERS:
         d["tray_corner"] = "bottom_right"
-    for key in ("steam", "today"):
+    for key in ("steam", "steam_awards", "steam_time", "today"):
         if key not in d:
             d[key] = _default()[key]
     if "media" not in d:

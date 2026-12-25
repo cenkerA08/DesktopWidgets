@@ -104,13 +104,15 @@ def sample_apps(data: dict) -> list[dict]:
 def draw(kind: str, look: str, data: dict, t, w: int, h: int) -> Image.Image:
     """The preview at K times w x h."""
     painter, scale = _PAINTERS[kind, look]
+    scale *= min(1, w / 296)                    # narrower cards show the same, smaller
     stage = Stage(w / scale, h / scale, t)
     painter(stage, data)
     return stage.im.convert("RGB").resize((w * K, h * K), Image.Resampling.LANCZOS)
 
 
-def fill(s, x, y, width, height, look, group, apps, tabs) -> None:
-    """Draw an apps widget with its apps at this spot."""
+def fill(s, x, y, width, height, look, group, apps, tabs, groups=None) -> None:
+    """Draw an apps widget with its apps at this spot. groups: the piles of a
+    closed collections widget; without them it is drawn open."""
     t = s.t
     from desktop_widgets.widgets.base_widget import BaseWidget
     cols, top = BaseWidget.grid_cols_at(width), 50 if look == "tabs" else 44
@@ -119,7 +121,9 @@ def fill(s, x, y, width, height, look, group, apps, tabs) -> None:
         pitch = app_cards.pitch(width, cols)
         slots = app_cards.bento(max(1, len(apps)), cols, hug=False)[2]
     s.glass(x, y, width, height, 20)
-    if not apps:
+    if look == "piles":
+        _collection(s, x, y, width, height, groups or [dict(group, apps=apps)], open_=groups is None)
+    elif not apps:
         s.text(x + width / 2, y + height / 2, "Pick your apps", 13, t.txt2, anchor="mm")
     elif look == "dock":
         for i, app in enumerate(apps):
@@ -167,6 +171,11 @@ def widget(look: str, group: dict, apps: list, tabs, t, w: int, h: int) -> Image
             apps, count = apps[:1] + apps[1 - most:], most
         _c, rows, slots = app_cards.bento(count, cols, hug=False)
         height = round(rows * pitch) - app_cards.GAP + 2 * th.PAD
+    elif look == "piles":
+        from desktop_widgets.ui import piles
+        height = piles.MIN_H
+        if count > 6:
+            apps = apps[:1] + apps[-5:]
     else:
         rows, fit = -(-count // cols), int(((h - 28) / least - top - 10) // 76)
         if rows > fit:
@@ -238,6 +247,47 @@ def _tabs(s, data):
     s.icons(x, y + 50, 360, sample_apps(data)[::-1], 5)
 
 
+def _collection(s, x, y, w, h, groups, open_=False):
+    from desktop_widgets.services import steam
+    from desktop_widgets.ui import piles
+    try:
+        games = {g["appid"]: g for g in steam.games()}
+    except Exception:
+        games = {}
+    def played(app):
+        return games.get(piles.appid(app), {})
+    orders = [list(range(len(g["apps"]))) if open_ else piles.order(g["apps"], played) for g in groups]
+    scene = piles.Scene(groups, orders, played, s.t, w, h, K, max(1, round(w / 186)))
+    s.paste(scene.draw(Image.new("RGBA", (round(w * K), round(h * K))), float(open_)), x, y)
+
+
+def game_groups(data) -> tuple:
+    """(your own groups of games, or else your installed games; when they were played)."""
+    from desktop_widgets.services import steam
+    from desktop_widgets.ui import piles
+    try:
+        known = {g["appid"]: g for g in steam.games()}
+    except Exception:
+        known = {}
+    groups = [g for g in data.get("groups", []) if sum(bool(piles.appid(a)) for a in g["apps"]) >= 3][:4]
+    if not groups:
+        try:
+            games = [{"name": g["name"], "path": steam.launch_url(g["appid"])} for g in steam.games()[:12]]
+        except Exception:
+            games = []
+        games += sample_apps(data)[:12 - len(games)]
+        games += [{"name": n, "path": ""} for n in _SAMPLES[:12 - len(games)]]
+        groups = [{"name": name, "apps": games[i::4]} for i, name in enumerate(("Favourites", "Racing", "Shooters", "With friends"))]
+    return groups, lambda app: known.get(piles.appid(app), {})
+
+
+def _piles(s, data):
+    from desktop_widgets.ui import piles
+    groups = game_groups(data)[0]
+    h = piles.height(len(groups), 2)
+    _collection(s, *s.panel(360, h), 360, h, groups)
+
+
 # ── Media, Steam, System ───────────────────────────────────
 
 def _sunset() -> Image.Image:
@@ -277,38 +327,73 @@ def _media(look):
     return paint
 
 
-def _steam(look):
-    def paint(s, _data):
-        from desktop_widgets.services import steam
-        from desktop_widgets.widgets import steam_widget as sw
-        inner = sw.W_FIXED - 2 * sw.SIDE
-        rows = {"banner": 0, "recent": 1, "library": 3}[look]
-        height = sw.HERO_H + 2 * sw.SIDE + rows * (sw.LIB_H + sw.GAP) + (2 if rows else 0)
-        x, y = s.panel(sw.W_FIXED, height)
-        try:
-            games = steam.games()
-            games = steam.recently_played(games, 5) or games[:5]
-            games += [g for g in steam.games() if g not in games]
-        except Exception:
-            games = []
-        if games:
-            hero = sw.hero_image(games[0], inner, sw.HERO_H, s.t, k=K)
-            s.paste(hero, x + sw.SIDE, y + sw.SIDE)
+def _steam(s, data):
+    from desktop_widgets.services import steam
+    from desktop_widgets.widgets import steam_widget as sw
+    inner = sw.W_FIXED - 2 * sw.SIDE
+    block = data.get("steam", {})
+    rows = max(0, min(sw.MOST_ROWS, block.get("rows", 1))) if block.get("enabled") else 1
+    height = sw.height_for(rows)
+    x, y = s.panel(sw.W_FIXED, height)
+    try:
+        games = steam.games()
+        games = steam.recently_played(games, 5) or games[:5]
+        games += [g for g in steam.games() if g not in games]
+    except Exception:
+        games = []
+    if games:
+        hero = sw.hero_image(games[0], inner, sw.HERO_H, s.t, k=K)
+        s.paste(hero, x + sw.SIDE, y + sw.SIDE)
+    else:
+        s.rect(x + sw.SIDE, y + sw.SIDE, inner, sw.HERO_H, 12, "#31506f")
+    for i in range(rows * sw.LIB_COLS):
+        cx = x + sw.SIDE + i % sw.LIB_COLS * (sw.LIB_W + sw.GAP)
+        cy = y + sw.SIDE + sw.HERO_H + sw.GAP + 2 + i // sw.LIB_COLS * (sw.LIB_H + sw.GAP)
+        if i + 1 < len(games):
+            art = sw.cover_art(games[i + 1], sw.LIB_W * K, sw.LIB_H * K, s.t, K)
+            art = ImageOps.fit(art.convert("RGB"), (sw.LIB_W * K, sw.LIB_H * K), Image.Resampling.LANCZOS)
+            mask = Image.new("L", art.size)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, art.width - 1, art.height - 1), radius=9 * K, fill=255)
+            art.putalpha(mask)
+            s.paste(art, cx, cy)
         else:
-            s.rect(x + sw.SIDE, y + sw.SIDE, inner, sw.HERO_H, 12, "#31506f")
-        for i in range(rows * sw.LIB_COLS):
-            cx = x + sw.SIDE + i % sw.LIB_COLS * (sw.LIB_W + sw.GAP)
-            cy = y + sw.SIDE + sw.HERO_H + sw.GAP + 2 + i // sw.LIB_COLS * (sw.LIB_H + sw.GAP)
-            if i + 1 < len(games):
-                art = sw.cover_art(games[i + 1], sw.LIB_W * K, sw.LIB_H * K, s.t, K)
-                art = ImageOps.fit(art.convert("RGB"), (sw.LIB_W * K, sw.LIB_H * K), Image.Resampling.LANCZOS)
-                mask = Image.new("L", art.size)
-                ImageDraw.Draw(mask).rounded_rectangle((0, 0, art.width - 1, art.height - 1), radius=9 * K, fill=255)
-                art.putalpha(mask)
-                s.paste(art, cx, cy)
-            else:
-                s.rect(cx, cy, sw.LIB_W, sw.LIB_H, 9, th.mix(s.t.bg, ("#4cc2ff", "#a78bfa", "#ff8a65", "#4ade80")[i % 4], 0.45))
-    return paint
+            s.rect(cx, cy, sw.LIB_W, sw.LIB_H, 9, th.mix(s.t.bg, ("#4cc2ff", "#a78bfa", "#ff8a65", "#4ade80")[i % 4], 0.45))
+
+
+def awards_scene(t):
+    from desktop_widgets.services import steam, steam_awards
+    from desktop_widgets.ui import steam_cards as cards
+    try:
+        installed = steam.games()
+        games = steam_awards.recent(installed)
+    except Exception:
+        installed = games = []
+    return cards.Awards(games or cards.sample_games(), sum(g["update"] for g in installed), t, 360, K)
+
+
+def _awards(s, _data):
+    from desktop_widgets.ui import steam_cards as cards
+    scene = awards_scene(s.t)
+    s.paste(scene.draw(Image.new("RGBA", (360 * K, cards.H * K))), *s.panel(360, cards.H))
+
+
+def week_scene(t):
+    from desktop_widgets.services import steam, steam_time
+    from desktop_widgets.ui import steam_cards as cards
+    try:
+        played = steam_time.sessions()
+        days, names = steam_time.week(played), {g["appid"]: g["name"] for g in steam.games()}
+    except Exception:
+        played, days, names = [], [], {}
+    if sum(d["seconds"] for d in days) < 3600:          # a quiet week says little: an example
+        days, names = cards.sample_week()
+    return cards.Week(days, names, 0, True, t, 360, K)
+
+
+def _playtime(s, _data):
+    from desktop_widgets.ui import steam_cards as cards
+    scene = week_scene(s.t)
+    s.paste(scene.draw(Image.new("RGBA", (360 * K, cards.H * K))), *s.panel(360, cards.H))
 
 
 def _today(look):
@@ -387,10 +472,10 @@ def _files(name, entries):
 _PAINTERS = {
     ("apps", "dock"): (_dock, .68), ("apps", "icons"): (_icons, .7),
     ("apps", "tiles"): (_tiles, .56), ("apps", "tabs"): (_tabs, .7),
+    ("apps", "piles"): (_piles, .6),
     ("today", "clock"): (_today("clock"), .72), ("today", "days"): (_today("days"), .7),
     ("media", "player"): (_media("player"), .6), ("media", "compact"): (_media("compact"), .72),
-    ("steam", "recent"): (_steam("recent"), .5), ("steam", "library"): (_steam("library"), .29),
-    ("steam", "banner"): (_steam("banner"), .68),
+    ("steam", "games"): (_steam, .5), ("steam", "achievements"): (_awards, .66), ("steam", "playtime"): (_playtime, .66),
     ("system", "rings"): (_rings, .72), ("system", "graphs"): (_graphs, .56),
     ("notes", "small"): (_note(174, 210, ("Finish the dock", "Call the garage", "Game night", "Friday, 8 pm")), .72),
     ("notes", "large"): (_note(360, 206, ("Weekend", "☑ Clean up the desktop", "☑ Call the garage about Tuesday",

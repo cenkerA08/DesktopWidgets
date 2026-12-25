@@ -116,7 +116,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_every_new_widget_finds_a_free_spot(self):
         with patch.object(self.mgr, "add_app"), patch.object(self.mgr, "ask_folder", return_value="C:/"):
-            for kind, look in (("apps", "dock"), ("apps", "tiles"), ("apps", "tabs"), ("notes", "small"),
+            for kind, look in (("apps", "dock"), ("apps", "tiles"), ("apps", "tabs"), ("apps", "piles"), ("notes", "small"),
                                ("system", "graphs"), ("media", "player"), ("files", "shortcuts")):
                 self.assertIsNotNone(self.mgr.add_widget(kind, look), (kind, look))
                 self.assert_no_overlap()
@@ -134,7 +134,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_types_change_in_place_and_keep_the_apps(self):
         widget = self.mgr.wins[2]
-        for look in ("tiles", "dock", "tabs", "icons", "dock", "tiles", "icons"):
+        for look in ("tiles", "dock", "tabs", "piles", "tabs", "icons", "piles", "dock", "tiles", "icons"):
             widget = self.mgr.set_look(widget, look)
             self.assertEqual(len(widget.group["apps"]), 9, look)
             self.assert_no_overlap()

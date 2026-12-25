@@ -12,6 +12,7 @@ import glob
 import os
 import re
 import time
+from datetime import date
 
 # Steam installs these next to games; they are not games.
 _NOT_GAMES = re.compile(r"redistributable|steamworks|proton|steam linux runtime|steamvr|"
@@ -97,7 +98,7 @@ def _play_stats(steam: str) -> dict:
 
 
 def games(steam: str | None = None) -> list[dict]:
-    """Installed games: [{appid, name, last_played, minutes}], newest played first."""
+    """Installed games: [{appid, name, last_played, minutes, update}], newest played first."""
     steam = steam or steam_path()
     if not steam:
         return []
@@ -110,7 +111,9 @@ def games(steam: str | None = None) -> list[dict]:
             if not appid or not name or _NOT_GAMES.search(name):
                 continue
             last, minutes = stats.get(appid, (0, 0))
-            found[appid] = {"appid": appid, "name": name, "last_played": last, "minutes": minutes}
+            flags = state.get("stateflags", "")             # its second bit: an update is waiting
+            found[appid] = {"appid": appid, "name": name, "last_played": last, "minutes": minutes,
+                            "update": flags.isdigit() and bool(int(flags) & 2)}
     return sorted(found.values(), key=lambda g: (-g["last_played"], g["name"].casefold()))
 
 
@@ -163,7 +166,7 @@ def played_label(game: dict, now: float | None = None) -> str:
     last = game.get("last_played") or 0
     parts = []
     if last:
-        days = int((now - last) // 86400)
+        days = (date.fromtimestamp(now) - date.fromtimestamp(last)).days     # by the calendar
         if days <= 0:
             parts.append("Today")
         elif days == 1:

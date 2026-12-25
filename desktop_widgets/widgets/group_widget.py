@@ -258,7 +258,7 @@ class GroupWidget(BaseWidget):
         if seen != self._running_seen and not self._mode:
             self._running_seen = seen
             self.redraw()
-        self.win.after(2000, self._watch_running)
+        self.win.after(500, self._watch_running)
 
     # ── Mouse ──────────────────────────────────────────────
 

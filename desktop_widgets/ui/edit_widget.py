@@ -47,20 +47,27 @@ def text_field(parent, t, value, width, changed):
 def segments(parent, t, options, selected, choose, width):
     """A row of choices next to each other: [(value, label)]."""
     cv = tk.Canvas(parent, width=width, height=36, bg=t.bg, highlightthickness=0, cursor="hand2")
+    measure = tk.Font(cv, TYPE["strong"]).measure
+    words = [measure(label) for _value, label in options]
     step = (width - 6) / len(options)
+    if max(words) + 12 > step:                      # a long word: every choice gets the room it needs
+        spare = (width - 6 - sum(words)) / len(options)
+        edges = [3 + sum(words[:i]) + spare * i for i in range(len(options) + 1)]
+    else:
+        edges = [3 + step * i for i in range(len(options) + 1)]
     state = {"hover": None}
     def draw():
         cv.delete("all")
         rounded_rect(cv, 0, 0, width, 36, 10, fill=t.btn, outline=t.border)
         for i, (value, label) in enumerate(options):
-            x1, x2 = round(3 + i * step), round(3 + (i + 1) * step)
+            x1, x2 = round(edges[i]), round(edges[i + 1])
             on = value == selected
             if on or state["hover"] == i:
                 rounded_rect(cv, x1, 3, x2, 33, 8, fill=t.accent if on else t.btn_h)
             cv.create_text((x1 + x2) / 2, 18, text=label, font=TYPE["strong" if on else "body"],
                            fill=on_color(t.accent) if on else t.txt)
     def at(e):
-        return max(0, min(len(options) - 1, int((e.x - 3) / step)))
+        return next((i for i in range(len(options)) if e.x < edges[i + 1]), len(options) - 1)
     def hover(i):
         if state["hover"] != i:
             state["hover"] = i
@@ -209,12 +216,18 @@ class EditWidget(Panel):
         if kind in ("apps", "files") and not tabs:
             self.label(body, "Name")
             self.add(text_field(body, t, blk.get("name", ""), self.width, self._rename))
-        if kind not in ("files", "notes") and not (tabs and len(tabs) > 1):
+        if kind not in ("files", "notes"):
             looks = [look for look in KINDS[kind][3] if kind != "apps" or look[0] != "dock"
                      or self.mgr.dock in (None, widget)]         # there is only one dock
-            now = "tabs" if tabs else blk.get("layout") or looks[0][0]
-            self.label(body, "Type")
-            self.add(segments(body, t, [(key, name) for key, name, _d in looks], now, self._set_look, self.width))
+            if tabs and len(tabs) > 1:
+                looks = [look for look in looks if look[0] in ("tabs", "piles")]
+            if kind == "steam":                                 # one of each type
+                there = {w.LOOK for w in self.mgr.all_widgets() if w.KIND == "steam" and w is not widget}
+                looks = [look for look in looks if look[0] not in there]
+            now = blk.get("look", "tabs") if tabs else getattr(widget, "LOOK", None) or blk.get("layout") or looks[0][0]
+            if len(looks) > 1:
+                self.label(body, "Type")
+                self.add(segments(body, t, [(key, name) for key, name, _d in looks], now, self._set_look, self.width))
         if kind == "apps" and widget is self.mgr.dock:
             self.label(body, "Place")
             self.add(segments(body, t, [(True, "Bottom"), (False, "Top")], widget.at_bottom, self._set_edge, self.width))
@@ -244,8 +257,8 @@ class EditWidget(Panel):
                 self.label(body, "Temperature")
                 self.add(segments(body, t, [("c", "Celsius"), ("f", "Fahrenheit")], "f" if widget.fahrenheit else "c",
                                   self._set_unit, self.width))
-        if kind == "steam" and widget.style == "library":
-            self.row(body, "Rows", lambda p: stepper(p, t, lambda: widget.rows, self._set_rows, 1, 6))
+        if kind == "steam" and widget.LOOK == "games":
+            self.row(body, "Rows of games", lambda p: stepper(p, t, lambda: widget.rows, self._set_rows, 0, 7))
 
         line = tk.Frame(body, bg=t.bg)
         line.pack(anchor="w", pady=(4, 0))
@@ -311,7 +324,8 @@ class EditWidget(Panel):
     def _tabs(self, body, tabs) -> None:
         """The tabs in order, and new ones."""
         t, mgr, st = self.t, self.mgr, self.blk
-        self.label(body, "Tabs")
+        piles = st.get("look") == "piles"
+        self.label(body, "Collections" if piles else "Tabs")
         def do(action, *args):
             action(*args)
             self.build()
@@ -337,7 +351,7 @@ class EditWidget(Panel):
                            font=TYPE["body"], fill=t.txt)
         line = tk.Frame(body, bg=t.bg)
         line.pack(anchor="w", pady=(2, 16))
-        RoundedButton(line, "New tab", lambda: do(mgr.add_tab, st), t, icon="add", height=32).pack(side="left")
+        RoundedButton(line, "New collection" if piles else "New tab", lambda: do(mgr.add_tab, st), t, icon="add", height=32).pack(side="left")
         loose = [g for g in mgr.data["groups"] if g["id"] in mgr.wins]
         if loose:
             RoundedButton(line, "Move a widget in", lambda: mgr.popup(
@@ -345,7 +359,8 @@ class EditWidget(Panel):
                 t, height=32).pack(side="left", padx=(8, 0))
 
     def _rename_tab(self, group) -> None:
-        name = ask_string(self.mgr.root, "Rename tab", "Tab name", initial=group["name"], theme=self.t)
+        what = "collection" if self.blk.get("look") == "piles" else "tab"
+        name = ask_string(self.mgr.root, f"Rename {what}", f"{what.capitalize()} name", initial=group["name"], theme=self.t)
         if name and name.strip():
             group["name"] = name.strip()
             self.mgr._reshape(self.widget)          # the tabs may need another row

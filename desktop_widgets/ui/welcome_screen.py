@@ -105,7 +105,7 @@ class WelcomeScreen:
         for widget in mgr.all_widgets():
             if area_for(mgr.root, *widget.rect()) == self.area:
                 kind = widget.KIND
-                part = "dock" if widget is mgr.dock else kind if kind in dict.fromkeys(p[0] for p in PARTS) else \
+                part = "dock" if widget is mgr.dock else kind if kind in dict.fromkeys(p[0] for p in PARTS) and getattr(widget, "KEY", kind) == kind else \
                     mgr._key(widget)
                 found[part] = widget
         return found
@@ -128,6 +128,9 @@ class WelcomeScreen:
                 detail = self._count(len(widget.group["apps"]), "app")
             return name, detail if widget or self.fresh else "New: " + detail[0].lower() + detail[1:]
         blk = widget._home_block()
+        if widget.KIND == "steam":
+            return {"achievements": ("Achievements", "From your Steam games"),
+                    "playtime": ("Playtime", "Your hours in Steam")}[widget.LOOK]
         if widget.KIND == "files":
             return blk["name"], "A folder" if blk.get("folder") else self._count(len(blk.get("files", [])), "file")
         groups = widget._groups() if "groups" in blk else [blk]
@@ -323,7 +326,7 @@ class WelcomeScreen:
                 s.text(s.at[0] + 16, s.at[1] + 23, "Games", 13, semi=True)
                 s.icons(s.at[0], s.at[1] + 44, w, self.games, 5)
             else:
-                look = {"today": "clock", "steam": "recent", "media": "player", "system": "rings", "notes": "small"}[part]
+                look = {"today": "clock", "steam": "games", "media": "player", "system": "rings", "notes": "small"}[part]
                 previews._PAINTERS[part, look][0](s, self.mgr.data)
         except Exception as exc:                            # a picture must never stop the first start
             print(f"[welcome] {part}: {exc}")
@@ -340,14 +343,17 @@ class WelcomeScreen:
             wide = int((w - 32) / 6.6)
             lines = [line[:wide] for line in data["notes"].get("text", "").split("\n")[:max(1, (h - 50) // 21)]]
             previews._note(w, h, lines)(s, data)
+        elif widget.KIND == "steam":
+            previews._PAINTERS["steam", widget.LOOK][0](s, data)
         elif widget.KIND == "files":
             previews._PAINTERS["files", "folder" if blk.get("folder") else "shortcuts"][0](s, data)
         elif widget.KIND == "apps":
             groups = widget._groups() if "groups" in blk else [blk]
             group = next((g for g in groups if g["id"] == blk.get("active")), groups[0])
-            look = "tabs" if "groups" in blk else group.get("layout", "icons")
+            look = blk.get("look", "tabs") if "groups" in blk else group.get("layout", "icons")
             apps = [group["apps"][i] for i in widget._bento_order(group)] if look == "tiles" else group["apps"]
-            previews.fill(s, *s.at, w, h, look, group, apps, [g["name"] for g in groups])
+            previews.fill(s, *s.at, w, h, look, group, apps, [g["name"] for g in groups],
+                          groups if look == "piles" else None)
         else:
             previews._PAINTERS[part, current_look(self.mgr, part)][0](s, data)
 

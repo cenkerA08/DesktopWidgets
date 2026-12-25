@@ -37,10 +37,12 @@ class SteamLibraryTests(unittest.TestCase):
             self.assertEqual([g['name'] for g in steam.recently_played(games)], ['New Game', 'Old Game'])
 
     def test_played_label(self):
-        now = time.time()
+        now = time.mktime((2026, 12, 26, 15, 0, 0, 0, 0, -1))
         self.assertEqual(steam.played_label({'last_played': now - 100, 'minutes': 150}, now), 'Today · 2 h')
         self.assertEqual(steam.played_label({'last_played': now - 3 * 86400, 'minutes': 40}, now),
                          '3 days ago · 40 min')
+        evening = time.mktime((2026, 12, 24, 17, 12, 0, 0, 0, -1))      # less than 48 hours, but two days
+        self.assertEqual(steam.played_label({'last_played': evening, 'minutes': 0}, now), '2 days ago')
 
     def test_auto_arrange_includes_the_steam_widget(self):
         from types import SimpleNamespace

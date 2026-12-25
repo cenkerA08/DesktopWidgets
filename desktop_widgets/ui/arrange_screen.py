@@ -162,6 +162,15 @@ class ArrangeScreen:
             box(ax, ay, ax + aw, ay + ah, 10, mix(t.accent, t.bg, 0.35))
             cx, r = widget.geo.controls["play_pause"]
             box(cx - r, widget.geo.controls_y - r, cx + r, widget.geo.controls_y + r, r, t.accent)
+        elif kind == "steam" and widget.LOOK == "achievements":
+            for i in range(4):
+                cx = 14 + (w - 28) * (i + 0.5) / 4
+                box(cx - 32, 20, cx + 32, 84, 32, mix(t.accent, t.bg, 0.55))
+            box(14, 128, w - 14, 179, 10, mix(t.bg, t.txt, 0.15))
+        elif kind == "steam" and widget.LOOK == "playtime":
+            for i, tall in enumerate((24, 8, 44, 30, 8, 68, 52)):
+                cx = 14 + (w - 28) * (i + 0.5) / 7
+                box(cx - 13, 142 - tall, cx + 13, 142, 4, mix(t.accent, t.bg, 0.3))
         elif kind == "steam":
             box(14, 14, w - 14, min(h - 14, 164), 10, mix(t.accent, t.bg, 0.45))
             for i in range(4):

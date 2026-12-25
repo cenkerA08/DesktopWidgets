@@ -129,7 +129,7 @@ class PickerTests(unittest.TestCase):
     def test_every_type_of_widget_has_its_picture(self):
         from desktop_widgets.ui import previews
         t = config.get_theme(config._default())
-        for look in ("dock", "icons", "tiles", "tabs"):
+        for look in ("dock", "icons", "tiles", "tabs", "piles"):
             for count in (0, 1, 7, 60):
                 apps = [{"name": f"App {i}", "path": ""} for i in range(count)]
                 image = previews.widget(look, {"name": "Apps", "units": 2}, apps, ("Apps", "Other"), t, 268, 400)

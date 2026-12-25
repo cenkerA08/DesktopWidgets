@@ -89,7 +89,7 @@ def widget_summary(data: dict) -> dict:
         "notes": bool(data.get("notes", {}).get("enabled")),
         "stats": bool(data.get("statsplus", {}).get("enabled")),
         "media": bool(data.get("media", {}).get("enabled")),
-        "steam": bool(data.get("steam", {}).get("enabled")),
+        "steam": any(data.get(key, {}).get("enabled") for key in ("steam", "steam_awards", "steam_time")),
         "today": bool(data.get("today", {}).get("enabled")),
         "theme": {"light": "Light", "dark": "Dark"}.get(data.get("mode"), "Match Windows"),
     }

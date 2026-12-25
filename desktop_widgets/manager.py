@@ -15,11 +15,13 @@ from desktop_widgets.theme import MARGIN
 from desktop_widgets.utils import ask_string, ask_confirm, launch_app, create_desktop_shortcut
 from desktop_widgets.widgets.group_widget import GroupWidget
 from desktop_widgets.widgets.dock_widget import DockWidget
+from desktop_widgets.widgets.piles_widget import PilesWidget
 from desktop_widgets.widgets.stack_widget import StackWidget
 from desktop_widgets.widgets.statsplus_widget import StatsPlusWidget
 from desktop_widgets.widgets.notes_widget import NotesWidget
 from desktop_widgets.widgets.docs_widget import DocsWidget
 from desktop_widgets.widgets.media_widget import MediaWidget
+from desktop_widgets.widgets.steam_card_widgets import AwardsWidget, PlaytimeWidget
 from desktop_widgets.widgets.steam_widget import SteamWidget
 from desktop_widgets.widgets.today_widget import TodayWidget
 from desktop_widgets.ui import glass, motion
@@ -42,8 +44,10 @@ except ImportError:
 
 # Widgets there is one of: their block in the data, and what draws them.
 SINGLES = {"statsplus": StatsPlusWidget, "notes": NotesWidget, "media": MediaWidget, "steam": SteamWidget,
-           "today": TodayWidget}
+           "steam_awards": AwardsWidget, "steam_time": PlaytimeWidget, "today": TodayWidget}
+STEAM = {"games": "steam", "achievements": "steam_awards", "playtime": "steam_time"}   # its types: one of each
 LOOK_MS = 3000          # how often the wallpaper and Windows' light/dark setting are checked
+SEVERAL = ("tabs", "piles")         # types with several groups of apps in one widget
 
 
 class Manager:
@@ -65,6 +69,8 @@ class Manager:
         self.notes_win:     NotesWidget | None     = None
         self.media_win:     MediaWidget | None     = None
         self.steam_win:     SteamWidget | None     = None
+        self.steam_awards_win: AwardsWidget | None = None
+        self.steam_time_win: PlaytimeWidget | None = None
         self.today_win:     TodayWidget | None     = None
         self.settings_screen: SettingsScreen | None = None
         self._size_spots: dict = {}             # the arrangement at each widget size tried
@@ -263,7 +269,7 @@ class Manager:
         return gw
 
     def _create_stack(self, st: dict) -> StackWidget:
-        sw = StackWidget(self, st)
+        sw = (PilesWidget if st.get("look") == "piles" else StackWidget)(self, st)
         self.stack_wins[st["id"]] = sw
         return sw
 
@@ -275,8 +281,7 @@ class Manager:
     def all_widgets(self) -> list:
         """Every widget window on the desktop."""
         return (list(self.wins.values()) + list(self.stack_wins.values()) +
-                [w for w in (self.statsplus_win, self.notes_win, self.media_win, self.steam_win, self.today_win)
-                 if w] +
+                [w for w in (getattr(self, f"{key}_win", None) for key in SINGLES) if w] +
                 list(self.docs_wins.values()))
 
     @property
@@ -304,7 +309,7 @@ class Manager:
             if widget is None:                      # no folder was picked
                 return None
         else:
-            key = "statsplus" if kind == "system" else kind
+            key = {"system": "statsplus", "steam": STEAM.get(look)}.get(kind, kind)
             blk = self.data.setdefault(key, {})
             if kind == "notes":
                 blk["units"], blk["h"] = (1, NotesWidget.height_for(2)) if look == "small" else \
@@ -375,7 +380,7 @@ class Manager:
         return [((b["x"] - area[0]) / k, (b["y"] - area[1]) / k, b["w"] / k, b["h"] / k) for b in boxes]
 
     # What a widget there is only one of gets back; what you wrote in it is never touched
-    _LOOKS = ("enabled", "x", "y", "layout", "units", "h")
+    _LOOKS = ("enabled", "x", "y", "layout", "units", "h", "rows")
 
     def _remember_desktop(self) -> None:
         import copy
@@ -441,10 +446,10 @@ class Manager:
         return g
 
     def _add_apps(self, look: str):
-        g = self._new_group("Apps", "icons" if look == "tabs" else look)
-        if look != "tabs":
+        g = self._new_group("Games" if look == "piles" else "Apps", "icons" if look in SEVERAL else look)
+        if look not in SEVERAL:
             return self._create_group(g)
-        return self._create_stack(self._new_stack([g]))
+        return self._create_stack(self._new_stack([g], look))
 
     def _add_files(self, look: str):
         """Files you pick yourself, or a folder (Downloads to start with)."""
@@ -526,33 +531,42 @@ class Manager:
 
     def set_look(self, widget, look: str):
         """Change a widget's type, in its place. Returns the widget (apps
-        widgets get a new window when they become a dock or tabs)."""
+        widgets get a new window when they become a dock, tabs or collections)."""
         blk = widget._home_block()
         tabbed = widget in self.stack_wins.values()
-        if ("tabs" if tabbed else blk.get("layout")) == look or (look == "dock" and self.dock):
+        if (blk.get("look", "tabs") if tabbed else blk.get("layout")) == look or (look == "dock" and self.dock):
             return widget
+        if widget.KIND == "steam":
+            return self._other_steam(widget, look)
         if widget.KIND != "apps":
             blk["layout"] = look
             self._reshape(widget)
             config.save(self.data)
             return widget
         old = widget.rect()
+        if tabbed and look in SEVERAL:              # the same groups, shown differently
+            blk["look"] = look
+            self._forget(widget)
+            new = self._create_stack(blk)
+            self.after_resize(new, old)
+            config.save(self.data)
+            return new
         if tabbed:                                  # only offered with a single tab
             group = widget._groups()[0]
             group.update(x=blk["x"], y=blk["y"], units=blk["units"], name=blk.get("name") or group["name"])
             self.data["stacks"].remove(blk)
         else:
             group = blk
-        kinds = ("dock", "tabs")
-        if look != "tabs":
+        kinds = ("dock", *SEVERAL)
+        if look not in SEVERAL:
             group["layout"] = look
         if not tabbed and look not in kinds and widget.__class__ is GroupWidget:
             self._reshape(widget)                   # icons and tiles share a window
             config.save(self.data)
             return widget
         self._forget(widget)
-        if look == "tabs":
-            new = self._create_stack(self._new_stack([group]))
+        if look in SEVERAL:
+            new = self._create_stack(self._new_stack([group], look))
         else:
             new = self._create_group(group)
         if look == "dock" or widget.__class__ is DockWidget:
@@ -565,6 +579,20 @@ class Manager:
             new.restore_home()
             new._save_geometry()
         self.make_room(new, new.rect())
+        config.save(self.data)
+        return new
+
+    def _other_steam(self, widget, look: str):
+        """Another type of Steam in the place of this one."""
+        key = STEAM[look]
+        if getattr(self, f"{key}_win") is not None:         # there is one of each
+            return widget
+        old, blk = widget.rect(), widget._home_block()
+        self.data.setdefault(key, {}).update(enabled=True, x=blk["x"], y=blk["y"])
+        blk["enabled"] = False
+        self._forget(widget)
+        new = self._create_single(key)
+        self.after_resize(new, old)
         config.save(self.data)
         return new
 
@@ -688,9 +716,9 @@ class Manager:
         if gw:
             self._reshape(gw)
 
-    def _new_stack(self, groups: list[dict]) -> dict:
+    def _new_stack(self, groups: list[dict], look: str = "tabs") -> dict:
         first = groups[0]
-        st = {"id": self._new_id(), "name": first["name"], "groups": [g["id"] for g in groups], "active": 0,
+        st = {"id": self._new_id(), "name": first["name"], "look": look, "groups": [g["id"] for g in groups], "active": 0,
               "units": max(2, first.get("units", 2)), "x": first.get("x", 60), "y": first.get("y", 60)}
         self.data.setdefault("stacks", []).append(st)
         return st
@@ -698,7 +726,8 @@ class Manager:
     def add_tab(self, st: dict, gid: int | None = None) -> None:
         """A new tab: empty, or an apps widget that moves in."""
         if gid is None:
-            name = ask_string(self.root, "New tab", "Tab name", theme=config.get_theme(self.data))
+            what = "collection" if st.get("look") == "piles" else "tab"
+            name = ask_string(self.root, f"New {what}", f"{what.capitalize()} name", theme=config.get_theme(self.data))
             if not name or not name.strip():
                 return
             gid = self._new_group(name.strip())["id"]
@@ -735,7 +764,7 @@ class Manager:
         if not st or len(st["groups"]) < 2:
             return
         if group["apps"] and not ask_confirm(
-                self.root, f"Remove the tab “{group['name']}”?\nYour apps are not deleted.",
+                self.root, f"Remove “{group['name']}” from this widget?\nYour apps are not deleted.",
                 theme=config.get_theme(self.data)):
             return
         self._drop_tab(st, gid)
@@ -768,7 +797,7 @@ class Manager:
         shown = group
         if stack:                                   # one tab: show it as such, the open one first
             names = [group["name"]] + [g["name"] for g in map(self.group, stack["groups"]) if g and g is not group]
-            shown, look = dict(group, units=stack["units"]), "tabs"
+            shown, look = dict(group, units=stack["units"]), stack.get("look", "tabs")
         else:
             names, look = (), group.get("layout", "icons")
             if look == "tiles" and widget and group["apps"]:
@@ -814,6 +843,8 @@ class Manager:
     def find_group_widget_at(self, x_root: int, y_root: int, exclude_gid: int | None = None):
         """The apps widget under a point on the screen (for dragging apps around)."""
         for gw in list(self.wins.values()) + list(self.stack_wins.values()):
+            if hasattr(gw, "aim"):
+                gw.aim(x_root, y_root)
             if gw.group.get("id") in (None, exclude_gid):
                 continue
             x, y, w, h = gw.rect()
@@ -901,7 +932,7 @@ class Manager:
 
     @staticmethod
     def _key(widget) -> str:
-        return f"{widget.KIND}{widget._home_block().get('id', '')}"
+        return f"{getattr(widget, 'KEY', widget.KIND)}{widget._home_block().get('id', '')}"
 
     def auto_arrange(self, style: str = "tidy", keep_undo: bool = False) -> None:
         """Move every widget into `style`. Where everything was is kept in

@@ -42,11 +42,14 @@ def find_all():
     """The catalogue, and which of it is open right now (on a worker thread)."""
     entries = catalog.find_all()
     try:
-        from desktop_widgets.services.running import _norm, _snapshot
+        from desktop_widgets.services.running import STORE, _program, _snapshot
         now = _snapshot()
         for e in entries:
             target = e.get("target") or (e["path"] if e["path"].lower().endswith(".exe") else "")
-            e["open"] = bool(target) and _norm(target) in now
+            if e["path"].lower().startswith(STORE):
+                e["open"] = e["path"].lower() in now
+            else:
+                e["open"] = bool(target) and _program(target) in now
     except Exception as exc:
         print(f"[app picker] open apps: {exc}")
     return entries

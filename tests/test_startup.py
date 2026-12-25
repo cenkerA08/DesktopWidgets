@@ -13,7 +13,8 @@ class StartupTests(unittest.TestCase):
     def test_a_window_that_closes_while_looking_for_taskbars_is_skipped(self):
         import win32gui
         from desktop_widgets.services import screens
-        with patch.object(win32gui, "GetClassName", side_effect=win32gui.error(1400, "GetClassName", "gone")):
+        with patch.object(win32gui, "GetWindowRect", side_effect=win32gui.error(1400, "GetWindowRect", "gone")), \
+                patch.object(win32gui, "FindWindowEx", side_effect=[1, 0]):
             self.assertEqual(screens._taskbar_bounds(), [])
 
     def test_a_slowed_down_process_goes_back_to_normal(self):

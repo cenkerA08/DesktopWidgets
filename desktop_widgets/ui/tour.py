@@ -38,6 +38,16 @@ class Page:
 
 
 TOURS = {
+    "1.1.10": [
+        Page("Collections", "Your games in piles of covers. Click a pile and it opens in the same place.",
+             "piles_pair", 0.86,
+             (("pile:shut", "Click a pile to open it"), ("pile:open", "One click starts a game"),
+              ("kinds", "Have Tabs? Switch in Edit widget")), ("Add Collections", "apps/piles")),
+        Page("More from Steam", "See how far you are in your games, and how much you played. Put them side by side if you like.",
+             "steam_pair", 1.0,
+             (("nav:steam", "Click +, then choose Steam"), ("award", "Click a game for what is next"),
+              ("week", "Look back at earlier weeks")), ("Choose from Steam", "steam/achievements")),
+    ],
     "1.1.8": [
         Page("A calmer corner", "The corner bar is a thin line now. It opens when your mouse comes near.",
              "corner:open", 1.9,
@@ -439,6 +449,71 @@ def _types(s, _data):
     s.cursor(s.segments(x + 11, 56, w - 22, ("Dock", "Icons", "Tiles", "Tabs"), 2) + 15, 81)
 
 
+def _kinds(s, _data):
+    x, w = 14, s.w - 28
+    s.card(x, 26, w, 78, 12)
+    s.text(x + 13, 43, "Type", 11, s.t.txt2)
+    s.cursor(s.segments(x + 11, 56, w - 22, ("Tabs", "Collections"), 1) + 36, 81)
+
+
+def _small(s, image, x, y, scale):
+    """A widget drawn at its own size (previews.K), smaller on a card of its own."""
+    k = previews.K
+    size = round(image.width * scale), round(image.height * scale)
+    s.card(x, y, size[0] / k, size[1] / k, 20 * scale)
+    s.paste(image.resize(size, Image.Resampling.LANCZOS), x, y)
+
+
+def _collections(s, data):
+    from desktop_widgets.ui import piles
+    groups, played = previews.game_groups(data)
+    return piles.Scene(groups, [piles.order(g["apps"], played) for g in groups], played, s.t, 360,
+                       piles.height(len(groups), 2), previews.K)
+
+
+def _piles_pair(s, data):
+    """The piles, and what a click makes of them."""
+    scene, k = _collections(s, data), previews.K
+    for open_, dx in ((0.0, -198), (1.0, 198)):
+        s.paste(scene.draw(Image.new("RGBA", (360 * k, scene.H * k)), open_), *s.panel(360, scene.H, dx=dx))
+    s.icon("chevron_right", s.w / 2, s.h / 2, 16, "#ffffff" if s.back or not s.light else None)
+
+
+def _pile(s, data, state):
+    """Collections, closed or with one open."""
+    open_ = state == "open"
+    scene = _collections(s, data)
+    image = scene.draw(Image.new("RGBA", (360 * previews.K, scene.H * previews.K)), float(open_))
+    scale = 0.6 if open_ else 0.62
+    x, y = (s.w - 360 * scale) / 2, 10
+    _small(s, image, x, y, scale)
+    hx, hy, hw, hh = scene.hero if open_ else scene.boxes[0]
+    s.cursor(x + (hx + hw * (0.955 if open_ else 0.62)) * scale, y + (hy + hh * (0.86 if open_ else 0.5)) * scale)
+
+
+def _award(s, data):
+    from desktop_widgets.ui import steam_cards as cards
+    scene, k = previews.awards_scene(s.t), previews.K
+    which = scene.next_game or 0
+    image = scene.draw(Image.new("RGBA", (360 * k, cards.H * k)), 1.0, which)
+    _small(s, image, (s.w - 360 * 0.62) / 2, 10, 0.62)
+
+
+def _week(s, data):
+    from desktop_widgets.ui import steam_cards as cards
+    k, x = previews.K, (s.w - 360 * 0.62) / 2
+    _small(s, previews.week_scene(s.t).draw(Image.new("RGBA", (360 * k, cards.H * k))), x, 10, 0.62)
+    s.cursor(x + 306 * 0.62, 10 + 32 * 0.62)
+
+
+def _steam_pair(s, data):
+    """Achievements and Playtime next to each other."""
+    from desktop_widgets.ui import steam_cards as cards
+    k = previews.K
+    for scene, dx in ((previews.awards_scene(s.t), -187), (previews.week_scene(s.t), 187)):
+        s.paste(scene.draw(Image.new("RGBA", (360 * k, cards.H * k))), *s.panel(360, cards.H, dx=dx))
+
+
 def _size(s, _data):
     x, w = 14, s.w - 28
     s.card(x, 26, w, 78, 12)
@@ -534,7 +609,8 @@ def _sizes(s, data):
 
 
 _SCENES = {"corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
-           "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types, "size": _size,
+           "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
+           "kinds": _kinds, "piles_pair": _piles_pair, "pile": _pile, "award": _award, "week": _week, "steam_pair": _steam_pair, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}
 
 

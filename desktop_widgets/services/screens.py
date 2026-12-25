@@ -7,6 +7,8 @@ import time
 
 _cached = ()
 _expires = 0.0
+KEEP_TASKBAR = 30.0         # seconds a taskbar that can't be found still counts
+_taskbars: dict = {}        # monitor -> (edge, thickness, when it was last found)
 _scales: dict = {}          # work area -> scale of that monitor
 
 
@@ -20,6 +22,7 @@ def work_areas(root):
                 taskbars = _taskbar_bounds()
             except (ImportError, OSError, AttributeError):
                 taskbars = []
+            taskbars = _remembered(taskbars, now)
             areas, scales = [], {}
             for handle, _, _ in win32api.EnumDisplayMonitors():
                 info = win32api.GetMonitorInfo(handle)
@@ -37,6 +40,18 @@ def work_areas(root):
             _cached = ()
         _expires = now + 0.5
     return _cached or ((0, 0, root.winfo_screenwidth(), root.winfo_screenheight()),)
+
+
+def _remembered(taskbars, now):
+    """These, and the ones that were there a moment ago. Windows can lose track
+    of its taskbar for a while (Search is open, Explorer restarts); widgets
+    must not move into its place and back."""
+    for monitor, edge, thickness in taskbars:
+        _taskbars[monitor] = (edge, thickness, now)
+    for monitor, (_e, _t, seen) in list(_taskbars.items()):
+        if now - seen > KEEP_TASKBAR:
+            del _taskbars[monitor]
+    return [(monitor, edge, thickness) for monitor, (edge, thickness, _s) in _taskbars.items()]
 
 
 def _dpi(monitor) -> int:
@@ -105,16 +120,7 @@ def _taskbar_bounds():
                     ('rc', wt.RECT), ('lParam', wt.LPARAM)]
 
     result = []
-    def visit(hwnd, _):
-        try:
-            look(hwnd)
-        except win32gui.error:              # this window closed in the meantime
-            pass
-
-    def look(hwnd):
-        name = win32gui.GetClassName(hwnd)
-        if name not in ('Shell_TrayWnd', 'Shell_SecondaryTrayWnd'):
-            return
+    def look(hwnd, name):
         monitor = tuple(win32api.GetMonitorInfo(win32api.MonitorFromWindow(hwnd))['Monitor'])
         left, top, right, bottom = win32gui.GetWindowRect(hwnd)
         if right <= left or bottom <= top:
@@ -134,7 +140,14 @@ def _taskbar_bounds():
         thickness = right-left if edge in (0, 2) else bottom-top
         if thickness > 0:
             result.append((monitor, edge, thickness))
-    win32gui.EnumWindows(visit, None)
+    # Not EnumWindows: it leaves the taskbar out while Search or Start is open.
+    for name in ('Shell_TrayWnd', 'Shell_SecondaryTrayWnd'):
+        hwnd = 0
+        try:
+            while hwnd := win32gui.FindWindowEx(0, hwnd, name, None):
+                look(hwnd, name)
+        except win32gui.error:              # this window closed in the meantime
+            pass
     return result
 
 
