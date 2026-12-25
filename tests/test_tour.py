@@ -20,9 +20,16 @@ class PagesTests(unittest.TestCase):
         with patch.dict(tour.TOURS, {"1.0.9": [page]}):
             self.assertEqual({v for v, _p in tour.pages_since("1.1.6", "1.1.4")}, {"1.1.5", "1.1.6"})
             self.assertEqual(tour.pages_since("1.1.6", "1.1.4")[0][1].picture, "cover")
-            self.assertIn("1.0.9", [v for v, _p in tour.pages_since("1.1.5", "1.0.1")])
+            self.assertEqual(tour.pages_since("1.1.5", "1.0.1")[0][0], "1.0.9")
             self.assertEqual({v for v, _p in tour.pages_since("1.1.6", "1.1.5")}, {"1.1.6"})
             self.assertEqual(tour.pages_since("1.1.4", "1.1.3"), [])
+
+    def test_a_change_is_only_told_to_who_knew_it_before(self):
+        def titles(since):
+            return [p.title for _v, p in tour.pages_since("1.1.6", since)]
+        self.assertEqual(titles("1.1.5"), ["All your games, found", "The dock in its place"])
+        self.assertEqual(titles("1.1.1"), ["A whole new look", "The dock", "Tiles", "Music in colour", "Make it yours",
+                                           "The right size", "All your games, found"])
 
     def test_every_page_is_short_and_has_its_pictures(self):
         data = config._default()

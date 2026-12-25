@@ -34,6 +34,7 @@ class Page:
     zoom: float = 1.0
     steps: tuple = ()               # ((picture, caption), ...)
     action: tuple = field(default=())   # (button text, what it opens)
+    changed: str = ""               # only for who had this version: a change to something it brought
 
 
 TOURS = {
@@ -45,12 +46,12 @@ TOURS = {
         Page("The dock in its place", "There is one dock now, always in the middle of the bottom or the top. Drag it to switch.",
              "apps/dock", 1.85,
              (("menu:apps", "Right-click the dock"), ("menu:edit", "Click Edit widget"),
-              ("place", "Choose Bottom or Top"))),
+              ("place", "Choose Bottom or Top")), changed="1.1.5"),
     ],
     "1.1.5": [
         Page("A whole new look", "Your widgets are made of glass now, in the colours of your wallpaper. Dark or light.",
              "cover"),
-        Page("The dock", "Your favourite apps in one slim bar. One click opens them, and a dot shows what is running.",
+        Page("The dock", "Your favourite apps in one slim bar, in the middle of the bottom or the top. A dot shows what is running.",
              "apps/dock", 1.85,
              (("bar:add", "Click + in the corner bar"), ("cards:0", "Choose Apps, then Dock"),
               ("picker", "Pick your apps")), ("Add a dock", "apps/dock")),
@@ -75,11 +76,12 @@ TOURS = {
 
 
 def pages_since(version: str, since: str = "") -> list:
-    """The pages of every release after `since`, up to and with `version`, newest first."""
+    """The pages of every release after `since`, up to and with `version`, in the
+    order they came: what is new is explained before what changed about it."""
     now, before = _version_key(version), _version_key(since)
     found = [v for v in TOURS if _version_key(v) <= now and (_version_key(v) > before if before else v == version)]
-    pages = [(v, page) for v in sorted(found, key=_version_key, reverse=True) for page in TOURS[v]]
-    return sorted(pages, key=lambda p: p[1].picture != "cover")     # an opening picture opens the tour
+    return [(v, page) for v in sorted(found, key=_version_key) for page in TOURS[v]
+            if not page.changed or before >= _version_key(page.changed)]
 
 
 def latest() -> str:
