@@ -18,7 +18,7 @@ class WidgetSummaryTests(unittest.TestCase):
                 'stacks': [], 'mode': 'dark'}
         summary = telemetry.widget_summary(data)
         self.assertEqual(summary, {'folders': 2, 'apps': 3, 'stacks': 0, 'file_widgets': 1,
-                                   'notes': True, 'stats': True, 'media': False, 'steam': False,
+                                   'notes': True, 'stats': True, 'media': False, 'steam': False, 'today': False,
                                    'theme': 'Dark'})
         sent = repr(summary)
         for private in ('Acme', 'Games', 'Tax', 'private', 'Mail'):

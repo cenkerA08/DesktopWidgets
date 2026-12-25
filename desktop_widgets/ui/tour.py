@@ -38,6 +38,16 @@ class Page:
 
 
 TOURS = {
+    "1.1.7": [
+        Page("Today", "The time, the date and the weather in one widget. The weather shows after you type your city.",
+             "today/days", 1.05,
+             (("bar:add", "Click + in the corner bar"), ("nav:today", "Choose Today"),
+              ("city", "Type your city")), ("Add Today", "today/days")),
+        Page("Tick it off", "Notes can be a to-do list now. Click a box when something is done.",
+             "notes/large", 1.1,
+             (("todo:add", "Point at a note, click the list"), ("todo:type", "Type, and Enter for the next"),
+              ("todo:done", "Click the box when it’s done"))),
+    ],
     "1.1.6": [
         Page("All your games, found", "Steam, Epic, Xbox, EA and more: installed games show up by themselves. Pick, and see "
              "your widget fill up.", "adding", 1.08,
@@ -183,8 +193,10 @@ def _nav(s, _data, which):
     x, y, w = 60, 10, 144
     s.card(x, y, w, s.h + 20, 12)
     s.text(x + 14, y + 19, "Add widget", 12.5, semi=True)
-    for i, (key, name, icon) in enumerate((("apps", "Apps", "apps"), ("media", "Media", "music"),
-                                           ("steam", "Steam", "game"))):
+    kinds = [("apps", "Apps", "apps"), ("media", "Media", "music"), ("steam", "Steam", "game")]
+    if which == "today":
+        kinds[1:] = [("today", "Today", "calendar"), kinds[1]]
+    for i, (key, name, icon) in enumerate(kinds):
         top = y + 36 + i * 28
         if key == which:
             s.rect(x + 8, top, w - 16, 26, 7, th.mix(t.bg, t.txt, 0.14))
@@ -215,6 +227,54 @@ def _picker(s, data):
     s.card(16, 10, s.w - 32, s.h + 20, 12)
     _pick_tiles(s, previews.sample_apps(data)[:8], 24, 18, (s.w - 48) / 4, 4, (0, 2), 28, names=False)
     s.cursor(24 + (s.w - 48) / 4 * 2.6, 58)
+
+
+def _move(s, data):
+    """A widget on its way to another place."""
+    s.rect(30, 22, 104, 78, 14, th.mix(s.t.btn, s.t.txt, 0.12))
+    x, y = 122, 32
+    s.card(x, y, 104, 78, 14)
+    for i, app in enumerate(previews.sample_apps(data)[:4]):
+        s.app(app, x + 30 + i % 2 * 44, y + 23 + i // 2 * 33, 23)
+    s.cursor(x + 84, y + 54)
+
+
+def _city(s, _data):
+    """Typing a city."""
+    t, x, w = s.t, 16, s.w - 32
+    s.card(x, 10, w, s.h + 20, 12)
+    s.rect(x + 10, 21, w - 20, 30, 8, t.accent)
+    s.rect(x + 11, 22, w - 22, 28, 7, t.btn)
+    s.rect(x + 25 + s.text(x + 22, 36, "Par", 12), 29, 1.5, 14, 0.5, t.accent)
+    s.rect(x + 10, 57, w - 20, 28, 7, t.btn_h)
+    for i, (name, area) in enumerate((("Paris", "France"), ("Parma", "Italy"))):
+        wide = s.text(x + 22, 71 + i * 28, name, 12, semi=True)
+        s.text(x + 30 + wide, 71 + i * 28, area, 11, t.txt2)
+    s.cursor(x + 128, 72)
+
+
+def _todo(s, _data, which):
+    """A note with things to tick off."""
+    t, x, w = s.t, 30, s.w - 60
+    s.card(x, 12, w, s.h + 20, 14)
+    s.text(x + 14, 31, "Notes", 12, semi=True)
+    if which == "add":
+        s.rect(x + w - 35, 18, 26, 26, 7, t.btn_h)
+        s.icon("checklist", x + w - 22, 31, 13)
+        s.cursor(x + w - 18, 36)
+    for i, name in enumerate(("Buy bread", "Call the garage", "Game night")[:1 if which == "add" else 3]):
+        y, done = 58 + i * 23, which == "done" and i == 0
+        s.rect(x + 14, y - 7, 14, 14, 4, t.accent if done else t.txt2)
+        if done:
+            s.icon("check", x + 21, y, 9, th.on_color(t.accent))
+        else:
+            s.rect(x + 15, y - 6, 12, 12, 3, t.bg)
+        wide = s.text(x + 36, y, name[:6] if which == "type" and i == 2 else name, 12, t.txt2 if done else t.txt)
+        if done:
+            s.rect(x + 36, y + 0.5, wide, 1, 0, t.txt2)
+            s.cursor(x + 22, y + 2)
+        if which == "type" and i == 2:
+            s.rect(x + 38 + wide, y - 7, 1.5, 14, 0.5, t.accent)
 
 
 def _find(s, data):
@@ -378,7 +438,7 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types, "size": _size,
+_SCENES = {"move": _move, "city": _city, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}
 
 

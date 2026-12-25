@@ -72,6 +72,7 @@ class WidgetUiTests(unittest.TestCase):
         self.saver.stop()
 
     def test_rounded_widget_and_negative_geometry(self):
+        self.data['groups'].append({'id': 1, 'name': 'Programs', 'apps': [], 'x': 60, 'y': 60, 'units': 2, 'layout': 'icons'})
         widget = GroupWidget(self.mgr, self.data['groups'][0])
         widget.win.geometry('300x200+-500+-200')
         self.root.update_idletasks()

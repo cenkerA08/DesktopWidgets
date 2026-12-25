@@ -59,7 +59,7 @@ class AppTests(unittest.TestCase):
             with patch.object(config, 'DATA_FILE', str(data_file)):
                 loaded = config.load()
             backups = list(Path(tmp).glob('data.json.unreadable-*'))
-            self.assertEqual(loaded['groups'][0]['name'], 'Programs')   # fresh defaults
+            self.assertEqual(loaded, config._default())
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(encoding='utf-8'), '{"groups": [ broken')
 
@@ -242,8 +242,10 @@ class NewUiTests(unittest.TestCase):
             bar.destroy()
 
     def test_large_folder_stays_in_work_area_and_scrolls_to_last_app(self):
-        group = self.mgr.data['groups'][0]
-        group['apps'] = [{'name': str(i), 'path': str(i)} for i in range(80)]
+        group = {'id': 1, 'name': 'Programs',
+                 'apps': [{'name': str(i), 'path': str(i)} for i in range(80)],
+                 'x': 60, 'y': 60, 'units': 2, 'layout': 'icons'}
+        self.mgr.data['groups'].append(group)
         with patch('desktop_widgets.widgets.base_widget.area_for', return_value=(0, 0, 800, 552)):
             widget = GroupWidget(self.mgr, group)
             self.root.update_idletasks()

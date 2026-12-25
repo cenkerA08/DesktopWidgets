@@ -38,7 +38,7 @@ GRID_TOP = 122
 _last: dict = {"entries": None}         # the list of a moment ago, so the window opens full
 
 
-def _find_all():
+def find_all():
     """The catalogue, and which of it is open right now (on a worker thread)."""
     entries = catalog.find_all()
     try:
@@ -88,7 +88,7 @@ class AppPicker:
         self.show()
 
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="installed-apps")
-        self.future = pool.submit(_find_all)
+        self.future = pool.submit(find_all)
         pool.shutdown(wait=False)
         self.root.after(60, self.poll)
         self.win.focus_force()

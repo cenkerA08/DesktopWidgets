@@ -1,171 +1,347 @@
 """
-welcome_screen.py — First-run onboarding screen.
-Shown once when the user launches the app for the very first time.
+welcome_screen.py — The first start.
+
+WelcomeScreen offers a ready-made desktop: a picture of someone's own screen
+with widgets full of their own programs and games, and a switch for each. After
+that, Practice is a small card with three things to try on the real widgets.
 """
 from __future__ import annotations
-from desktop_widgets.ui import scaled as tk
+
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
-from desktop_widgets.ui import motion
+
+from PIL import Image, ImageDraw, ImageTk
+
+from desktop_widgets import config
+from desktop_widgets import theme as th
+from desktop_widgets.services import catalog, first_start
+from desktop_widgets.services.screens import area_for, widget_scale
+from desktop_widgets.theme import ICON, R_PANEL, R_WIN, TYPE, on_color
+from desktop_widgets.ui import glass, motion, previews
+from desktop_widgets.ui import scaled as tk
+from desktop_widgets.ui.components import RoundedButton, ToggleSwitch, open_window
+from desktop_widgets.ui.drawing import rounded_rect
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
+W, SIDE, TOP = 1000, 28, 108
+PIC_W, PIC_H = 604, 340
+ROW_X, ROW_H = SIDE + PIC_W + 28, 49
+H = TOP + 7 * ROW_H + 24 + 38 + SIDE
+PARTS = (("today", "Today", "The time, the date and the weather"),
+         ("dock", "Dock", "Your programs, one click away"),
+         ("games", "Games", ""),
+         ("steam", "Steam", "Go on where you left off"),
+         ("media", "Music", "What is playing now"),
+         ("system", "This PC", "Processor, memory and graphics"),
+         ("notes", "Notes", "For what you should not forget"))
+OFF_AT_FIRST = {"notes"}
 
-STEPS = [
-    {
-        "icon":  "desktop",
-        "title": "Welcome to DesktopWidget",
-        "body":  (
-            "A lightweight desktop companion that keeps\n"
-            "your apps, files, stats and media always\n"
-            "one click away — right on your desktop."
-        ),
-    },
-    {
-        "icon":  "folder",
-        "title": "Your apps, your way",
-        "body":  (
-            "Show them as a dock, icons, tiles or tabs.\n"
-            "Drop a shortcut on a widget to add it,\n"
-            "and drag widgets anywhere you like."
-        ),
-    },
-    {
-        "icon":  "stats",
-        "title": "Your PC at a glance",
-        "body":  (
-            "The System widget shows how busy your\n"
-            "processor, memory and graphics card are,\n"
-            "as rings or as graphs."
-        ),
-    },
-    {
-        "icon":  "music",
-        "title": "Media, Steam and notes",
-        "body":  (
-            "The Media widget shows what's playing in\n"
-            "Spotify or any other player. Steam keeps\n"
-            "your last games ready to play."
-        ),
-    },
-    {
-        "icon":  "palette",
-        "title": "Make it yours",
-        "body":  (
-            "Press + in the corner to add a widget.\n"
-            "Right-click any widget to change it."
-        ),
-    },
-]
+
+def _look():
+    """What this PC has, on a worker thread."""
+    from desktop_widgets.ui.app_picker import find_all
+    entries = find_all()
+    try:
+        from desktop_widgets.services import steam
+        has_steam = bool(steam.games())
+    except Exception:
+        has_steam = False
+    return entries, has_steam, first_start.left_side_free()
 
 
 class WelcomeScreen:
     def __init__(self, mgr: "Manager", on_done) -> None:
-        self.mgr     = mgr
-        self.on_done = on_done
-        self._step   = 0
+        self.mgr, self.on_done, self.closed = mgr, on_done, False
+        root, self.t = mgr.root, config.get_theme(mgr.data)
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        self.area = area = area_for(root, 0, 0, sw, sh)
+        self.k_widgets = widget_scale(area, mgr.data)
+        self.screen = next((r for r in glass.monitors() if r[0] <= area[0] and r[1] <= area[1]
+                            and r[2] >= area[2] and r[3] >= area[3]), (0, 0, sw, sh))
 
-        import desktop_widgets.config as config
-        t  = config.get_theme(mgr.data)
-        sw = mgr.root.winfo_screenwidth()
-        sh = mgr.root.winfo_screenheight()
-        PW, PH = 520, 400
-        from desktop_widgets.services.screens import area_for, area_scale
-        k = area_scale(area_for(mgr.root, 0, 0, sw, sh))
-        px, py = (sw - tk.px(PW * k)) // 2, (sh - tk.px(PH * k)) // 2
-
-        # Backdrop
-        self.bg = tk.Toplevel(mgr.root)
+        self.bg = tk.Toplevel(root)                         # everything else steps back
         self.bg.overrideredirect(True)
-        self.bg.attributes("-topmost", False)
         self.bg.attributes("-alpha", 0.0)
         self.bg.configure(bg="#000000")
         self.bg.geometry(f"{sw}x{sh}+0+0")
         self._fade(0.0)
+        from desktop_widgets.services.screens import area_scale
+        k = area_scale(area)
+        self.win, self.cv = open_window(mgr, W, H, self.t, (area[0] + area[2] - tk.px(W * k)) // 2,
+                                        (area[1] + area[3] - tk.px(H * k)) // 2)
+        self.k = tk.scale_of(self.win)
+        self.win.bind("<Escape>", lambda e: self.finish(False))
+        self.win.bind("<Return>", lambda e: self.finish(True))
 
-        # Panel: a rounded window keyed out of a transparent background
-        from desktop_widgets.theme import CHROMA
-        self.win = tk.Toplevel(mgr.root, scale=k)
-        self.win.overrideredirect(True)
-        self.win.attributes("-topmost", False)
-        self.win.configure(bg=CHROMA)
-        self.win.attributes("-transparentcolor", CHROMA)
-        self.win.geometry(f"{PW}x{PH}+{px}+{py}")
-        self.win.bind("<Escape>", lambda e: self._finish())
-        self.PW, self.PH = PW, PH
-        self._t = t
-
-        self.bg.update_idletasks()
-        self.win.lift(self.bg)
+        self.on = {key: key not in OFF_AT_FIRST for key, *_ in PARTS}
+        self.dock, self.games, self.left_free, self.ready = [], [], True, False
+        self._cut: dict = {}                                # pictures of single widgets, by spot
+        self._job = None
+        self._wall()
+        self._build()
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="first-start")
+        self._found = pool.submit(_look)
+        pool.shutdown(wait=False)
+        self.win.after(60, self._poll)
         self.win.focus_force()
         self.win.grab_set()
 
+    def _fade(self, now: float) -> None:
+        if not self.closed:
+            now = min(0.55, now + 0.05)
+            self.bg.attributes("-alpha", now)
+            if now < 0.55:
+                self.bg.after(14, self._fade, now)
+
+    def _poll(self) -> None:
+        if self.closed:
+            return
+        if not self._found.done():
+            self.win.after(60, self._poll)
+            return
+        try:
+            entries, has_steam, self.left_free = self._found.result()
+        except Exception as exc:                            # an empty dock is still a start
+            print(f"[welcome] {exc}")
+            entries, has_steam = [], False
+        self.dock = [catalog.saved(e) for e in first_start.dock_apps(entries)]
+        self.games = [catalog.saved(e) for e in first_start.games(entries)]
+        self.count = sum(e["kind"] == "game" for e in entries)
+        if not has_steam:
+            self.on.pop("steam")
+        if not self.games:
+            self.on.pop("games")
+        if not self.dock:
+            self.on.pop("dock")
+        self.ready = True
         self._build()
+        self._paint()
 
-    # ── Fade backdrop ──────────────────────────────────────
+    # ── The window ─────────────────────────────────────────
 
-    def _fade(self, cur=0.0):
-        cur = round(min(0.55, cur + 0.05), 3)
-        try: self.bg.attributes("-alpha", cur)
-        except: return
-        if cur < 0.55: self.bg.after(14, lambda: self._fade(cur))
+    def _build(self) -> None:
+        t, cv = self.t, self.cv
+        for child in cv.winfo_children():
+            child.destroy()
+        cv.delete("all")
+        rounded_rect(cv, 0, 0, W, H, R_WIN, fill=t.bg, outline=t.border, hard=True)
+        title, text = ("Your desktop is ready", "Made with the programs and games on this PC. Turn off what you don’t "
+                       "want.") if self.ready else ("Welcome to DesktopWidget", "Looking at the programs and games on this PC…")
+        cv.create_text(SIDE, 45, text=title, anchor="w", font=TYPE["display"], fill=t.txt)
+        cv.create_text(SIDE, 77, text=text, anchor="w", font=TYPE["body"], fill=t.txt2)
+        self._picture = cv.create_image(SIDE + PIC_W / 2, TOP + PIC_H / 2)
+        self._show()
+        if self.ready:
+            for i, (key, name, detail) in enumerate(p for p in PARTS if p[0] in self.on):
+                y = TOP + i * ROW_H
+                if key == "games":
+                    detail = f"The {len(self.games)} you played last" if self.count > len(self.games) else \
+                        "Your games, one click away"
+                if i:
+                    cv.create_line(ROW_X, y, W - SIDE, y, fill=t.border)
+                cv.create_text(ROW_X, y + 15, text=name, anchor="w", font=TYPE["strong"], fill=t.txt)
+                cv.create_text(ROW_X, y + 33, text=detail, anchor="w", font=TYPE["caption"], fill=t.txt2)
+                holder = tk.Frame(cv, bg=t.bg)
+                ToggleSwitch(holder, t, self.on[key], lambda on, k=key: self._switch(k, on)).pack()
+                cv.create_window(W - SIDE, y + 24, window=holder, anchor="e")
+            cv.create_window(W - SIDE, H - SIDE, anchor="se", window=RoundedButton(
+                cv, "Put it on my desktop", lambda: self.finish(True), t, accent=True, height=38, padx=22))
+        cv.create_window(SIDE, H - SIDE, anchor="sw", window=RoundedButton(
+            cv, "Start empty", lambda: self.finish(False), t, height=38, padx=22))
+        cv.create_text(SIDE + 150, H - SIDE - 19, text="You can change everything later", anchor="w",
+                       font=TYPE["caption"], fill=t.txt2)
 
-    # ── Build ──────────────────────────────────────────────
+    def _switch(self, key: str, on: bool) -> None:
+        self.on[key] = on
+        self._paint()
 
-    def _build(self):
-        from desktop_widgets.theme import CHROMA, TYPE, ICON, mix
-        from desktop_widgets import theme as th
-        from desktop_widgets.ui.drawing import rounded_rect
-        from desktop_widgets.ui.components import RoundedButton
-        for w in self.win.winfo_children():
-            w.destroy()
-        t    = self._t
-        step = STEPS[self._step]
-        last = self._step == len(STEPS) - 1
-        W, H = self.PW, self.PH
-        cv = tk.Canvas(self.win, width=W, height=H, bg=CHROMA, highlightthickness=0)
-        cv.pack(fill="both", expand=True)
-        rounded_rect(cv, 0, 0, W, H, th.R_WIN, fill=t.bg, outline=t.border, hard=True)
-        rounded_rect(cv, 1, H - 72, W - 1, H - 1, th.R_WIN - 1, fill=t.btn, corners="bottom")
-        cv.create_line(1, H - 72, W - 1, H - 72, fill=t.border)
+    # ── The picture ────────────────────────────────────────
 
-        # Icon on a softly tinted tile
-        rounded_rect(cv, W//2 - 36, 48, W//2 + 36, 120, 12, fill=mix(t.bg, t.accent, 0.16))
-        cv.create_text(W//2, 84, text=ICON[step["icon"]], fill=t.accent, font=(th.ICON_FONT, -34))
-        cv.create_text(W//2, 158, text=step["title"], fill=t.txt, font=TYPE["display"])
-        cv.create_text(W//2, 218, text=step["body"], fill=t.txt2, font=TYPE["body"],
-                       justify="center")
+    def _wall(self) -> None:
+        """Their own screen, as large as fits."""
+        left, top, right, bottom = self.screen
+        f = min(PIC_W / (right - left), PIC_H / (bottom - top)) * self.k
+        self.f = f * self.k_widgets                         # design units of widgets -> pixels here
+        self.wall = glass.wallpaper(self.screen, (tk.px((right - left) * f), tk.px((bottom - top) * f)), self.t)
+        self.wide = glass.wallpaper(self.screen, (round((right - left) / self.k_widgets),
+                                                  round((bottom - top) / self.k_widgets)), self.t)
+        self.shown = self.wall.copy()
 
-        # Pips: one per step, the current one wider and in the accent colour
-        n = len(STEPS)
-        x = W//2 - (n * 12 + 14) // 2
-        for i in range(n):
-            wide = i == self._step
-            rounded_rect(cv, x, 280, x + (20 if wide else 6), 286, 3,
-                         fill=t.accent if wide else mix(t.bg, t.txt, 0.25))
-            x += (20 if wide else 6) + 6
+    def _sizes(self) -> dict:
+        from desktop_widgets.widgets import media_widget, steam_widget as sw
+        from desktop_widgets.widgets.base_widget import BaseWidget
+        rows = -(-len(self.games) // BaseWidget.grid_cols_at(360))
+        size = {"today": (360, 124), "dock": (len(self.dock) * 58 + 24, 74), "games": (360, 54 + rows * 76),
+                "steam": (360, sw.HERO_H + 2 * sw.SIDE + sw.LIB_H + sw.GAP + 2),
+                "media": (360, media_widget.geometry("player").height), "system": (360, 124), "notes": (174, 210)}
+        return {part: size[part] for part, on in self.on.items() if on}
 
-        footer = tk.Frame(cv, bg=t.btn)
-        cv.create_window(24, H - 36, window=footer, anchor="w", width=W - 48, height=34)
-        bw = (W - 48 - 8) // 2
-        if last:
-            RoundedButton(footer, "Get started", self._finish, t, accent=True,
-                          width=W - 48, height=32).pack(side="left")
-        else:
-            RoundedButton(footer, "Next", self._next, t, accent=True,
-                          width=bw, height=32).pack(side="left")
-            RoundedButton(footer, "Skip intro", self._finish, t,
-                          width=bw, height=32).pack(side="right")
+    def _paint(self) -> None:
+        """The widgets that are on, where they will be. New ones are drawn one
+        at a time, so the window never stands still."""
+        if self._job:
+            self.win.after_cancel(self._job)
+            self._job = None
+        left, top = self.screen[:2]
+        area, k = self.area, self.k_widgets
+        spots = first_start.layout(self._sizes(), (area[2] - area[0]) / k, (area[3] - area[1]) / k, self.left_free)
+        self.shown = self.wall.copy()
+        for part, (x, y) in spots.items():
+            x, y = round(x + (area[0] - left) / k), round(y + (area[1] - top) / k)
+            if (part, x, y) not in self._cut:
+                self._show()
+                self._cut[part, x, y] = self._draw_part(part, x, y)
+                self._job = self.win.after(15, self._paint)
+                return
+            image, px, py = self._cut[part, x, y]
+            self.shown.paste(image, (px, py))
+        self._show()
 
-    # ── Navigation ─────────────────────────────────────────
+    def _draw_part(self, part: str, x: int, y: int):
+        """(picture, left, top): one widget with the wallpaper around it."""
+        w, h = self._sizes()[part]
+        edge, f = first_start.GAP // 2, self.f          # up to half way to a neighbour
+        left, top = max(0, x - edge), max(0, y - edge)
+        right, bottom = min(self.wide.width, x + w + edge), min(self.wide.height, y + h + edge)
+        s = _Spot(right - left, bottom - top, self.t, self.wide.crop((left, top, right, bottom)))
+        s.at = x - left, y - top
+        try:
+            if part == "dock":
+                s.panel(w, h)
+                for i, app in enumerate(self.dock):
+                    s.app(app, s.at[0] + 12 + 58 * (i + 0.5), s.at[1] + 37, 46)
+            elif part == "games":
+                s.panel(w, h)
+                s.text(s.at[0] + 16, s.at[1] + 23, "Games", 13, semi=True)
+                s.icons(s.at[0], s.at[1] + 44, w, self.games, 5)
+            else:
+                look = {"today": "clock", "steam": "recent", "media": "player", "system": "rings", "notes": "small"}[part]
+                previews._PAINTERS[part, look][0](s, self.mgr.data)
+        except Exception as exc:                            # a picture must never stop the first start
+            print(f"[welcome] {part}: {exc}")
+        px, py = round(left * f), round(top * f)
+        return s.im.convert("RGB").resize((max(1, round(right * f) - px), max(1, round(bottom * f) - py)),
+                                          Image.Resampling.LANCZOS), px, py
 
-    def _next(self):
-        self._step += 1
-        self._build()
+    def _show(self) -> None:
+        image = self.shown
+        big = Image.new("L", (image.width * 3, image.height * 3))
+        ImageDraw.Draw(big).rounded_rectangle((0, 0, big.width - 1, big.height - 1), radius=R_PANEL * self.k * 3, fill=255)
+        out = Image.new("RGB", image.size, self.t.bg)
+        out.paste(image, (0, 0), big.reduce(3))
+        self._photo = ImageTk.PhotoImage(out, master=self.cv)
+        self.cv.itemconfigure(self._picture, image=self._photo)
 
-    def _finish(self):
-        try: self.win.grab_release()
-        except: pass
+    # ── Done ───────────────────────────────────────────────
+
+    def finish(self, use: bool) -> None:
+        if self.closed or (use and not self.ready):
+            return
+        self.closed = True
+        try:
+            self.win.grab_release()
+        except tk.TclError:
+            pass
         motion.vanish(self.bg)
         motion.vanish(self.win)
+        parts = [key for key, *_ in PARTS if use and self.on.get(key)]
+        if parts:
+            self.mgr.furnish(parts, self.dock, self.games, self.left_free)
+        self.mgr.practice = Practice(self.mgr, ("drag", "menu", "add") if parts else ("add", "drag", "menu"))
         self.on_done()
+
+
+class _Spot(previews.Stage):
+    """A piece of the screen; painters put their widget at `at`."""
+    at = (0, 0)
+
+    def panel(self, w, h, dx=0):
+        self.glass(*self.at, w, h, 20)
+        return self.at
+
+
+# ── Try it ─────────────────────────────────────────────────
+
+STEP_W, STEP_PIC, STEP_H = 206, 106, 150
+STEPS = {"drag": ("Drag a widget", "move"), "menu": ("Right-click a widget", "menu:apps"), "add": ("Press + for more", "bar:add")}
+
+
+class Practice:
+    """Three things to do on the real widgets; each gets a tick when it is done."""
+
+    def __init__(self, mgr: "Manager", order) -> None:
+        self.mgr, self.order, self.done, self.closed = mgr, order, set(), False
+        self.t = config.get_theme(mgr.data)
+        root = mgr.root
+        area = area_for(root, 0, 0, root.winfo_screenwidth(), root.winfo_screenheight())
+        from desktop_widgets.services.screens import area_scale
+        k = area_scale(area)
+        self.w, self.h = 3 * STEP_W + 2 * 12 + 48, 84 + STEP_H + 24
+        self.win, self.cv = open_window(mgr, self.w, self.h, self.t, (area[0] + area[2] - tk.px(self.w * k)) // 2,
+                                        (area[1] + area[3] - tk.px(self.h * k)) // 2)
+        self.k = tk.scale_of(self.win)
+        self.win.bind("<Escape>", lambda e: self.close())
+        self.cv.bind("<ButtonPress-1>", self._grab)
+        self.cv.bind("<B1-Motion>", self._move)
+        self._photos = {key: self._photo(STEPS[key][1]) for key in order}
+        self.draw()
+
+    def _photo(self, picture: str):
+        from desktop_widgets.ui import tour
+        size = tk.px((STEP_W - 2) * self.k), tk.px(STEP_PIC * self.k)
+        zoom = STEP_PIC / 126                               # these pictures are made for the tour
+        try:
+            image = tour.paint(picture, self.mgr.data, self.t, STEP_W - 2, STEP_PIC, zoom)
+        except Exception as exc:
+            print(f"[welcome] {picture}: {exc}")
+            image = Image.new("RGB", size, self.t.btn_h)
+        image = image.resize(size, Image.Resampling.LANCZOS)
+        mask = Image.new("L", (size[0] * 3, size[1] * 3))
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height + 60 * self.k),
+                                               radius=12 * self.k * 3, fill=255)
+        image.putalpha(mask.reduce(3))
+        return ImageTk.PhotoImage(image, master=self.cv)
+
+    def draw(self) -> None:
+        t, cv, ready = self.t, self.cv, len(self.done) == len(self.order)
+        for child in cv.winfo_children():
+            child.destroy()
+        cv.delete("all")
+        rounded_rect(cv, 0, 0, self.w, self.h, R_WIN, fill=t.bg, outline=t.border, hard=True)
+        cv.create_text(24, 32, text="That’s all you need" if ready else "Try it", anchor="w", font=TYPE["title"], fill=t.txt)
+        cv.create_text(24, 57, text="Have fun with your new desktop." if ready else "Do these three on your own desktop.",
+                       anchor="w", font=TYPE["body"], fill=t.txt2)
+        cv.create_window(self.w - 24, 43, anchor="e", window=RoundedButton(
+            cv, "Done" if ready else "Skip", self.close, t, accent=ready, height=34, padx=20))
+        for i, key in enumerate(self.order):
+            x, y, done = 24 + i * (STEP_W + 12), 84, key in self.done
+            rounded_rect(cv, x, y, x + STEP_W, y + STEP_H, 13, fill=t.btn, outline=t.accent if done else t.border)
+            cv.create_image(x + 1, y + 1, image=self._photos[key], anchor="nw")
+            cy = y + STEP_PIC + (STEP_H - STEP_PIC) / 2
+            rounded_rect(cv, x + 12, cy - 11, x + 34, cy + 11, 11, fill=t.accent if done else t.btn_h)
+            cv.create_text(x + 23, cy, text=ICON["check"] if done else str(i + 1), fill=on_color(t.accent) if done else t.txt,
+                           font=(th.ICON_FONT, -11) if done else TYPE["strong"])
+            cv.create_text(x + 43, cy, text=STEPS[key][0], anchor="w", font=TYPE["strong"], fill=t.txt2 if done else t.txt)
+
+    def did(self, what: str) -> None:
+        if self.closed or what in self.done or what not in self.order:
+            return
+        self.done.add(what)
+        self.draw()
+        if len(self.done) == len(self.order):
+            self.win.after(6000, self.close)
+
+    def _grab(self, e) -> None:
+        x, y = motion._position(self.win)
+        self._from = e.x_root - x, e.y_root - y
+
+    def _move(self, e) -> None:
+        self.win.geometry(f"+{e.x_root - self._from[0]}+{e.y_root - self._from[1]}")
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self.mgr.practice = None
+            motion.vanish(self.win)

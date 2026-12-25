@@ -497,7 +497,7 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
   }
 
   // ── People ──────────────────────────────────────────
-  var WIDGET_NAMES = { media: 'Media', steam: 'Steam', notes: 'Notes', stats: 'Stats' };
+  var WIDGET_NAMES = { today: 'Today', media: 'Media', steam: 'Steam', notes: 'Notes', stats: 'Stats' };
   function widgetChips(w) {
     var box = make('div', 'chips');
     if (!w) { box.appendChild(make('span', 'faint', '-')); return box; }
@@ -633,7 +633,7 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
          { total: t.active_30d, unit: 'people' });
 
     var w = data.widgets || { users: 0, uses: {}, themes: [] };
-    var names = { folders: 'Apps', stacks: 'App tabs', file_widgets: 'Files', media: 'Media player', steam: 'Steam',
+    var names = { folders: 'Apps', stacks: 'App tabs', file_widgets: 'Files', media: 'Media player', today: 'Today', steam: 'Steam',
                   stats: 'System stats', notes: 'Notes' };
     el('w-sub').textContent = w.users ? w.avg_folders.toFixed(1) + ' app folders, ' + Math.round(w.avg_apps) + ' apps on average' : '';
     rows(el('widget-use'), w.users ? Object.keys(names).map(function (k) { return { label: names[k], value: (w.uses || {})[k] || 0 }; })

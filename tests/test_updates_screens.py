@@ -51,7 +51,7 @@ class ScreenTests(unittest.TestCase):
 
     def test_migration_keeps_negative_saved_positions(self):
         data = config._default()
-        data['groups'][0].update(x=-900, y=-800)
+        data['groups'].append({'id': 1, 'name': 'Programs', 'apps': [], 'x': -900, 'y': -800, 'units': 2, 'layout': 'icons'})
         result = config._migrate(data)
         self.assertEqual((result['groups'][0]['x'], result['groups'][0]['y']), (-900, -800))
 

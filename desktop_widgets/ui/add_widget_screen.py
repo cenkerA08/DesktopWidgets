@@ -19,6 +19,9 @@ KINDS = {
         ("icons", "Icons", "Apps in rows, with their names"),
         ("tiles", "Tiles", "Your most used app is the biggest"),
         ("tabs", "Tabs", "Several groups in one widget")]),
+    "today": ("Today", "calendar", "Choose what today looks like", [
+        ("clock", "Clock", "The time, the date and the weather"),
+        ("days", "Forecast", "With the weather of the coming days")]),
     "media": ("Media", "music", "Choose a media player", [
         ("player", "Player", "Large cover with a spinning record"),
         ("compact", "Compact", "One slim row")]),
@@ -31,7 +34,7 @@ KINDS = {
         ("graphs", "Graphs", "A graph and the details you pick")]),
     "notes": ("Notes", "note", "Choose a size", [
         ("small", "Small", "A sticky note"),
-        ("large", "Large", "Room for a list")]),
+        ("large", "Large", "Room for a list to tick off")]),
     "files": ("Files", "folder", "Choose which files to show", [
         ("folder", "Folder", "What is in a folder, like Downloads"),
         ("shortcuts", "Shortcuts", "Files you pick yourself")]),

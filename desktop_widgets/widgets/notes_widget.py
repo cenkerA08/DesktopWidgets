@@ -1,5 +1,8 @@
 """
 notes_widget.py — A note on the desktop. Saved while you type.
+
+A line that starts with a box can be ticked off. The boxes are ordinary
+characters in the text (☐ and ☑), so the note stays plain text.
 """
 from __future__ import annotations
 from typing import TYPE_CHECKING
@@ -10,14 +13,20 @@ from PIL import Image, ImageDraw, ImageFilter
 import desktop_widgets.theme as _th
 from desktop_widgets.theme import HDR_H, PAD, on_color
 from desktop_widgets.widgets.base_widget import BaseWidget
+from desktop_widgets.ui.drawing import glyph, rounded_rect
 import desktop_widgets.config as config
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
 
+TODO, DONE = "☐ ", "☑ "
+BOX = 13                                # the size of a drawn box
+
+
 class NotesWidget(BaseWidget):
     KIND = "notes"
+    TOOLS = (("checklist", "_add_todo"),)
     MIN_UNITS, MAX_UNITS = 1, 4
     DEFAULT_UNITS = 1
     RESIZE_H = True
@@ -94,7 +103,9 @@ class NotesWidget(BaseWidget):
         cv, txt, k, t = self.cv, self._text_widget, self.k, self._theme()
         if txt is None:
             return
+        self._style_lines()
         cv.delete("note")
+        self._spots = [s for s in self._spots if "todo" not in s]
         if self._editing:
             return
         left, top, right, bottom = self._text_box()
@@ -105,14 +116,21 @@ class NotesWidget(BaseWidget):
             return
         from tkinter import font as tkfont
         ascent, at = tkfont.Font(root=self.win, font=font).metrics("ascent"), txt.index("@0,0")
+        name = _th.ui_font(self.mgr.data)
+        high = tk.Font(self.win, (name, 10)).height
         while True:
             line = txt.dlineinfo(at)                    # real pixels: x, y, width, height, baseline
             if line is None or line[1] + line[3] > (bottom - top) * k + 2:
                 break
             if line[1] >= -1:
-                cv.create_text(left + line[0] / k, top + (line[1] + line[4] - ascent) / k,
-                               text=txt.get(at, f"{at} display lineend"), font=(_th.ui_font(self.mgr.data), 10),
-                               fill=t.txt3, anchor="nw", tags="note")
+                x, y = left + line[0] / k, top + (line[1] + line[4] - ascent) / k
+                words, mark = txt.get(at, f"{at} display lineend"), txt.get(f"{at} linestart", f"{at} linestart + 2c")
+                if words.startswith((TODO, DONE)):
+                    words = words[2:]
+                    self._draw_box(x, y + high / 2, mark == DONE, int(at.split(".")[0]))
+                    x += (txt.dlineinfo(at)[0] + self._indent()) / k - line[0] / k
+                cv.create_text(x, y, text=words, font=(name, 10, "overstrike") if mark == DONE else (name, 10),
+                               fill=t.txt2 if mark == DONE else t.txt3, anchor="nw", tags="note")
             after = txt.index(f"{at} + 1 display lines")
             if not txt.compare(after, ">", at):
                 break
@@ -122,6 +140,94 @@ class NotesWidget(BaseWidget):
             high = bottom - top
             cv.create_line(right - 2, top + first * high + 3, right - 2, top + last * high - 3, width=4,
                            capstyle="round", fill=t.txt2, tags="note")
+
+    # ── Things to tick off ─────────────────────────────────
+
+    def _indent(self) -> int:
+        """How wide a box and its space are, in screen pixels."""
+        from tkinter import font as tkfont
+        return tkfont.Font(root=self.win, font=tk.font_at((_th.ui_font(self.mgr.data), 10), self.k)).measure(TODO)
+
+    def _style_lines(self) -> None:
+        """Lines with a box: wrapped words start below the words; done ones are struck through."""
+        txt, t = self._text_widget, self._theme()
+        for tag in ("box", "ticked"):
+            txt.tag_remove(tag, "1.0", "end")
+        text = txt.get("1.0", "end-1c")
+        if "☐" not in text and "☑" not in text:
+            return
+        txt.tag_configure("box", lmargin2=self._indent() / self.k)
+        txt.tag_configure("ticked", overstrike=True, foreground=t.txt2)
+        for i, line in enumerate(text.split("\n"), 1):
+            if line.startswith((TODO, DONE)):
+                txt.tag_add("box", f"{i}.0", f"{i}.end")
+                if line.startswith(DONE):
+                    txt.tag_add("ticked", f"{i}.2", f"{i}.end")
+
+    def _draw_box(self, x, middle, done: bool, number: int) -> None:
+        cv, t, y = self.cv, self._theme(), middle - BOX / 2
+        shape = rounded_rect(cv, x + 1, y, x + 1 + BOX, y + BOX, 4, fill=t.accent if done else "",
+                             outline=t.accent if done else t.txt2)
+        cv.addtag_withtag("note", shape)
+        if done:
+            glyph(cv, x + 1 + BOX / 2, middle, "check", on_color(t.accent), 9, tags="note")
+        self._spots.insert(0, {"x1": x - 5, "y1": middle - 11, "x2": x + BOX + 5, "y2": middle + 11, "todo": number,
+                               "click": lambda: self._tick(number)})
+
+    def _tick(self, number: int) -> None:
+        txt, at = self._text_widget, f"{number}.0"
+        new = {"☐": "☑", "☑": "☐"}.get(txt.get(at))
+        if new:
+            typing = txt.index("insert")
+            txt.replace(at, f"{at} + 1c", new)
+            txt.mark_set("insert", typing)
+            self._write()
+
+    def _clicked_box(self, e):
+        """In the text field, too, a click on a box ticks it."""
+        txt = self._text_widget
+        at = txt.index(f"@{round(e.x * self.k)},{round(e.y * self.k)}")
+        line, column = at.split(".")
+        if column in ("0", "1") and e.x * self.k <= self._indent() and txt.get(f"{line}.0", f"{line}.2") in (TODO, DONE):
+            self._tick(int(line))
+            return "break"
+
+    def _add_todo(self) -> None:
+        """A new line with a box, ready to type in."""
+        txt = self._text_widget
+        text = txt.get("1.0", "end-1c")
+        last = text.rsplit("\n", 1)[-1]
+        if last not in (TODO, DONE):
+            txt.insert("end-1c", TODO if not last.strip() else "\n" + TODO)
+        self._edit()
+        txt.mark_set("insert", "end-1c")
+        txt.see("insert")
+        self._style_lines()
+
+    def _enter(self, _e):
+        """Enter after a line with a box: another one. After an empty one: no more."""
+        txt = self._text_widget
+        line = txt.get("insert linestart", "insert lineend")
+        if not line.startswith((TODO, DONE)) or txt.compare("insert", "<", "insert linestart + 2c"):
+            return None
+        if line in (TODO, DONE):
+            txt.delete("insert linestart", "insert lineend")
+        else:
+            txt.insert("insert", "\n" + TODO)
+        txt.see("insert")
+        self._style_lines()
+        return "break"
+
+    def _typed(self, e=None) -> None:
+        """[] and - [ ] at the start of a line become a box."""
+        txt = self._text_widget
+        if e is not None and e.char == " ":
+            start = txt.get("insert linestart", "insert")
+            box = {"[] ": TODO, "[ ] ": TODO, "- [ ] ": TODO, "[x] ": DONE, "- [x] ": DONE}.get(start.lower())
+            if box:
+                txt.delete("insert linestart", "insert")
+                txt.insert("insert", box)
+        self._style_lines()
 
     def _edit(self) -> None:
         """A click on the note: type right there."""
@@ -140,6 +246,8 @@ class NotesWidget(BaseWidget):
         if self._editing and self._text_widget is not None:
             self._editing = False
             self._text_widget.tag_remove("sel", "1.0", "end")
+            if self._text_widget.get("end-1c linestart", "end-1c") == TODO:     # an empty box at the end
+                self._text_widget.delete("end-1c linestart - 1c", "end-1c")
             self._hide_field()
             self._paint_glass()
             self._write()
@@ -238,6 +346,9 @@ class NotesWidget(BaseWidget):
             self._hide_field()
             txt.bind("<FocusOut>", self._edited)
             txt.bind("<Escape>", lambda e: self.cv.focus_set())
+            txt.bind("<Return>", self._enter)
+            txt.bind("<KeyRelease>", self._typed)
+            txt.bind("<ButtonPress-1>", self._clicked_box)
             txt.bind("<Configure>", self._write_soon)
 
         else:
@@ -278,7 +389,18 @@ class NotesWidget(BaseWidget):
         super().destroy()
 
     def menu_items(self) -> list:
-        return [("Clear note", "clear", self._clear)]
+        items = [("Add a checkbox", "checklist", self._add_todo)]
+        if any(line.startswith(DONE) for line in self._text_widget.get("1.0", "end-1c").split("\n")):
+            items.append(("Remove what is done", "check", self._clear_done))
+        return items + [("Clear note", "clear", self._clear)]
+
+    def _clear_done(self) -> None:
+        txt = self._text_widget
+        lines = txt.get("1.0", "end-1c").split("\n")
+        for number in range(len(lines), 0, -1):
+            if lines[number - 1].startswith(DONE):
+                txt.delete(f"{number}.0", f"{number + 1}.0")
+        self._write()
 
     def _clear(self) -> None:
         from desktop_widgets.utils import ask_confirm

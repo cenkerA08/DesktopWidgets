@@ -82,7 +82,7 @@ ICON = {
     "palette": "\uE790", "apps": "\uE71D", "info": "\uE946", "sync": "\uE895",
     "heart": "\uEB51", "emoji": "\uE76E", "game": "\uE7FC", "link": "\uE71B",
     "focus": "\uE740", "grip": "\uE784", "copy": "\uE8C8", "stack": "\uE8F1", "sparkle": "\uE945", "more": "\uE712",
-    "up": "\uE74A", "down": "\uE74B", "pin": "\uE718", "split": "\uE8E3",
+    "up": "\uE74A", "down": "\uE74B", "pin": "\uE718", "calendar": "\uE787", "checklist": "\uE9D5", "split": "\uE8E3",
 }
 
 

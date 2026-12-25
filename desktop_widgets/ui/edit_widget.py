@@ -237,6 +237,13 @@ class EditWidget(Panel):
             self.row(body, "Order", self.picker("Order", blk.get("sort", "newest"),
                                                 [("Newest first", "newest"), ("By name", "name")], self._set_sort))
             self.row(body, "Folder", lambda p: RoundedButton(p, "Choose…", self._set_folder, t, height=32))
+        if kind == "today":
+            self.row(body, "City", lambda p: RoundedButton(p, widget.city["name"][:22] if widget.city else "Choose…",
+                                                           widget.choose_city, t, height=32))
+            if widget.city:
+                self.label(body, "Temperature")
+                self.add(segments(body, t, [("c", "Celsius"), ("f", "Fahrenheit")], "f" if widget.fahrenheit else "c",
+                                  self._set_unit, self.width))
         if kind == "steam" and widget.style == "library":
             self.row(body, "Rows", lambda p: stepper(p, t, lambda: widget.rows, self._set_rows, 1, 6))
 
@@ -278,6 +285,11 @@ class EditWidget(Panel):
     def _set_rows(self, rows: int) -> None:
         self.blk["rows"] = rows
         self._changed(rebuild=False)
+
+    def _set_unit(self, unit: str) -> None:
+        self.blk["unit"] = unit
+        self._changed(resize=False)
+        self.widget.redraw()
 
     def _set_big(self, path) -> None:
         self.mgr.set_big_tile(self.blk, path)

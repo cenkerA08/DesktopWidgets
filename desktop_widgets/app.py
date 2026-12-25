@@ -161,9 +161,12 @@ def main() -> None:
         # ── Welcome (first ever launch) ───────────────────
         wel_flag = os.path.join(appdata, "DesktopWidget", "welcomed.json")
         if not os.path.exists(wel_flag):
-            atomic_write_json(wel_flag, {"welcomed": True})
-            from desktop_widgets.ui.welcome_screen import WelcomeScreen
-            WelcomeScreen(app, on_done=lambda: None)
+            welcomed = lambda: atomic_write_json(wel_flag, {"welcomed": True})
+            if app.all_widgets():
+                welcomed()
+            else:
+                from desktop_widgets.ui.welcome_screen import WelcomeScreen
+                WelcomeScreen(app, on_done=welcomed)
 
         # ── Anonymous usage ping and the occasional feedback prompt ──
         import desktop_widgets.config as config

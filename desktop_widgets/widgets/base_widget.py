@@ -458,6 +458,7 @@ class BaseWidget:
             self._home_block()["x"], self._home_block()["y"] = nx, ny
             motion.glide(self.win, nx, ny, ms=160, done=self._save_geometry)
             self.mgr.make_room(self, (nx, ny, *self.size_px))
+            self._did("drag")
         elif self._mode == "resize" and self._moved:
             self.fit_work_area()
             self._save_geometry()
@@ -471,7 +472,14 @@ class BaseWidget:
 
     # ── Right-click ────────────────────────────────────────
 
+    def _did(self, what: str) -> None:
+        """Tell the first-start card (ui/welcome_screen.py) what was tried."""
+        tell = getattr(self.mgr, "did", None)
+        if tell:
+            tell(what)
+
     def _right_click(self, e) -> None:
+        self._did("menu")
         spot = self._hit(e.x, e.y) if e is not None else None
         if spot and "right" in spot:
             spot["right"]()

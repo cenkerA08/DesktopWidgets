@@ -48,7 +48,7 @@ class SteamLibraryTests(unittest.TestCase):
         from desktop_widgets.manager import Manager
         steam_widget = SimpleNamespace(rect=lambda: (100, 100, 380, 500))
         mgr = SimpleNamespace(wins={}, stack_wins={}, docs_wins={}, statsplus_win=None, media_win=None,
-                              notes_win=None, steam_win=steam_widget, root=None)
+                              notes_win=None, today_win=None, steam_win=steam_widget, root=None)
         mgr.all_widgets = lambda: Manager.all_widgets(mgr)
         with patch('desktop_widgets.manager.area_for', return_value=(0, 0, 1920, 1040)):
             self.assertEqual(Manager.widgets_by_area(mgr), {(0, 0, 1920, 1040): [steam_widget]})

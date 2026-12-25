@@ -299,6 +299,17 @@ def _steam(look):
     return paint
 
 
+def _today(look):
+    def paint(s, _data):
+        import datetime
+        from desktop_widgets.widgets import today_widget as td
+        image = td.picture(look, 360, K, s.t, datetime.datetime.now().replace(hour=10, minute=24), td.SAMPLE, "Your city",
+                           "", td.region_uses_fahrenheit())
+        x, y = s.panel(360, image.height // K)
+        s.paste(image, x, y)
+    return paint
+
+
 def _rings(s, _data):
     from desktop_widgets.widgets import statsplus_widget as st
     x, y = s.panel(360, 124)
@@ -327,7 +338,22 @@ def _note(width, height, lines):
         x, y = s.panel(width, height)
         s.text(x + 16, y + 23, "Notes", 13, semi=True)
         for i, line in enumerate(lines):
-            s.text(x + 16, y + 54 + i * 21, line, 13, s.t.txt3)
+            middle, left = y + 54 + i * 21, x + 16
+            if line[:1] in "☐☑":                       # something to tick off
+                done, line = line[0] == "☑", line[2:]
+                s.rect(left, middle - 6.5, 13, 13, 4, s.t.accent if done else s.t.txt2)
+                if done:
+                    from desktop_widgets.widgets.media_widget import _icon_font
+                    ImageDraw.Draw(s.im).text(((left + 6.5) * K, middle * K), th.ICON["check"], anchor="mm",
+                                              fill=th.on_color(s.t.accent), font=_icon_font(9 * K))
+                else:
+                    s.rect(left + 1, middle - 5.5, 11, 11, 3, s.t.bg)
+                left += 21
+                wide = s.text(left, middle, line, 13, s.t.txt2 if done else s.t.txt3)
+                if done:
+                    s.rect(left, middle + 0.5, wide, 1, 0, s.t.txt2)
+                continue
+            s.text(left, middle, line, 13, s.t.txt3)
     return paint
 
 
@@ -349,13 +375,14 @@ def _files(name, entries):
 _PAINTERS = {
     ("apps", "dock"): (_dock, .68), ("apps", "icons"): (_icons, .7),
     ("apps", "tiles"): (_tiles, .56), ("apps", "tabs"): (_tabs, .7),
+    ("today", "clock"): (_today("clock"), .72), ("today", "days"): (_today("days"), .7),
     ("media", "player"): (_media("player"), .6), ("media", "compact"): (_media("compact"), .72),
     ("steam", "recent"): (_steam("recent"), .5), ("steam", "library"): (_steam("library"), .29),
     ("steam", "banner"): (_steam("banner"), .68),
     ("system", "rings"): (_rings, .72), ("system", "graphs"): (_graphs, .56),
     ("notes", "small"): (_note(174, 210, ("Finish the dock", "Call the garage", "Game night", "Friday, 8 pm")), .72),
-    ("notes", "large"): (_note(360, 206, ("Weekend", "– clean up the desktop", "– call the garage about Tuesday",
-                                          "– game night on Friday, 8 pm", "– book the train")), .72),
+    ("notes", "large"): (_note(360, 206, ("Weekend", "☑ Clean up the desktop", "☑ Call the garage about Tuesday",
+                                          "☐ Game night on Friday, 8 pm", "☐ Book the train")), .72),
     ("files", "folder"): (_files("Downloads", [
         ("Holiday", "folder"), ("beach.jpg", "picture"), ("invoice.pdf", "document"), ("setup.zip", "folder"),
         ("song.mp3", "music"), ("clip.mp4", "play"), ("notes.txt", "document"), ("map.png", "picture")]), .7),

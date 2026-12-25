@@ -24,14 +24,9 @@ URL_APPS: dict[str, dict] = {}   # path -> {launch, icon_path}
 def _default() -> dict:
     return {
         "version":  3,
-        "next_id":  3,
+        "next_id":  1,
         "mode":     "auto",       # auto (as Windows), light or dark
-        "groups": [
-            {"id": 1, "name": "Programs", "apps": [], "x": 60,  "y": 60,  "units": 2,
-             "layout": "icons"},
-            {"id": 2, "name": "Games",    "apps": [], "x": 60,  "y": 340, "units": 2,
-             "layout": "icons"},
-        ],
+        "groups": [],         # list of {id, name, apps, x, y, units, layout}
         "stats": {
             "enabled":  False,
             "x": 300, "y": 60, "w": 240, "h": 280,
@@ -60,6 +55,10 @@ def _default() -> dict:
         "steam": {
             "enabled":  False,
             "x": 140, "y": 140, "rows": 1,
+        },
+        "today": {
+            "enabled":  False,
+            "x": 180, "y": 180,
         },
         "design_revision": 8,
         "tray_corner": "bottom_right",
@@ -185,8 +184,9 @@ def _migrate(d: dict) -> dict:
     from desktop_widgets.services.screens import CORNERS
     if d.get("tray_corner") not in CORNERS:
         d["tray_corner"] = "bottom_right"
-    if "steam" not in d:
-        d["steam"] = _default()["steam"]
+    for key in ("steam", "today"):
+        if key not in d:
+            d[key] = _default()[key]
     if "media" not in d:
         d["media"] = _default()["media"]
     # Folder stacks: keep only folders that still exist, each in one stack.

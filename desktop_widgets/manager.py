@@ -21,6 +21,7 @@ from desktop_widgets.widgets.notes_widget import NotesWidget
 from desktop_widgets.widgets.docs_widget import DocsWidget
 from desktop_widgets.widgets.media_widget import MediaWidget
 from desktop_widgets.widgets.steam_widget import SteamWidget
+from desktop_widgets.widgets.today_widget import TodayWidget
 from desktop_widgets.ui import glass, motion
 from desktop_widgets.ui.context_menu import ContextMenu
 from desktop_widgets.ui.settings_screen import SettingsScreen
@@ -40,7 +41,8 @@ except ImportError:
     TRAY_OK = False
 
 # Widgets there is one of: their block in the data, and what draws them.
-SINGLES = {"statsplus": StatsPlusWidget, "notes": NotesWidget, "media": MediaWidget, "steam": SteamWidget}
+SINGLES = {"statsplus": StatsPlusWidget, "notes": NotesWidget, "media": MediaWidget, "steam": SteamWidget,
+           "today": TodayWidget}
 LOOK_MS = 3000          # how often the wallpaper and Windows' light/dark setting are checked
 
 
@@ -63,12 +65,14 @@ class Manager:
         self.notes_win:     NotesWidget | None     = None
         self.media_win:     MediaWidget | None     = None
         self.steam_win:     SteamWidget | None     = None
+        self.today_win:     TodayWidget | None     = None
         self.settings_screen: SettingsScreen | None = None
         self._size_spots: dict = {}             # the arrangement at each widget size tried
         self.tray = None
         self.tray_bar: TrayBar | None = None
         self._add_picker: tk.Toplevel | None = None
         self._editor = None
+        self.practice = None                    # the card of the first start
 
         # Root window (invisible)
         self.root = TkinterDnD.Tk() if DND_OK else tk.Tk()
@@ -268,7 +272,8 @@ class Manager:
     def all_widgets(self) -> list:
         """Every widget window on the desktop."""
         return (list(self.wins.values()) + list(self.stack_wins.values()) +
-                [w for w in (self.statsplus_win, self.notes_win, self.media_win, self.steam_win) if w] +
+                [w for w in (self.statsplus_win, self.notes_win, self.media_win, self.steam_win, self.today_win)
+                 if w] +
                 list(self.docs_wins.values()))
 
     @property
@@ -315,6 +320,40 @@ class Manager:
         if kind == "apps":
             self.add_app(widget.group["id"])        # straight on to choosing the apps
         return widget
+
+    def furnish(self, parts: list, dock_apps: list, games: list, left_free: bool) -> None:
+        """The ready-made desktop of the first start (services/first_start.py)."""
+        from desktop_widgets.services import first_start
+        area = area_for(self.root, 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+        made = {}
+        for part in parts:
+            if part in ("dock", "games"):
+                group = self._new_group("Apps" if part == "dock" else "Games", "dock" if part == "dock" else "icons")
+                group.update(x=area[2] - 500, y=area[1] + 60)
+                self.add_app_entries(group["id"], dock_apps if part == "dock" else games)
+                made[part] = self._create_group(group)
+                continue
+            key = "statsplus" if part == "system" else part
+            blk = self.data.setdefault(key, {})
+            blk.update(enabled=True, x=area[2] - 500, y=area[1] + 60)
+            if part == "notes":
+                blk.update(units=1, h=NotesWidget.height_for(2))
+            made[part] = self._create_single(key)
+        k = self.widget_scale(area)
+        spots = first_start.layout({p: (w.W, w.H) for p, w in made.items()}, (area[2] - area[0]) / k,
+                                   (area[3] - area[1]) / k, left_free)
+        for part, widget in made.items():
+            x, y = spots[part]
+            blk = widget._home_block()
+            blk["x"], blk["y"] = area[0] + round(x * k), area[1] + round(y * k)
+            widget.restore_home()
+            widget._save_geometry()
+        config.save(self.data)
+
+    def did(self, what: str) -> None:
+        """Something the first-start card asks people to try was done."""
+        if self.practice:
+            self.practice.did(what)
 
     def _free_name(self, name: str, blocks: list) -> str:
         taken = {b["name"].casefold() for b in blocks}
@@ -829,6 +868,7 @@ class Manager:
             self.settings_screen = None
 
     def show_add_picker(self, kind: str = "apps", look: str | None = None) -> None:
+        self.did("add")
         if self._add_picker and self._add_picker.winfo_exists():
             self._add_picker.lift()
             return

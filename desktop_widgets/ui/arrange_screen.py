@@ -167,6 +167,10 @@ class ArrangeScreen:
             for i in range(4):
                 if h > 200:
                     box(14 + i * 84, 176, 90 + i * 84, 290, 8, mix(t.accent, t.bg, 0.6))
+        elif kind == "today":
+            box(20, 32, 130, 66, 8, mix(t.bg, t.txt, 0.5))
+            box(20, 86, 150, 98, 4, faint)
+            box(w - 90, 26, w - 46, 70, 22, mix(t.warn, t.bg, 0.25))
         elif kind == "system":
             for i in range(3):
                 cx = w * (i + 0.5) / 3
