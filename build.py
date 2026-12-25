@@ -183,7 +183,7 @@ def write_spec(tcl_dir: Path | None, tk_dir: Path | None, version: str) -> None:
     if importlib.util.find_spec("winsdk"):
         hidden_lines.append("        'winsdk',")
 
-    icon = PROJECT_DIR / "icon.ico"
+    icon = PROJECT_DIR / "desktop_widgets" / "assets" / "icon.ico"
     icon_line = f"    icon=r'{icon}'," if icon.is_file() else "    icon=None,"
     version_info = write_version_info(version)
     datas = "\n".join(data_lines)

@@ -34,7 +34,7 @@ except ImportError:
 
 try:
     import pystray
-    from PIL import Image, ImageDraw
+    from PIL import Image
     TRAY_OK = True
 except ImportError:
     TRAY_OK = False
@@ -73,6 +73,12 @@ class Manager:
         # Root window (invisible)
         self.root = TkinterDnD.Tk() if DND_OK else tk.Tk()
         self.root.withdraw()
+        if TRAY_OK:
+            from desktop_widgets.ui.tray import icon_path
+            try:
+                self.root.iconbitmap(default=str(icon_path()))      # for windows with a title bar
+            except tk.TclError:
+                pass
         th.init_fonts(self.root)
         self._read_wallpaper()
 
@@ -868,10 +874,7 @@ class Manager:
     # ── System tray ────────────────────────────────────────
 
     def _tray_loop(self) -> None:
-        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle([2, 2, 62, 62], radius=10, fill="#1c1f26")
-        d.text((32, 32), "W", fill="white", anchor="mm")
+        from desktop_widgets.ui import tray
         menu = pystray.Menu(
             pystray.MenuItem("Show",     self._tray_show, default=True),
             pystray.MenuItem("Settings", lambda: self.root.after(0, self.open_settings)),
@@ -880,7 +883,7 @@ class Manager:
             if ctypes.windll.user32.FindWindowW("Shell_TrayWnd", None):
                 break
             time.sleep(0.25)
-        self.tray = pystray.Icon("DW", img, "Desktop Widget", menu)
+        self.tray = tray.TrayIcon("DW", Image.open(tray.icon_path()), "DesktopWidget", menu)
         self.tray.run()
 
     def _tray_show(self, *_) -> None:
