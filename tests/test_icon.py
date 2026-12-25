@@ -24,6 +24,7 @@ class IconTests(unittest.TestCase):
             for bitmap in (mask, color):
                 win32gui.DeleteObject(bitmap)
             icon._release_icon()
+            icon._unregister_class(icon._atom)      # or the next one may find its name taken
         self.assertGreaterEqual(tray.icon_size(), 16)
 
 
