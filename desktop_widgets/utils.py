@@ -784,7 +784,6 @@ def create_task(exe_path: str) -> bool:
         logon = ET.SubElement(triggers, f"{{{ns}}}LogonTrigger")
         ET.SubElement(logon, f"{{{ns}}}Enabled").text = "true"
         ET.SubElement(logon, f"{{{ns}}}UserId").text = username
-        ET.SubElement(logon, f"{{{ns}}}Delay").text = "PT3S"
         principals = ET.SubElement(root, f"{{{ns}}}Principals")
         principal = ET.SubElement(principals, f"{{{ns}}}Principal")
         ET.SubElement(principal, f"{{{ns}}}LogonType").text = "InteractiveToken"
@@ -795,7 +794,7 @@ def create_task(exe_path: str) -> bool:
             ("DisallowStartIfOnBatteries", "false"),
             ("StopIfGoingOnBatteries", "false"),
             ("ExecutionTimeLimit", "PT0S"),
-            ("Priority", "7"),
+            ("Priority", "5"),           # 7, the default, is slowed down (see services/startup.py)
         ):
             ET.SubElement(settings, f"{{{ns}}}{key}").text = value
         actions = ET.SubElement(root, f"{{{ns}}}Actions")

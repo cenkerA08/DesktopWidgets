@@ -8,6 +8,9 @@ from desktop_widgets.services.dpi import enable_dpi_awareness
 
 enable_dpi_awareness()
 
+from desktop_widgets.services import startup
+startup.run_at_full_speed()          # before everything that has to be loaded
+
 
 def _fix_tcltk():
     """
@@ -127,6 +130,7 @@ def main() -> None:
 
     try:
         from desktop_widgets.manager import Manager
+        startup.wait_for_desktop()
         app = Manager()
 
         import json
@@ -192,6 +196,7 @@ def main() -> None:
             watch(app, busy=lambda: app.root.grab_current() is not None)
         app.root.after(1500, _celebrate)
 
+        app.root.after(10000, startup.renew_task)
         from desktop_widgets.services.updater import start_update_check
         start_update_check(app.root, before_install=lambda: config.save(app.data),
                            theme=config.get_theme(app.data))

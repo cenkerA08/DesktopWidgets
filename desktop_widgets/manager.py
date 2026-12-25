@@ -4,7 +4,7 @@ Creates and keeps track of every widget, moves neighbours aside, and opens the
 menus and screens.
 """
 from __future__ import annotations
-import os, threading
+import ctypes, os, threading, time
 import tkinter as tk
 
 import desktop_widgets.config as config
@@ -819,6 +819,10 @@ class Manager:
             pystray.MenuItem("Show",     self._tray_show, default=True),
             pystray.MenuItem("Settings", lambda: self.root.after(0, self.open_settings)),
             pystray.MenuItem("Quit",     self._tray_quit))
+        for _ in range(240):                    # right after sign-in the taskbar comes up later
+            if ctypes.windll.user32.FindWindowW("Shell_TrayWnd", None):
+                break
+            time.sleep(0.25)
         self.tray = pystray.Icon("DW", img, "Desktop Widget", menu)
         self.tray.run()
 

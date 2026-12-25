@@ -158,8 +158,8 @@ class ArrangeScreen:
                         break
                     box(cx - size / 2, cy, cx + size / 2, cy + size, 12, color)
         elif kind == "media":
-            ax, ay, size = widget.geo.art
-            box(ax, ay, ax + size, ay + size, 10, mix(t.accent, t.bg, 0.35))
+            ax, ay, aw, ah = widget.geo.art
+            box(ax, ay, ax + aw, ay + ah, 10, mix(t.accent, t.bg, 0.35))
             cx, r = widget.geo.controls["play_pause"]
             box(cx - r, widget.geo.controls_y - r, cx + r, widget.geo.controls_y + r, r, t.accent)
         elif kind == "steam":

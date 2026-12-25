@@ -77,6 +77,43 @@ class MediaDesignTests(unittest.TestCase):
             root.destroy()
             gc.collect()
 
+    def test_videos_are_told_apart_from_songs(self):
+        from desktop_widgets.widgets.media_widget import looks_like_video as video
+        wide, cover = Image.new('RGB', (150, 83)), Image.new('RGB', (150, 150))
+        self.assertTrue(video('Chrome', 'Some channel', '', wide, False))           # YouTube
+        self.assertTrue(video('Chrome', 'www.netflix.com', '', cover, False))       # only a logo
+        self.assertTrue(video('MSEdge', 'Some channel', '', None, False))
+        self.assertTrue(video('Microsoft.ZuneVideo', '', '', None, True))
+        self.assertFalse(video('Chrome', 'A band', 'An album', cover, False))       # YouTube Music
+        self.assertFalse(video('Chrome', 'A band', '', cover, False))               # SoundCloud
+        self.assertFalse(video('Spotify.exe', 'will.i.am', '', cover, False))
+        self.assertFalse(video('Spotify.exe', 'A band', '', None, False))           # cover not there yet
+
+    def test_a_video_has_a_wide_still_picture(self):
+        root = tk.Tk()
+        root.withdraw()
+        mgr = SimpleNamespace(root=root, data=config._default(), after_resize=lambda w, old: None, make_room=lambda w, r: None)
+        try:
+            with patch('desktop_widgets.widgets.media_widget.WINSDK_OK', True), \
+                 patch.object(_MediaPoller, '_poll_loop'), patch('desktop_widgets.config.save'):
+                widget = MediaWidget(mgr)
+                for look in ('compact', 'player'):
+                    mgr.data['media']['layout'] = look
+                    for video in (False, True, False):
+                        tr = _Track()
+                        tr.title, tr.duration, tr.playing, tr.video = f'{look} {video}', 60, True, video
+                        tr.art_img = Image.new('RGB', (150, 83) if video else (150, 150), '#a04030')
+                        widget._track, widget._dirty = tr, True
+                        root.after_cancel(widget._tick_id)
+                        widget._tick()
+                        _x, _y, w, h = widget.geo.art
+                        self.assertEqual(w > h, video)
+                        self.assertEqual(bool(widget._vinyl), look == 'player' and not video)
+                widget.destroy()
+        finally:
+            root.destroy()
+            gc.collect()
+
     def test_cover_turns_in_3d(self):
         from desktop_widgets.widgets import media_widget as mw
         card = Image.new('RGBA', (100, 100), (200, 50, 50, 255))

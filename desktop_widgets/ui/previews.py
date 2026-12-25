@@ -186,7 +186,7 @@ def _media(look):
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, body.width - 1, body.height - 1), radius=20 * K, fill=255)
         body.putalpha(mask)
         s.paste(body, x, y)
-        ax, ay, size = geo.art
+        ax, ay, size, _h = geo.art
         if geo.vinyl_out:
             for part in mw._vinyl_sprite(track, True, size - 6, k=K):
                 s.paste(part.convert("RGBA"),

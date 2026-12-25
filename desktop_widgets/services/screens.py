@@ -106,6 +106,12 @@ def _taskbar_bounds():
 
     result = []
     def visit(hwnd, _):
+        try:
+            look(hwnd)
+        except win32gui.error:              # this window closed in the meantime
+            pass
+
+    def look(hwnd):
         name = win32gui.GetClassName(hwnd)
         if name not in ('Shell_TrayWnd', 'Shell_SecondaryTrayWnd'):
             return

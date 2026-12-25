@@ -2,11 +2,13 @@
 media_widget.py — Now Playing widget.
 The cover, title, timeline and buttons on glass that takes on the cover's own
 colours. Two types: Player (with the spinning record) and Compact (one slim row).
+Videos get a wide picture that stays still: no record, no flipping cover.
 Uses Windows WinRT GlobalSystemMediaTransportControls API (pip install winsdk).
 """
 from __future__ import annotations
-import io, math, os, threading, time
-from dataclasses import dataclass
+import asyncio, io, math, os, re, threading, time
+from dataclasses import dataclass, replace
+from importlib.util import find_spec
 from typing import TYPE_CHECKING
 
 from desktop_widgets.ui import scaled as tk
@@ -23,15 +25,17 @@ try:
 except ImportError:
     PIL_OK = False
 
-WINSDK_OK = False
-_winsdk_err = ""
-try:
-    import asyncio
-    import winsdk.windows.media.control as wmc
-    import winsdk.windows.storage.streams as wss
-    WINSDK_OK = True
-except Exception as e:
-    _winsdk_err = str(e)
+WINSDK_OK = find_spec("winsdk") is not None
+wmc = wss = None                # loaded by the first thread that needs them: they are large
+
+
+def _load_winsdk() -> None:
+    global wmc, wss
+    if wmc is None or wss is None:
+        import winsdk.windows.media.control as control
+        import winsdk.windows.storage.streams as streams
+        wmc, wss = control, streams
+
 
 SCALE = 3          # PIL render scale for antialiasing
 W_FIXED = _th.units_w(2)
@@ -41,7 +45,7 @@ W_FIXED = _th.units_w(2)
 @dataclass(frozen=True)
 class Geo:
     height: int
-    art: tuple                  # x, y, size of the cover
+    art: tuple                  # x, y, width, height of the cover
     radius: int
     vinyl_out: int              # how far the record slides out while playing (0: no record)
     text: tuple                 # x (without / with record), right edge, middle line
@@ -54,19 +58,43 @@ class Geo:
 
 
 _W = W_FIXED
-PLAYER = Geo(height=258, art=(18, 18, 136), radius=11, vinyl_out=30, text=(172, 202, _W - 18, 86),
+PLAYER = Geo(height=258, art=(18, 18, 136, 136), radius=11, vinyl_out=30, text=(172, 202, _W - 18, 86),
              title=(17, 23, 2), progress=(20, 173, _W - 20, 177), times=True,
              controls={"prev": (_W // 2 - 66, 19), "play_pause": (_W // 2, 23), "next": (_W // 2 + 66, 19)},
              controls_y=221, strip=(_W // 2 - 110, 189, _W // 2 + 110, 253))
-COMPACT = Geo(height=92, art=(16, 16, 60), radius=9, vinyl_out=0, text=(92, 92, _W - 138, 37),
+COMPACT = Geo(height=92, art=(16, 16, 60, 60), radius=9, vinyl_out=0, text=(92, 92, _W - 138, 37),
               title=(14, 19, 1), progress=(92, 70, _W - 20, 74), times=False,
               controls={"prev": (_W - 114, 15), "play_pause": (_W - 74, 18), "next": (_W - 34, 15)},
               controls_y=37, strip=(_W - 134, 12, _W - 14, 62))
+# A video: its picture is wide, and nothing spins.
+PLAYER_VIDEO = replace(PLAYER, art=(18, 41, 160, 90), vinyl_out=0, text=(196, 196, _W - 18, 86))
+COMPACT_VIDEO = replace(COMPACT, art=(16, 24, 78, 44), text=(108, 108, _W - 138, 37), progress=(108, 70, _W - 20, 74))
 ART_PAD = 14                    # room around the cover for its shadow and the bounce
 
 
-def geometry(layout) -> Geo:
-    return COMPACT if layout == "compact" else PLAYER
+def geometry(layout, video=False) -> Geo:
+    if layout == "compact":
+        return COMPACT_VIDEO if video else COMPACT
+    return PLAYER_VIDEO if video else PLAYER
+
+
+_BROWSERS = ("chrome", "msedge", "firefox", "308046b0af4a39cb", "opera", "brave", "vivaldi", "arc", "chromium", "zen")
+
+
+def looks_like_video(app_id: str, artist: str, album: str, art, says_video: bool) -> bool:
+    """Is this a film or a video rather than a song? Browsers call everything
+    music, but the picture gives it away: videos are wide, covers square."""
+    if says_video:
+        return True
+    if album:
+        return False
+    if art is not None and art.width >= art.height * 1.3:
+        return True
+    if not any(name in app_id.lower() for name in _BROWSERS):
+        return False
+    # A page that says nothing about itself gets its address as the artist, and
+    # its own logo as the picture (Netflix and most players on websites).
+    return art is None or bool(re.fullmatch(r"[\w-]+(\.[\w-]+)+", artist.strip()))
 
 
 class _Track:
@@ -80,6 +108,7 @@ class _Track:
     playing:  bool  = False
     art_img:  object = None
     source:   str   = ""
+    video:    bool  = False
 
 
 def _hex(c: str) -> tuple:
@@ -362,25 +391,31 @@ def _vinyl_sprite(tr, active, size, S=3, k=1.0):
 
 def _art_sprite(tr, t, active, S, geo=PLAYER):
     """The album art (or a placeholder) with rounded corners and a soft shadow,
-    geo.art's size + 2*ART_PAD square at scale S."""
+    geo.art's size + 2*ART_PAD on every side, at scale S."""
     from PIL import ImageOps
     from desktop_widgets.ui.drawing import widget_icon
     from desktop_widgets.theme import mix
-    size, pad = round(geo.art[2]*S), round(ART_PAD*S)
+    w, h, pad = round(geo.art[2]*S), round(geo.art[3]*S), round(ART_PAD*S)
     real = tr.art_img is not None and active
-    if real:
-        art = ImageOps.fit(tr.art_img.convert("RGBA"), (size, size), method=Image.Resampling.LANCZOS)
+    if real and w > h and tr.art_img.width < tr.art_img.height * 1.3:
+        # A logo instead of a picture of the video: whole, on its own blurred colours
+        art = ImageOps.fit(tr.art_img.convert("RGB"), (32, 18)).filter(ImageFilter.GaussianBlur(5))
+        art = art.resize((w, h), Image.Resampling.BICUBIC).convert("RGBA")
+        logo = ImageOps.contain(tr.art_img.convert("RGBA"), (round(h*0.6),)*2, Image.Resampling.LANCZOS)
+        art.alpha_composite(logo, ((w-logo.width)//2, (h-logo.height)//2))
+    elif real:
+        art = ImageOps.fit(tr.art_img.convert("RGBA"), (w, h), method=Image.Resampling.LANCZOS)
     else:
-        art = Image.new("RGBA", (size, size), mix(t.btn, t.txt, 0.06))
-        icon = widget_icon('media', t.txt2, size=round(geo.art[2]*0.3*S))
-        art.alpha_composite(icon, ((size-icon.width)//2, (size-icon.height)//2))
+        art = Image.new("RGBA", (w, h), mix(t.btn, t.txt, 0.06))
+        icon = widget_icon('media', t.txt2, size=round(geo.art[3]*0.3*S))
+        art.alpha_composite(icon, ((w-icon.width)//2, (h-icon.height)//2))
     mask = Image.new("L", art.size)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size-1, size-1), radius=geo.radius*S, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w-1, h-1), radius=geo.radius*S, fill=255)
     art.putalpha(mask)
-    sprite = Image.new("RGBA", (size + 2*pad,)*2)
+    sprite = Image.new("RGBA", (w + 2*pad, h + 2*pad))
     if real:      # a soft shadow lifts the cover off the card
         shadow = Image.new("L", sprite.size)
-        ImageDraw.Draw(shadow).rounded_rectangle((pad+2*S, pad+4*S, pad+size-2*S, pad+size+1*S),
+        ImageDraw.Draw(shadow).rounded_rectangle((pad+2*S, pad+4*S, pad+w-2*S, pad+h+1*S),
                                                  radius=geo.radius*S, fill=95)
         shadow = shadow.filter(ImageFilter.GaussianBlur(4.5*S))
         dark = Image.new("RGBA", sprite.size, (0, 0, 0, 255))
@@ -542,7 +577,7 @@ def _text_layer(geo, tr: "_Track", t, available=True, k=1.0) -> "Image.Image":
         if len(lines) > limit:                  # the last line we show says there is more
             lines[limit-1:] = [' '.join(lines[limit-1:])]
         rows.extend((_truncate(l, font, tw*S), font, color, line) for l in lines)
-    big = geo is PLAYER
+    big = geo.times
     if active:
         artist = tr.artist or tr.album or 'Unknown artist'
         add(tr.title, size, t.txt, True, line, most)
@@ -630,6 +665,15 @@ class _MediaPoller:
         threading.Thread(target=self._poll_loop, daemon=True).start()
 
     def _poll_loop(self) -> None:
+        global WINSDK_OK
+        try:
+            _load_winsdk()
+        except Exception as exc:
+            print(f"[media] {exc}")
+            WINSDK_OK = False                   # the widget says so on its next look
+            with self._lock:
+                self._dirty = True
+            return
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         while self._running:
@@ -644,6 +688,7 @@ class _MediaPoller:
                                track.source != old.source or
                                track.duration != old.duration or
                                track.playing != old.playing or
+                               track.video != old.video or
                                track.art_img is not old.art_img)
                     self._track = track
                     self._poll_time = time.time()
@@ -717,6 +762,8 @@ class _MediaPoller:
                         tr.art_img = self._art_img_raw
                 except Exception:
                     pass
+                tr.video = looks_like_video(raw_src, tr.artist, tr.album, tr.art_img,
+                                            getattr(info, 'playback_type', None) == 2)
         except Exception:
             pass
         return tr
@@ -745,6 +792,7 @@ class MediaWidget(BaseWidget):
         self._pending_cmd: str | None = None
         self._hover_control = None
         self._tick_id = None
+        self._video = False          # what the widget is laid out for now
         # Animated pieces, each a spring: the artwork shrinks a little while paused,
         # play turns into pause, buttons light up on hover and sink when pressed.
         self._art_scale = motion.Spring(1.0, stiffness=220, damping=0.6)
@@ -793,7 +841,7 @@ class MediaWidget(BaseWidget):
 
     @property
     def geo(self) -> Geo:
-        return geometry(self._home_block().get("layout"))
+        return geometry(self._home_block().get("layout"), self._video)
 
     @property
     def _natural_h(self) -> int:
@@ -808,7 +856,9 @@ class MediaWidget(BaseWidget):
         with self._lock:
             dirty = self._dirty
             self._dirty = False
+            video = self._track.video and bool(self._track.title)
         if dirty:
+            self._video = video
             self.redraw()
         self._draw_progress_only(self._smooth_position())
         with self._lock:
@@ -911,6 +961,7 @@ class MediaWidget(BaseWidget):
             dur = self._track.duration
         async def _run():
             try:
+                _load_winsdk()
                 mgr_obj = await wmc.GlobalSystemMediaTransportControlsSessionManager\
                                    .request_async()
                 s = mgr_obj.get_current_session()
@@ -948,7 +999,7 @@ class MediaWidget(BaseWidget):
         """The cover's colours and the text are worked into the glass."""
         with self._lock:
             tr = self._track
-        key = (tr.title, tr.artist, tr.album, tr.source, self.geo.height, t.bg, self.k)
+        key = (tr.title, tr.artist, tr.album, tr.source, self.geo, t.bg, self.k)
         if key != getattr(self, '_text_key', None):
             self._text_key, self._text = key, _text_layer(self.geo, tr, t, WINSDK_OK, self.k)
         if image.size != self._text.size:           # squeezed onto a very small screen
@@ -976,26 +1027,28 @@ class MediaWidget(BaseWidget):
         active = bool(tr.title) and WINSDK_OK
         self._fx_active = active
         k = self.k
-        sprite_key = (id(tr.art_img), active, t.bg, t.btn, t.txt, t.txt2, k, geo.height)
+        sprite_key = (id(tr.art_img), active, t.bg, t.btn, t.txt, t.txt2, k, geo)
         song = (tr.title, tr.artist, id(tr.art_img))
         if (motion.enabled() and self._sprite is not None and self._body_song is not None
                 and song != self._body_song and tr.title and sprite_key[-1] == self._sprite_key[-1]):
-            self._flip = {'t0': time.perf_counter(), 'old': self._sprite}
+            self._flip = {'t0': time.perf_counter(), 'old': self._sprite, 'fade': self._video}
             self._sheen_t0 = None
         if sprite_key != self._sprite_key:
             self._sprite_key = sprite_key
             full = _art_sprite(tr, t, active, 2*k, geo)
-            pad, size = round(ART_PAD*2*k), round(geo.art[2]*2*k)
+            pad, w, h = round(ART_PAD*2*k), round(geo.art[2]*2*k), round(geo.art[3]*2*k)
             self._cover_mask = Image.new('L', full.size)
             ImageDraw.Draw(self._cover_mask).rounded_rectangle(
-                (pad, pad, pad + size - 1, pad + size - 1), radius=geo.radius*2*k, fill=255)
-            n = round((geo.art[2] + 2*ART_PAD)*k)
+                (pad, pad, pad + w - 1, pad + h - 1), radius=geo.radius*2*k, fill=255)
+            n = round((geo.art[2] + 2*ART_PAD)*k), round((geo.art[3] + 2*ART_PAD)*k)
             self._sprite = full                                # 2x, scaled down per frame
             self._vinyl = _vinyl_sprite(tr, active, geo.art[2] - 6, k=k) if geo.vinyl_out else None
-            self._sprite_1x = full.resize((n, n), Image.Resampling.LANCZOS)
+            self._sprite_1x = full.resize(n, Image.Resampling.LANCZOS)
+            if self._flip and self._flip['old'].size != full.size:     # another shape halfway: just show it
+                self._flip = None
         first = self._body_song is None
         self._morph.target = 1.0 if tr.playing and active else 0.0
-        self._art_scale.target = 0.92 if active and not tr.playing else 1.0
+        self._art_scale.target = 0.92 if active and not tr.playing and not self._video else 1.0
         self._fx_playing = bool(active and tr.playing)
         self._vinyl_out.target = 1.0 if self._fx_playing else 0.0
         if first:
@@ -1058,18 +1111,19 @@ class MediaWidget(BaseWidget):
         """The artwork area of the body with the cover drawn at `scale`, turned
         by yaw/pitch degrees, with an optional glare and sheen of light."""
         geo, k = self.geo, self.k               # everything here is in real pixels
-        art_x, art_y, art_size = geo.art
-        n, disc_d = round((art_size + 2*ART_PAD)*k), round((art_size - 6)*k)
+        art_x, art_y, art_w, art_h = geo.art
+        n, m = round((art_w + 2*ART_PAD)*k), round((art_h + 2*ART_PAD)*k)
         x1, y1 = tk.px((art_x - ART_PAD)*k), tk.px((art_y - ART_PAD)*k)
-        art_size, art_pad, vinyl_out = art_size*k, ART_PAD*k, geo.vinyl_out*k
-        frame = self._body_base.crop((x1, y1, x1 + n + round(vinyl_out), y1 + n))
+        art_w, art_h, art_pad, vinyl_out = art_w*k, art_h*k, ART_PAD*k, geo.vinyl_out*k
+        frame = self._body_base.crop((x1, y1, x1 + n + round(vinyl_out), y1 + m))
         out = max(0.0, min(1.0, self._vinyl_out.value))
         if out > 0.01 and self._vinyl is not None:
             disc, gloss = self._vinyl
+            disc_d = disc.width
             if self._spin:
                 disc = disc.convert('RGBa').rotate(-self._spin, resample=Image.Resampling.BICUBIC).convert('RGBA')
-            cx = art_pad + art_size / 2 + out * (art_size / 2 + vinyl_out - disc_d / 2)
-            cy = art_pad + art_size / 2
+            cx = art_pad + art_w / 2 + out * (art_w / 2 + vinyl_out - disc_d / 2)
+            cy = art_pad + art_h / 2
             pos = (round(cx - disc_d / 2), round(cy - disc_d / 2))
             shadow = Image.new('RGBA', frame.size)
             ImageDraw.Draw(shadow).ellipse((pos[0] + 2*k, pos[1] + 4*k, pos[0] + disc_d + 2*k, pos[1] + disc_d + 4*k),
@@ -1089,8 +1143,8 @@ class MediaWidget(BaseWidget):
                 size = round(sprite.width * 0.95)
                 spot = _glare_image(size).point(lambda v: round(v * 0.32 * glare))
                 gx, gy = self._glare_pos
-                cx = art_pad*2 + gx * art_size*2
-                cy = art_pad*2 + gy * art_size*2
+                cx = art_pad*2 + gx * art_w*2
+                cy = art_pad*2 + gy * art_h*2
                 light.paste(spot, (round(cx - size / 2), round(cy - size / 2)))
             if sheen is not None:
                 band = _sheen_image(sprite.height)
@@ -1105,18 +1159,22 @@ class MediaWidget(BaseWidget):
             sprite.alpha_composite(white)
         if abs(yaw) >= 0.05 or abs(pitch) >= 0.05:
             sprite = _perspective(sprite, yaw, pitch)
-        size = round(n * scale)
-        sprite = sprite.resize((size, size), Image.Resampling.BILINEAR)
-        if size > n:                            # bouncing past full size: keep the middle
-            cut = (size - n) // 2
-            sprite = sprite.crop((cut, cut, cut + n, cut + n))
-        off = (n - sprite.width) // 2
-        frame.alpha_composite(sprite, (off, off))
+        w, h = round(n * scale), round(m * scale)
+        sprite = sprite.resize((w, h), Image.Resampling.BILINEAR)
+        if w > n:                               # bouncing past full size: keep the middle
+            cut, top = (w - n) // 2, (h - m) // 2
+            sprite = sprite.crop((cut, top, cut + n, top + m))
+        frame.alpha_composite(sprite, ((n - sprite.width) // 2, (m - sprite.height) // 2))
         return frame
 
     def _cover_state(self, now):
         """(sprite or None, extra yaw, sheen progress or None) for this moment."""
         sprite, yaw, sheen = None, 0.0, None
+        if self._flip and self._flip['fade']:     # a new video: one picture fades into the other
+            p = (now - self._flip['t0']) / 0.36
+            if p < 1:
+                return Image.blend(self._flip['old'], self._sprite, motion.ease_in_out(p)), yaw, sheen
+            self._flip = None
         if self._flip:
             p = (now - self._flip['t0']) / 0.56
             if p >= 1:
@@ -1286,7 +1344,7 @@ class MediaWidget(BaseWidget):
             if cmd == "play_pause":         # answer right away; the next poll confirms
                 playing = self._morph.target < 0.5
                 self._morph.target = 1.0 if playing else 0.0
-                self._art_scale.target = 1.0 if playing else 0.92
+                self._art_scale.target = 1.0 if playing or self._video else 0.92
                 self._vinyl_out.target = 1.0 if playing else 0.0
                 self._fx_playing = playing
             self._send_command(cmd)
@@ -1294,11 +1352,11 @@ class MediaWidget(BaseWidget):
 
     def _tilt_to(self, e) -> None:
         """Lean the cover toward the pointer, with the glare under it."""
-        x0, y0, size = self.geo.art
+        x0, y0, w, h = self.geo.art
         inside = (self._fx_active and e is not None
-                  and x0 <= e.x <= x0 + size and y0 <= e.y <= y0 + size)
+                  and x0 <= e.x <= x0 + w and y0 <= e.y <= y0 + h)
         if inside:
-            gx, gy = (e.x - x0) / size, (e.y - y0) / size
+            gx, gy = (e.x - x0) / w, (e.y - y0) / h
             self._tilt_x.target, self._tilt_y.target = gx * 2 - 1, gy * 2 - 1
             self._glare.target = 1.0
             self._glare_pos = (round(gx, 2), round(gy, 2))
