@@ -285,7 +285,7 @@ class Manager:
         return next((w for w in self.wins.values() if isinstance(w, DockWidget)), None)
 
     def all_rects(self, exclude=None) -> list[tuple[int, int, int, int]]:
-        return [w.rect() for w in self.all_widgets() if w is not exclude]
+        return [self._rest(w) for w in self.all_widgets() if w is not exclude]
 
     def _new_id(self) -> int:
         self.data["next_id"] += 1
@@ -989,6 +989,8 @@ class Manager:
         from desktop_widgets.ui import tray
         menu = pystray.Menu(
             pystray.MenuItem("Show",     self._tray_show, default=True),
+            pystray.MenuItem("Search",   lambda: self.root.after(0, self.toggle_launcher)),
+            pystray.MenuItem("Add widget", lambda: self.root.after(0, self.show_add_picker)),
             pystray.MenuItem("Settings", lambda: self.root.after(0, self.open_settings)),
             pystray.MenuItem("Quit",     self._tray_quit))
         for _ in range(240):                    # right after sign-in the taskbar comes up later

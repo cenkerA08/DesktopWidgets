@@ -17,6 +17,7 @@ import tkinter as tk
 
 FRAME_MS = 15
 _enabled: bool | None = None
+dragging = False                 # a widget is being moved: what plays on its own can wait
 _running = 0                     # animations in progress (for the timer resolution)
 
 

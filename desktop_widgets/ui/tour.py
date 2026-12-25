@@ -38,6 +38,12 @@ class Page:
 
 
 TOURS = {
+    "1.1.8": [
+        Page("A calmer corner", "The corner bar is a thin line now. It opens when your mouse comes near.",
+             "corner:open", 1.9,
+             (("corner:line", "Look for the line in the corner"), ("corner:open", "Go near it and it opens"),
+              ("bar:settings", "Change its corner in Settings"))),
+    ],
     "1.1.7": [
         Page("A fresh desktop", "Choose your widgets again and get them in a neat layout. You can always go back.",
              "desktop", 1.0,
@@ -164,6 +170,21 @@ def _bar(s, _data, which):
         else:
             s.icon(name, cx, y + h / 2, 17)
     s.cursor(*at)
+
+
+def _corner(s, _data, state):
+    """A corner of the desktop, with the bar as a line or open."""
+    t = s.t
+    s.rect(0, s.h - 14, s.w, 14, 0, th.mix(t.bg, t.txt, 0.05))
+    right, bottom = s.w - 16, s.h - 24
+    if state == "line":
+        s.rect(right - 36, bottom - 5, 36, 5, 2.5, th.mix(t.bg, t.txt, 0.5) if s.light else "#ffffff")
+        s.cursor(right - 96, bottom - 52)
+        return
+    s.card(right - 118, bottom - 38, 118, 38, 14)
+    for i, name in enumerate(("search", "add", "settings")):
+        s.icon(name, right - 97 + i * 38, bottom - 19, 14)
+    s.cursor(right - 54, bottom - 14)
 
 
 def _cards(s, data, on):
@@ -512,7 +533,7 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
+_SCENES = {"corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
            "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}
 

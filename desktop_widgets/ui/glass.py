@@ -213,6 +213,17 @@ def surface(x: int, y: int, w: int, h: int, t) -> Image.Image:
     return image.resize((w, h), Image.Resampling.BILINEAR, box=(bx, by, bx + bw, by + bh))
 
 
+def behind(x: int, y: int, w: int, h: int) -> str | None:
+    """The average colour of the wallpaper at this spot; None if it can't be read."""
+    active()
+    for (left, top, right, bottom), image in _plain:
+        if left <= x + w / 2 < right and top <= y + h / 2 < bottom:
+            box = (x - left) // SCALE, (y - top) // SCALE
+            part = image.crop((*box, box[0] + max(1, w // SCALE), box[1] + max(1, h // SCALE)))
+            return "#%02x%02x%02x" % part.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
+    return None
+
+
 _frames: dict = {}
 
 

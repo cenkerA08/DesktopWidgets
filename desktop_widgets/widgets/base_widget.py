@@ -19,12 +19,14 @@ from typing import TYPE_CHECKING
 
 import desktop_widgets.config as config
 import desktop_widgets.theme as _th
+from desktop_widgets.services import snapping
 from desktop_widgets.services.screens import area_for, clamp, widget_scale
 from desktop_widgets.ui.scaled import px, scale_of
 from desktop_widgets.theme import CHROMA, HDR_H, MARGIN, PAD, RSZ, TYPE
 from desktop_widgets.ui import glass, motion
+from desktop_widgets.ui.dragging import Drag
 from desktop_widgets.ui.drawing import glyph
-from desktop_widgets.utils import magnetic_snap, push_desktop
+from desktop_widgets.utils import push_desktop
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
@@ -35,6 +37,7 @@ class BaseWidget:
     MIN_UNITS = MAX_UNITS = 2   # allowed width in columns; equal means fixed
     DEFAULT_UNITS = 2
     RESIZE_H = False            # the height can be dragged as well
+    MAGNETIC = True             # clicks into place next to other widgets
     TOOLS = ()                  # icons shown at the top right under the pointer
 
     _CURSORS = {"se": "size_nw_se", "sw": "size_ne_sw", "e": "size_we", "w": "size_we", "s": "size_ns"}
@@ -46,8 +49,7 @@ class BaseWidget:
         self._rsz_edge = ""
         self._px = self._py = 0
         self._moved = False
-        self._prev: tk.Toplevel | None = None   # where a dragged widget will land
-        self._guide_win = self._guide_cv = None
+        self._drag: Drag | None = None          # while it is being moved (ui/dragging.py)
         self._spots: list[dict] = getattr(self, "_spots", [])
         self._glass_photo = None
         self._glass_key = None
@@ -203,7 +205,7 @@ class BaseWidget:
         config.save(self.mgr.data)
 
     def destroy(self) -> None:
-        self._hide_prev()
+        self._stop_drag()
         motion.vanish(self.win)
 
     # ── Glass ──────────────────────────────────────────────
@@ -409,10 +411,9 @@ class BaseWidget:
             self._mode = "drag"
         if self._mode == "drag":
             self.win._motion_glide = None       # grabbed again: stop any glide
-            nx, ny = clamp(self._win_x() + px(dx * self.k), self._win_y() + px(dy * self.k), *self.size_px,
-                           area_for(self.win, e.x_root, e.y_root), margin=px(MARGIN * self.k))
-            self.win.geometry(f"+{nx}+{ny}")
-            self._show_prev(nx, ny)
+            if self._drag is None:
+                self._drag = Drag(self)
+            self._drag.to(e.x_root, e.y_root)
         elif self._mode == "resize":
             self._do_resize(e)
         self._on_motion_extra(e)
@@ -442,19 +443,20 @@ class BaseWidget:
         """Hook: remember a dragged height (RESIZE_H)."""
 
     def _on_release(self, e: tk.Event) -> None:
-        self._hide_prev()
+        drag, self._drag = self._drag, None
+        spot = drag.end() if drag is not None else self.rect()[:2]
         if self._mode == "click" and not self._moved:
             self._mode = ""
             self._press_spot["click"]()
             return
         if self._mode == "drag" and self._moved:
-            area = area_for(self.win, *self.rect())
+            area = area_for(self.win, *spot, *self.size_px)
             if self._fit_scale(area):           # another monitor: take its size
                 self._take_size()
                 self.win.geometry(f"{self.W}x{self.H}")
                 self.cv.config(width=self.W, height=self.H)
                 self.redraw()
-            nx, ny = self._snapped(self._win_x(), self._win_y(), area)
+            nx, ny = self._snapped(*spot, area)
             self._home_block()["x"], self._home_block()["y"] = nx, ny
             motion.glide(self.win, nx, ny, ms=160, done=self._save_geometry)
             self.mgr.make_room(self, (nx, ny, *self.size_px))
@@ -492,70 +494,20 @@ class BaseWidget:
 
     # ── Where a dragged widget lands ───────────────────────
 
-    def _snapped(self, x, y, area):
-        left, top, right, bottom = area
-        others = [(ox - left, oy - top, w, h) for ox, oy, w, h in self._monitor_rects(area)]
-        gap = px(MARGIN * self.k)
-        sx, sy = magnetic_snap(x - left, y - top, *self.size_px, others, threshold=px(16 * self.k),
-                               sw=right - left, sh=bottom - top, gap=gap)
-        sx, sy = clamp(sx + left, sy + top, *self.size_px, area, margin=gap)
+    def _landing(self, x, y, area) -> tuple[int, int]:
+        """Where it goes when it is let go at this spot: beside the dock, not under it."""
         dock = getattr(self.mgr, "dock", None)
-        return self.mgr.beside_dock((sx, sy, *self.size_px), area) if dock else (sx, sy)
+        return self.mgr.beside_dock((x, y, *self.size_px), area) if dock else (x, y)
+
+    def _snapped(self, x, y, area) -> tuple[int, int]:
+        sx, sy = snapping.snap(x, y, *self.size_px, self._monitor_rects(area), area, self.k)
+        x, y = clamp(x if sx is None else sx, y if sy is None else sy, *self.size_px, area, margin=px(MARGIN * self.k))
+        return self._landing(x, y, area)
 
     def _monitor_rects(self, area):
         return [r for r in self.mgr.all_rects(exclude=self) if area_for(self.win, *r) == area]
 
-    def _show_prev(self, nx: int, ny: int) -> None:
-        w, h = self.size_px
-        area = area_for(self.win, nx, ny, w, h)
-        sx, sy = self._snapped(nx, ny, area)
-        if self._prev is None:
-            self._prev = tk.Toplevel(self.mgr.root)
-            self._prev.overrideredirect(True)
-            self._prev.attributes("-alpha", 0.14)
-            self._prev.configure(bg=self._theme().accent)
-        self._prev.geometry(f"{w}x{h}+{sx}+{sy}")
-        self._update_guides(sx, sy, area)
-
-    def _update_guides(self, sx: int, sy: int, area) -> None:
-        """Dashed lines along the edges the widget lines up with."""
-        left, top, right, bottom = area
-        guides, (w, h), gap = set(), self.size_px, px(MARGIN * self.k)
-        if sx == left + (right - left) // 2 - w // 2:
-            guides.add(("v", left + (right - left) // 2))
-        for ox, oy, ow, oh in self._monitor_rects(area):
-            for mine, edge in ((sx, ox), (sx + w, ox + ow), (sx, ox + ow + gap), (sx + w, ox - gap)):
-                if mine == edge:
-                    guides.add(("v", edge))
-            for mine, edge in ((sy, oy), (sy + h, oy + oh), (sy, oy + oh + gap), (sy + h, oy - gap)):
-                if mine == edge:
-                    guides.add(("h", edge))
-        if not guides:
-            self._hide_guides()
-            return
-        width, height = right - left, bottom - top
-        if self._guide_win is None:
-            self._guide_win = g = tk.Toplevel(self.mgr.root)
-            g.overrideredirect(True)
-            g.attributes("-transparentcolor", CHROMA)
-            g.attributes("-alpha", 0.85)
-            g.configure(bg=CHROMA)
-            self._guide_cv = tk.Canvas(g, bg=CHROMA, highlightthickness=0)
-            self._guide_cv.pack(fill="both", expand=True)
-        self._guide_win.geometry(f"{width}x{height}+{left}+{top}")
-        self._guide_cv.delete("all")
-        accent = self._theme().accent
-        for kind, at in guides:
-            line = (at - left, 0, at - left, height) if kind == "v" else (0, at - top, width, at - top)
-            self._guide_cv.create_line(*line, fill=accent, width=1, dash=(6, 4))
-
-    def _hide_guides(self) -> None:
-        if self._guide_win is not None:
-            self._guide_win.destroy()
-            self._guide_win = self._guide_cv = None
-
-    def _hide_prev(self) -> None:
-        if self._prev is not None:
-            self._prev.destroy()
-            self._prev = None
-        self._hide_guides()
+    def _stop_drag(self) -> None:
+        if self._drag is not None:
+            self._drag.close()
+            self._drag = None

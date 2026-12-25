@@ -60,8 +60,9 @@ def _default() -> dict:
             "enabled":  False,
             "x": 180, "y": 180,
         },
-        "design_revision": 8,
+        "design_revision": 9,
         "tray_corner": "bottom_right",
+        "bar_used": 0,        # clicks on the corner bar; after a few it rests as a line
     }
 
 
@@ -126,6 +127,12 @@ def _migrate(d: dict) -> dict:
         if docks:
             d["dock_once"] = [g["id"] for g in docks]
         d["design_revision"] = 8
+    if d["design_revision"] < 9:                # the corner bar rests as a line for who knows it already
+        singles = ("statsplus", "notes", "media", "steam", "today")
+        has = any(d.get(key) for key in ("groups", "stacks", "docs_widgets")) or \
+            any(d[key].get("enabled") for key in singles if isinstance(d.get(key), dict))
+        d["bar_used"] = 3 if has else 0
+        d["design_revision"] = 9
     # Apps dropped from Explorer were saved with forward slashes, which
     # broke their icons. Normalise them once on load.
     from desktop_widgets.services.apps import normalize_path

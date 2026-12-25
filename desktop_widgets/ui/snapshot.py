@@ -8,8 +8,9 @@ import ctypes
 import tkinter as tk
 from ctypes import wintypes
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageColor, ImageDraw
 
+from desktop_widgets.theme import CHROMA
 from desktop_widgets.ui import glass
 from desktop_widgets.ui.scaled import scale_of, size_of
 
@@ -71,8 +72,6 @@ def desktop(mgr, screen: tuple, width: int, height: int, t) -> Image.Image:
     f = width / (right - left)
     picture = glass.wallpaper(screen, (width, height), t)
     parts = [(w.win, w.rect(), glass.RADIUS) for w in mgr.all_widgets()]
-    if mgr.tray_bar:
-        parts.append((mgr.tray_bar.win, mgr.tray_bar.rect(), 16))
     for win, (x, y, w, h), radius in parts:
         if x + w <= left or x >= right or y + h <= top or y >= bottom:
             continue
@@ -85,5 +84,16 @@ def desktop(mgr, screen: tuple, width: int, height: int, t) -> Image.Image:
         mask = Image.new("L", (size[0] * 4, size[1] * 4))
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0] * 4 - 1, size[1] * 4 - 1),
                                                radius=(radius * scale_of(win) + 1) * f * 4, fill=255)
-        picture.paste(small, (round((x - left) * f), round((y - top) * f)), mask.reduce(4))
+        mask = mask.reduce(4)
+        if shown:                                       # see-through parts (black here) stay wallpaper
+            gone = ImageChops.difference(shown, Image.new("RGB", shown.size, ImageColor.getrgb(CHROMA)))
+            r, g, b = (band.point(lambda v: 255 if v > 3 else 0) for band in gone.split())
+            seen = ImageChops.lighter(ImageChops.lighter(r, g), b)
+            mask = ImageChops.multiply(mask, seen.resize(size, Image.Resampling.BOX))
+        picture.paste(small, (round((x - left) * f), round((y - top) * f)), mask)
+    if mgr.tray_bar:
+        (x, y, w, h), bar = mgr.tray_bar.rect(), mgr.tray_bar.image
+        if left <= x < right and top <= y < bottom:
+            small = bar.resize((max(1, round(w * f)), max(1, round(h * f))), Image.Resampling.BOX)
+            picture.paste(small, (round((x - left) * f), round((y - top) * f)), small)
     return picture

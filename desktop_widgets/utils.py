@@ -1,5 +1,5 @@
 """
-utils.py — Shared utilities: snapping, icon extraction, app launching,
+utils.py — Shared utilities: icon extraction, app launching,
            custom dialogs, autostart (scheduled task).
 No circular imports — only imports theme and config.
 """
@@ -8,7 +8,7 @@ import os, sys, subprocess, ctypes, ctypes.wintypes, math, tempfile
 import xml.etree.ElementTree as ET
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from desktop_widgets.theme import Theme, CHROMA, MARGIN
+from desktop_widgets.theme import Theme, CHROMA
 
 try:
     from PIL import Image, ImageTk, ImageDraw
@@ -252,62 +252,6 @@ def create_desktop_shortcut(target_path: str, name: str) -> bool:
         return r.returncode == 0
     except Exception:
         return False
-
-# ── Snapping ───────────────────────────────────────────────
-def magnetic_snap(x: int, y: int, w: int, h: int,
-                  others: list[tuple[int,int,int,int]],
-                  threshold: int = 16,
-                  sw: int = 0, sh: int = 0, gap: int = MARGIN) -> tuple[int, int]:
-    """
-    Snap x,y to edges and centres of other widgets, and to screen centre.
-
-    Priority (closest match wins per axis):
-      1. Adjacent placement  — butt up against another widget's edge
-      2. Edge alignment      — share a left/right/top/bottom edge
-      3. Centre alignment    — centres line up
-      4. Screen centre snap  — widget centre aligns to screen centre
-    """
-    sx, sy = x, y
-
-    best_dx = threshold + 1
-    best_dy = threshold + 1
-
-    for ox, oy, ow, oh in others:
-        h_snaps = [
-            (ox - w - gap,      abs(x - (ox - w - gap))),
-            (ox + ow + gap,     abs(x - (ox + ow + gap))),
-            (ox,                abs(x - ox)),
-            (ox + ow - w,       abs(x - (ox + ow - w))),
-            (ox + ow//2 - w//2, abs(x - (ox + ow//2 - w//2))),
-        ]
-        for snap_x, dist in h_snaps:
-            if dist < best_dx:
-                best_dx = dist; sx = snap_x
-
-        v_snaps = [
-            (oy - h - gap,      abs(y - (oy - h - gap))),
-            (oy + oh + gap,     abs(y - (oy + oh + gap))),
-            (oy,                abs(y - oy)),
-            (oy + oh - h,       abs(y - (oy + oh - h))),
-            (oy + oh//2 - h//2, abs(y - (oy + oh//2 - h//2))),
-        ]
-        for snap_y, dist in v_snaps:
-            if dist < best_dy:
-                best_dy = dist; sy = snap_y
-
-    # Screen centre snap — snap widget centre to screen centre
-    if sw > 0 and sh > 0:
-        cx_snap = sw // 2 - w // 2
-        cy_snap = sh // 2 - h // 2
-        dx = abs(x - cx_snap)
-        dy = abs(y - cy_snap)
-        if dx < best_dx:
-            best_dx = dx; sx = cx_snap
-        if dy < best_dy:
-            best_dy = dy; sy = cy_snap
-
-    return (sx if best_dx <= threshold else x,
-            sy if best_dy <= threshold else y)
 
 # ── String util ────────────────────────────────────────────
 def clip(s: str, n: int) -> str:

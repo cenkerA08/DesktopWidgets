@@ -389,8 +389,12 @@ class DockWidget(GroupWidget):
         self._take_size()
         return self._spot_on(area, low)
 
-    def _snapped(self, x, y, area):
+    MAGNETIC = False            # it only knows two places
+
+    def _landing(self, _x, y, area):
         return self._spot_on(area, self._low(y, area))
+
+    _snapped = _landing
 
     def move_to(self, bottom: bool) -> None:
         """Slide to the bottom or the top of this screen."""

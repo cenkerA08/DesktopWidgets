@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from desktop_widgets.services import updater
 from desktop_widgets.services.screens import select_area, clamp, reserve_taskbar, corner_position
 from desktop_widgets.services.release_notes import load_notes
-from desktop_widgets.utils import magnetic_snap
+from desktop_widgets.services.snapping import snap
 from desktop_widgets import config
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
@@ -56,7 +56,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual((result['groups'][0]['x'], result['groups'][0]['y']), (-900, -800))
 
     def test_no_distant_magnetic_snap(self):
-        self.assertEqual(magnetic_snap(103, 107, 200, 100, [(900, 800, 200, 100)], sw=1920, sh=1080), (103, 107))
+        self.assertEqual(snap(103, 107, 200, 100, [(900, 800, 200, 100)], (0, 0, 1920, 1080)), (None, None))
 
     def test_making_room_leaves_unrelated_widgets_alone(self):
         from desktop_widgets.services.arrange import make_room

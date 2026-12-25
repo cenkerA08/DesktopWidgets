@@ -3,6 +3,8 @@ import gc
 import time
 import tkinter as tk
 import unittest
+
+from PIL import Image
 from types import SimpleNamespace
 from unittest.mock import patch, Mock
 
@@ -55,7 +57,7 @@ class WidgetUiTests(unittest.TestCase):
             while screen.autostart is None and time.time() < end:
                 self.root.update()
         self.assertIs(screen.autostart, True)
-        self.mgr.tray_bar = Mock(win=self.root, rect=lambda: (0, 0, 140, 44))
+        self.mgr.tray_bar = Mock(rect=lambda: (0, 0, 140, 44), image=Image.new('RGBA', (140, 44)))
         spot = SimpleNamespace(x=screen.px + 5, y=screen.py + 5)
         screen._pick_corner(spot)
         self.assertEqual(self.data['tray_corner'], 'top_left')

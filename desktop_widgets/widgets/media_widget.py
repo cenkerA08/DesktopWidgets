@@ -1266,6 +1266,10 @@ class MediaWidget(BaseWidget):
         self._fx_after = None
         try:
             now = time.perf_counter()
+            if motion.dragging:                    # drawing the cover takes time the dragging needs
+                self._fx_last = now
+                self._fx_after = self.win.after(60, self._fx_frame)
+                return
             dt, self._fx_last = min(0.05, now - self._fx_last), now
             moving = any([sp.step(dt) for sp in self._springs()]) or self._cover_busy()
             if self._fx_playing:                   # 33 rpm, spinning up as it slides out
