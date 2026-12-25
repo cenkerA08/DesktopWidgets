@@ -6,7 +6,7 @@ import hashlib
 def normalize_path(path):
     """Explorer drops arrive as C:/x/y; Shell icon APIs only accept C:\\x\\y."""
     path = os.path.expandvars(str(path).strip().strip('{}').strip('"'))
-    if not path or path.lower().startswith('shell:'):
+    if not path or path.lower().startswith('shell:') or '://' in path:      # a Store app, a game link
         return path
     return os.path.normpath(path)
 

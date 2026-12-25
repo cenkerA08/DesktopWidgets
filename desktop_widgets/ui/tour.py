@@ -1,7 +1,7 @@
 """tour.py — What's new, in pictures: one new thing per page, and how to use it.
 
 For a release worth showing, add its pages to TOURS and put its opening picture
-(16:9) in assets/whats_new/<version>.jpg. The other pictures are drawn with the
+(16:9) in assets/whats_new/<version>.jpg if a page is a "cover". The other pictures are drawn with the
 user's own apps and wallpaper. Keep it to a title, one or two short sentences and
 three steps; everything else belongs in release_notes/<version>.md.
 """
@@ -37,6 +37,16 @@ class Page:
 
 
 TOURS = {
+    "1.1.6": [
+        Page("All your games, found", "Steam, Epic, Xbox, EA and more: installed games show up by themselves. Pick, and see "
+             "your widget fill up.", "adding", 1.08,
+             (("menu:add", "Right-click a widget, Add apps"), ("find", "Type a few letters"),
+              ("picker", "Pick as many as you like"))),
+        Page("The dock in its place", "There is one dock now, always in the middle of the bottom or the top. Drag it to switch.",
+             "apps/dock", 1.85,
+             (("menu:apps", "Right-click the dock"), ("menu:edit", "Click Edit widget"),
+              ("place", "Choose Bottom or Top"))),
+    ],
     "1.1.5": [
         Page("A whole new look", "Your widgets are made of glass now, in the colours of your wallpaper. Dark or light.",
              "cover"),
@@ -68,7 +78,8 @@ def pages_since(version: str, since: str = "") -> list:
     """The pages of every release after `since`, up to and with `version`, newest first."""
     now, before = _version_key(version), _version_key(since)
     found = [v for v in TOURS if _version_key(v) <= now and (_version_key(v) > before if before else v == version)]
-    return [(v, page) for v in sorted(found, key=_version_key, reverse=True) for page in TOURS[v]]
+    pages = [(v, page) for v in sorted(found, key=_version_key, reverse=True) for page in TOURS[v]]
+    return sorted(pages, key=lambda p: p[1].picture != "cover")     # an opening picture opens the tour
 
 
 def latest() -> str:
@@ -182,22 +193,63 @@ def _nav(s, _data, which):
     s.cursor(*at)
 
 
-def _picker(s, data):
+def _pick_tiles(s, apps, x, y, cell, cols, chosen, size, names=True):
+    """Apps to choose from, some of them picked."""
     t = s.t
-    x, y, w = 36, 10, s.w - 72
-    s.card(x, y, w, s.h + 20, 12)
-    for i, app in enumerate(previews.sample_apps(data)[:3]):
-        top = y + 9 + i * 35
-        if i < 2:
-            s.rect(x + 8, top, w - 16, 32, 7, th.mix(t.bg, t.accent, 0.16))
-        s.app(app, x + 27, top + 16, 22)
-        s.text(x + 47, top + 16, app["name"], 11.5, room=w - 92)
-        s.rect(x + w - 34, top + 8, 16, 16, 5, t.accent if i < 2 else t.border)
-        if i < 2:
-            s.icon("check", x + w - 26, top + 16, 9, th.on_color(t.accent))
-        else:
-            s.rect(x + w - 33, top + 9, 14, 14, 4, t.bg)
-    s.cursor(x + w - 23, y + 9 + 70 + 20)
+    for i, app in enumerate(apps):
+        cx, top = x + (i % cols + 0.5) * cell, y + i // cols * (cell + 2)
+        if i in chosen:
+            s.rect(cx - cell / 2 + 2, top, cell - 4, cell - 2, 9, t.accent)
+            s.rect(cx - cell / 2 + 3, top + 1, cell - 6, cell - 4, 8, th.mix(t.bg, t.accent, 0.24))
+        s.app(app, cx, top + cell * (0.4 if names else 0.48), size)
+        if names:
+            s.text(cx, top + cell * 0.8, app["name"], 9.5, anchor="mm", room=cell - 12)
+        if i in chosen:
+            s.rect(cx + cell / 2 - 19, top + 5, 13, 13, 6.5, t.accent)
+            s.icon("check", cx + cell / 2 - 12.5, top + 11.5, 7, th.on_color(t.accent))
+
+
+def _picker(s, data):
+    s.card(16, 10, s.w - 32, s.h + 20, 12)
+    _pick_tiles(s, previews.sample_apps(data)[:8], 24, 18, (s.w - 48) / 4, 4, (0, 2), 28, names=False)
+    s.cursor(24 + (s.w - 48) / 4 * 2.6, 58)
+
+
+def _find(s, data):
+    """Typing in the search box."""
+    t, x, w = s.t, 16, s.w - 32
+    s.card(x, 10, w, s.h + 20, 12)
+    s.rect(x + 10, 21, w - 20, 30, 8, t.border)
+    s.rect(x + 11, 22, w - 22, 28, 7, t.btn)
+    s.icon("search", x + 26, 36, 11, t.txt2)
+    app = previews.sample_apps(data)[0]
+    end = s.text(x + 42, 36, app["name"][:3].lower(), 12)
+    s.rect(x + 44 + end, 29, 1.5, 14, 0.5, t.accent)
+    _pick_tiles(s, [app], x + 8, 58, 66, 1, (0,), 28)
+
+
+def _adding(s, data):
+    """Add apps: the widget on the left, what you can pick on the right."""
+    apps = previews.sample_apps(data)
+    x, y, cell = (s.w - 640) / 2, (s.h - 230) / 2, 78
+    s.glass(x, y + 12, 206, 206, 20)
+    s.text(x + 16, y + 35, "Apps", 13, semi=True)
+    s.icons(x, y + 56, 206, [apps[0], apps[2], apps[5], apps[6]], 2)
+    s.card(x + 226, y, 414, 230, 14)
+    t = s.t
+    s.rect(x + 240, y + 13, 386, 32, 9, t.border)
+    s.rect(x + 241, y + 14, 384, 30, 8, t.btn)
+    s.icon("search", x + 258, y + 29, 12, t.txt2)
+    s.text(x + 276, y + 29, "Search games and programs", 12, t.txt2)
+    _pick_tiles(s, apps[:10], x + 238, y + 58, cell, 5, (0, 2, 5, 6), 36)
+    s.cursor(x + 238 + cell * 1.7, y + 58 + cell * 1.6)
+
+
+def _place(s, _data):
+    x, w = 14, s.w - 28
+    s.card(x, 26, w, 78, 12)
+    s.text(x + 13, 43, "Place", 11, s.t.txt2)
+    s.cursor(s.segments(x + 11, 56, w - 22, ("Bottom", "Top"), 0) + 24, 81)
 
 
 def _menu(s, data, which):
@@ -214,12 +266,13 @@ def _menu(s, data, which):
         return
     mx, my, w = x + 74, y + 8, 134
     s.card(mx, my, w, 98, 10)
-    s.rect(mx + 5, my + 36, w - 10, 27, 6, t.accent)
+    on = 0 if which == "add" else 1
+    s.rect(mx + 5, my + 7.5 + on * 28.5, w - 10, 27, 6, t.accent)
     for i, (icon, name) in enumerate((("add", "Add apps"), ("edit", "Edit widget"), ("delete", "Remove"))):
-        color = th.on_color(t.accent) if i == 1 else t.danger if i == 2 else t.txt
+        color = th.on_color(t.accent) if i == on else t.danger if i == 2 else t.txt
         s.icon(icon, mx + 20, my + 21 + i * 28.5, 12, color)
         s.text(mx + 38, my + 21 + i * 28.5, name, 11.5, color)
-    s.cursor(mx + 106, my + 50)
+    s.cursor(mx + 106, my + 21.5 + on * 28.5)
 
 
 def _types(s, _data):
@@ -323,7 +376,7 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types, "size": _size,
+_SCENES = {"adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}
 
 

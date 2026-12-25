@@ -35,8 +35,8 @@ def _load_installed() -> None:
     _installed["loading"] = True
     def run():
         try:
-            from desktop_widgets.services.apps import installed_apps
-            _installed["apps"] = installed_apps()
+            from desktop_widgets.services.catalog import find_all
+            _installed["apps"] = find_all()
             _installed["loaded"] = time.time()
         except Exception as exc:
             print(f"[launcher] installed apps: {exc}")

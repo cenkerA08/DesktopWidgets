@@ -109,6 +109,71 @@ def draw(kind: str, look: str, data: dict, t, w: int, h: int) -> Image.Image:
     return stage.im.convert("RGB").resize((w * K, h * K), Image.Resampling.LANCZOS)
 
 
+def widget(look: str, group: dict, apps: list, tabs, t, w: int, h: int) -> Image.Image:
+    """An apps widget as it will look with these apps, on your own wallpaper, at
+    K times w x h. Of a widget too large for the picture you see the end, where
+    new apps go."""
+    from desktop_widgets.ui import glass
+    from desktop_widgets.widgets.base_widget import BaseWidget
+    width, count = th.units_w(group.get("units", 2)), max(1, len(apps))
+    cols, top = BaseWidget.grid_cols_at(width), 50 if look == "tabs" else 44
+    least = 0.5                                     # any smaller and you can't see what is in it
+    if look == "dock":
+        apps = apps[-int(((w - 28) / least - 24) // 58):]
+        width, height = max(1, len(apps)) * 58 + 24, 74
+    elif look == "tiles":
+        cols = app_cards.cols_for(group.get("units", 2))
+        pitch = app_cards.pitch(width, cols)
+        most = int((h - 28) / least / pitch) * cols - 4
+        if count > most:
+            apps, count = apps[:1] + apps[1 - most:], most
+        _c, rows, slots = app_cards.bento(count, cols, hug=False)
+        height = round(rows * pitch) - app_cards.GAP + 2 * th.PAD
+    else:
+        rows, fit = -(-count // cols), int(((h - 28) / least - top - 10) // 76)
+        if rows > fit:
+            apps, rows = apps[(rows - fit) * cols:], fit
+        height = top + rows * 76 + 10
+    scale = min(0.86, (w - 28) / width, (h - 28) / height)
+    screens, back = glass.monitors(), None
+    if screens:
+        left, y1, right, y2 = screens[0]
+        tall = h * K
+        back = glass.wallpaper(screens[0], (max(w * K, round(tall * (right - left) / (y2 - y1))), tall), t)
+        side = (back.width - w * K) // 2            # the middle of your screen
+        back = back.crop((side, 0, side + w * K, tall))
+    s = Stage(w / scale, h / scale, t, back)
+    x, y = (s.w - width) / 2, (s.h - height) / 2
+    s.glass(x, y, width, height, 20)
+    if not apps:
+        s.text(x + width / 2, y + height / 2, "Pick your apps", 13, t.txt2, anchor="mm")
+    elif look == "dock":
+        for i, app in enumerate(apps):
+            s.app(app, x + 12 + 58 * (i + 0.5), y + 37, 46)
+    elif look == "tiles":
+        for app, slot in zip(apps, slots):
+            bx, by, bw, bh = app_cards.slot_box(slot, x + th.PAD, y + th.PAD, pitch)
+            s.paste(app_cards.Card(app, t, bw, bh, slot.kind, False, K).frame(), bx, by)
+            if slot.kind == "big":
+                s.text(bx + 14, by + bh - 24, app["name"], 17, semi=True, room=bw - 28)
+            elif slot.kind == "wide":
+                s.text(bx + 70, by + bh / 2, app["name"], 13, semi=True, room=bw - 78)
+    else:
+        at = x + 12
+        for name in tabs if look == "tabs" else ():
+            size = s.text(0, -40, name, 13, semi=True) + 22
+            if at + size > x + width - 8:
+                break
+            if name == group["name"]:
+                s.rect(at, y + 12, size, 28, 14, t.txt)
+            s.text(at + 11, y + 26, name, 13, t.bg if name == group["name"] else t.txt2, True)
+            at += size + 2
+        if look != "tabs":
+            s.text(x + 16, y + 23, group["name"], 13, semi=True, room=width - 32)
+        s.icons(x, y + top, width, apps, cols)
+    return s.im.convert("RGB").resize((w * K, h * K), Image.Resampling.LANCZOS)
+
+
 # ── Apps ───────────────────────────────────────────────────
 
 def _dock(s, data):

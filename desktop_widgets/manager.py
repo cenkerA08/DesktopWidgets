@@ -644,18 +644,29 @@ class Manager:
 
     def add_app(self, gid: int) -> None:
         from desktop_widgets.ui.app_picker import AppPicker
-        group = self.group(gid)
-        if group is not None:
-            AppPicker(self, lambda entries: self.add_app_entries(gid, entries), group.get("name"))
+        group, widget = self.group(gid), self.group_widget(gid)
+        if group is None:
+            return
+        stack = self.stack_of(gid)
+        shown = group
+        if stack:                                   # one tab: show it as such, the open one first
+            names = [group["name"]] + [g["name"] for g in map(self.group, stack["groups"]) if g and g is not group]
+            shown, look = dict(group, units=stack["units"]), "tabs"
+        else:
+            names, look = (), group.get("layout", "icons")
+            if look == "tiles" and widget and group["apps"]:
+                shown = dict(group, apps=[group["apps"][i] for i in widget._bento_order(group)])
+        AppPicker(self, lambda entries: self.add_app_entries(gid, entries), shown, look, names)
 
     def add_app_entries(self, gid, entries) -> None:
         from desktop_widgets.services.apps import cache_store_icon
         group = self.group(gid)
         if group is None:
             return
-        existing = {os.path.normcase(a["path"]) for a in group["apps"]}
+        from desktop_widgets.services.catalog import identity
+        existing = {identity(a) for a in group["apps"]}
         for entry in entries:
-            key = os.path.normcase(entry["path"])
+            key = identity(entry)
             if key not in existing:
                 group["apps"].append(cache_store_icon(dict(entry)))
                 if entry.get("launch"):
@@ -819,11 +830,11 @@ class Manager:
         self._add_picker = AddWidgetScreen(self, kind, look).win
 
     def open_tour(self) -> None:
-        """What's new in the last release that had something to show."""
+        """What's new, with the releases before it."""
         from desktop_widgets.services.release_notes import load_notes
         from desktop_widgets.ui import tour
         version = tour.latest()
-        tour.Tour(self, version, notes=load_notes(version, config.DATA_DIR))
+        tour.Tour(self, version, "0.0.1", notes=load_notes(version, config.DATA_DIR))
 
     def edit_widget(self, widget) -> None:
         from desktop_widgets.ui.edit_widget import EditWidget

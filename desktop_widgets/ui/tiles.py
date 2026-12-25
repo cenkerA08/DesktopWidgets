@@ -51,7 +51,8 @@ def _steam_game_exe(appid: str) -> str | None:
             if not found:
                 continue
             folder = os.path.join(library, 'steamapps', 'common', found.group(1))
-            skip = ('unins', 'crash', 'setup', 'redist', 'report', 'helper', 'dotnet', 'vc_', 'ue4prereq')
+            skip = ('unins', 'crash', 'setup', 'redist', 'report', 'helper', 'dotnet', 'vc_', 'ue4prereq',
+                    'eosbootstrap', 'epiconline', 'start_protected', 'easyanticheat')
             best = None
             for parent, dirs, files in os.walk(folder):
                 if parent.count(os.sep) - folder.count(os.sep) >= 3:

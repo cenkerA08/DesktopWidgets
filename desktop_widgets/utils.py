@@ -214,6 +214,15 @@ def create_desktop_shortcut(target_path: str, name: str) -> bool:
 
     safe_name = "".join(c for c in name if c not in r'\/:*?"<>|').strip() or "shortcut"
     lnk_path = os.path.join(desktop, safe_name + ".lnk")
+    if "://" in target_path:                        # a game link: that is a .url file
+        try:
+            from desktop_widgets.config import URL_APPS
+            icon = (URL_APPS.get(target_path) or {}).get("icon_path")
+            with open(os.path.join(desktop, safe_name + ".url"), "w", encoding="utf-8") as f:
+                f.write(f"[InternetShortcut]\nURL={target_path}\n" + (f"IconIndex=0\nIconFile={icon}\n" if icon else ""))
+            return True
+        except OSError:
+            return False
 
     # Try win32com first (cleanest)
     try:

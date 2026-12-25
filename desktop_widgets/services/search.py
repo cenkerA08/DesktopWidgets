@@ -6,9 +6,11 @@ kind is one of: app (in a folder), file (in a Files widget), installed
 """
 from __future__ import annotations
 
+import difflib
 import os
 import re
 import time
+import unicodedata
 
 MAX_RESULTS = 8
 _KIND_BONUS = {"app": 8, "command": 4, "file": 3, "installed": 0}
@@ -29,7 +31,7 @@ def collect(data: dict, installed: list | None = None) -> list[dict]:
     """Everything the launcher can open, folders first, without duplicates."""
     items, seen = [], set()
     def key(path, name):
-        return os.path.normcase(path or ""), (name or "").casefold()
+        return os.path.normcase(path or ""), simple(name or "")
     stack_of = {gid: st for st in data.get("stacks", []) for gid in st.get("groups", [])}
     for g in data.get("groups", []):
         st = stack_of.get(g["id"])
@@ -53,7 +55,10 @@ def collect(data: dict, installed: list | None = None) -> list[dict]:
         if p in seen or n in seen:
             continue
         seen.update((p, n))
-        items.append({"kind": "installed", "name": entry.get("name", ""), "sub": "Installed app",
+        kind, source = entry.get("kind"), entry.get("source")
+        items.append({"kind": "installed", "name": entry.get("name", ""),
+                      "sub": (f"Game · {source}" if source else "Game") if kind == "game" else
+                      "Windows tool" if kind == "tool" else "Installed app",
                       "path": entry["path"], "app": entry})
     for name, sub, command in (("Settings", "Open Settings", "settings"),
                                ("Add a widget", "Apps, media, Steam, system, notes and files", "add_widget"),
@@ -62,13 +67,25 @@ def collect(data: dict, installed: list | None = None) -> list[dict]:
     return items
 
 
+# What people type for a few names that don't contain it.
+NICKNAMES = {"r6": "rainbow six", "rb6": "rainbow six", "vscode": "visual studio code", "vs code": "visual studio code",
+             "csgo": "counter-strike", "tft": "teamfight tactics",
+             "wow": "world of warcraft"}
+
+
+def simple(text: str) -> str:
+    """Small letters, without accents and signs: Assassin's → assassins, Pokémon™ → pokemon."""
+    text = unicodedata.normalize("NFKD", re.sub(r"[™®©]", "", text)).casefold()
+    return "".join(c for c in text if not unicodedata.combining(c) and c not in "'’`").strip()
+
+
 def _words(text: str) -> list[str]:
     return [w for w in re.split(r"[\s\-_.:/()&+]+", text.casefold()) if w]
 
 
 def match_score(name: str, query: str) -> int | None:
     """How well `query` matches `name`; None when it does not match at all."""
-    n, q = name.casefold(), query.casefold().strip()
+    n, q = simple(name), simple(query)
     if not q:
         return 0
     if n == q:
@@ -78,15 +95,52 @@ def match_score(name: str, query: str) -> int | None:
     words = _words(name)
     if any(w.startswith(q) for w in words):
         return 65
+    asked = _words(q)
+    if len(asked) > 1 and all(any(w.startswith(a) for w in words) for a in asked):
+        return 60                                   # "call duty" → Call of Duty
     initials = "".join(w[0] for w in words)
+    if len(q) >= 3 and initials == q:
+        return 70                                   # "cod" → Call of Duty, before Visual Studio Code
     if len(q) >= 2 and initials.startswith(q):
         return 55                                   # "rdr" → Red Dead Redemption
     if q in n:
         return 40
     it = iter(n.replace(" ", ""))
-    if len(q) >= 3 and all(c in it for c in q.replace(" ", "")):
+    if len(q) >= 3 and any(w[0] == q[0] for w in words) and all(c in it for c in q.replace(" ", "")):
         return 15                                   # letters in order: "frza" → Forza
     return None
+
+
+def _typo_score(name: str, query: str) -> int | None:
+    """"minecarft" → Minecraft: only looked at when nothing really matches."""
+    q = simple(query)
+    if len(q) < 4:
+        return None
+    n = simple(name)
+    best = max(difflib.SequenceMatcher(None, q, part).ratio() for part in [n, *_words(n)])
+    return round(best * 14) if best >= 0.72 else None
+
+
+def find(entries: list[dict], query: str) -> list[dict]:
+    """The apps and games (services/catalog.py) that match, best first. A
+    launcher's name finds its games, and Windows' own tools come last."""
+    if not simple(query):
+        return [e for e in entries if e.get("kind") != "tool"]
+    other = NICKNAMES.get(simple(query))
+    ranked = []
+    for order, e in enumerate(entries):
+        scores = [match_score(e["name"], query), match_score(e["name"], other) if other else None,
+                  45 if e.get("source") and len(simple(query)) > 1 and simple(e["source"]).startswith(simple(query))
+                  else None]
+        best = max((s for s in scores if s is not None), default=None)
+        if best is not None:
+            ranked.append((best - (30 if e.get("kind") == "tool" and best < 100 else 0), best, order, e))
+    if any(r[1] >= 40 for r in ranked):             # loose matches only when nothing else does
+        ranked = [r for r in ranked if r[1] >= 40]
+    elif not ranked:
+        typos = [(_typo_score(e["name"], query), order, e) for order, e in enumerate(entries)]
+        ranked = [(s, s, order, e) for s, order, e in typos if s is not None]
+    return [e for *_x, e in sorted(ranked, key=lambda r: (-r[0], r[2]))]
 
 
 def search(items: list[dict], query: str, usage: dict | None = None) -> list[dict]:

@@ -223,10 +223,11 @@ class NewUiTests(unittest.TestCase):
                    return_value=(100, 200, 1100, 1000)):
             pool.return_value.submit.return_value = future
             picker = AppPicker(self.mgr, Mock())
+            picker.entries = []
         self.root.update_idletasks()
-        self.assertEqual(picker.win.geometry(), '680x660+260+270')
+        self.assertEqual(picker.win.geometry(), '940x660+130+270')
         picker.poll()
-        self.assertIn('No installed apps found', picker.status.cget('text'))
+        self.assertIn('No installed apps found', picker.message)
         picker.win.destroy()
 
     def test_bar_sits_above_hidden_taskbar(self):
