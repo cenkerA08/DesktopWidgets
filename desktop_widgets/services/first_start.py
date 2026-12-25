@@ -1,16 +1,17 @@
-"""first_start.py — A ready-made desktop for someone new: which widgets, with
-which of their own programs and games, and where. Only plans; the welcome
-screen shows it and the manager makes it."""
+"""first_start.py — A ready-made desktop, for someone new or as a fresh look for
+the widgets someone has: which widgets, with which of their own programs and
+games, and where. Only plans; the welcome screen shows it and the manager makes it."""
 from __future__ import annotations
 
 import os
 
-from desktop_widgets.services.arrange import GAP, MARGIN
+from desktop_widgets.services import catalog
+from desktop_widgets.services.arrange import GAP, MARGIN, nearest_free
 from desktop_widgets.services.catalog import plain
 
 DOCK_APPS, GAMES = 8, 10
-BAR = 44 + GAP                          # the small bar in the bottom right corner
-WIDTH = 360
+HALF = 174                              # a narrow widget; two make a column
+LEFT = ("notes", "system", "media")
 
 _BROWSERS = ("Google Chrome", "Firefox", "Mozilla Firefox", "Brave", "Opera GX", "Opera", "Vivaldi", "Zen", "Arc",
              "Microsoft Edge")
@@ -51,30 +52,88 @@ def left_side_free() -> bool:
     return count <= 4
 
 
-def layout(sizes: dict, width: float, height: float, left_free: bool = True) -> dict:
+def has_games(groups: list[dict], found: list[dict]) -> bool:
+    """Whether there is a widget with games already."""
+    known = {catalog.identity(e) for e in found}
+    return any(sum(catalog.identity(a) in known for a in g["apps"]) >= 3 or
+               ("game" in g["name"].casefold() and g["apps"]) for g in groups)
+
+
+def _hit(x, y, w, h, boxes):
+    """The first box this spot is on, or too close to."""
+    return next((b for b in boxes if x < b[0] + b[2] + GAP and b[0] < x + w + GAP and
+                 y < b[1] + b[3] + GAP and b[1] < y + h + GAP), None)
+
+
+def layout(sizes: dict, width: float, height: float, left_free: bool = True, solid=None) -> dict:
     """{part: (x, y)} on a screen of this size, in design units. sizes: {part:
-    (width, height)}. Games and the time go on the right, the rest at the
-    bottom left, or next to the right column when icons are there."""
-    spots, x, y = {}, width - MARGIN - WIDTH, MARGIN
-    right = [p for p in ("today", "games", "steam") if p in sizes]
-    left = [p for p in ("notes", "system", "media") if p in sizes]
-    if left_free:
-        bottom = height - MARGIN
-        for part in reversed(left):
-            if bottom - sizes[part][1] < MARGIN:
-                right.append(part)                                  # no room left there
-                continue
-            bottom -= sizes[part][1]
-            spots[part] = MARGIN, bottom
-            bottom -= GAP
-    else:
-        right += reversed(left)
-    foot = MARGIN + BAR
-    for part in right:
-        if y > MARGIN and y + sizes[part][1] > height - foot:       # the next column
-            x, y, foot = x - WIDTH - GAP, MARGIN, MARGIN + 74 + GAP
+    (width, height)}, in the order they get a place. Notes, music and this PC go
+    at the bottom left when no icons are there, the rest in columns from the
+    right. solid: what stands still, (x, y, w, h); the corner bar if not given."""
+    spots = {}
+    placed = list([(width - MARGIN - 148, height - MARGIN - 44, 148, 44)] if solid is None else solid)
+
+    def put(part, x, y):
         spots[part] = x, y
-        y += sizes[part][1] + GAP
+        placed.append((x, y, *sizes[part]))
+
     if "dock" in sizes:
-        spots["dock"] = (width - sizes["dock"][0]) / 2, height - MARGIN - sizes["dock"][1]
+        w, h = sizes["dock"]
+        put("dock", (width - w) / 2, height - MARGIN - h)
+    rest = [p for p in sizes if p != "dock" and p not in LEFT]
+    left, y = [p for p in reversed(LEFT) if p in sizes], height - MARGIN
+    for part in left:
+        w, h = sizes[part]
+        y -= h
+        while left_free and (box := _hit(MARGIN, y, w, h, placed[:])) and y >= MARGIN:
+            y = box[1] - GAP - h
+        if left_free and y >= MARGIN:
+            put(part, MARGIN, y)
+            y -= GAP
+        else:
+            rest.append(part)
+            y += h
+
+    rows, half = [], None                                           # narrow ones go side by side
+    for part in rest:
+        if sizes[part][0] > HALF:
+            rows.append([part])
+        elif half is None:
+            half = [part]
+            rows.append(half)
+        else:
+            half.append(part)
+            half = None
+    if half:                                                        # one left over: below the rest
+        rows.remove(half)
+        rows.append(half)
+    columns = [[width - MARGIN, 0]]                                 # right edge, width
+    for row in rows:
+        w = sum(sizes[p][0] for p in row) + GAP * (len(row) - 1)
+        h = max(sizes[p][1] for p in row)
+        for column in columns:
+            x, y = column[0] - w, MARGIN
+            if x < MARGIN:
+                break
+            while box := _hit(x, y, w, h, placed):
+                y = box[1] + box[3] + GAP
+            if y + h <= height - MARGIN:
+                column[1] = max(column[1], w)
+                for part in row:
+                    put(part, x, y)
+                    x += sizes[part][0] + GAP
+                break
+            if column is columns[-1]:
+                columns.append([column[0] - max(column[1], 360) - GAP, 0])
+    for part in rest:                                               # full columns: any hole will do
+        if part not in spots:
+            w, h = sizes[part]
+            boxes = [{"x": b[0], "y": b[1], "w": b[2], "h": b[3]} for b in placed]
+            put(part, *nearest_free({"x": MARGIN, "y": MARGIN, "w": w, "h": h}, boxes, (0, 0, width, height)))
     return spots
+
+
+def crowded(sizes: dict, spots: dict) -> bool:
+    """Whether there is more than fits on the screen."""
+    return any(_hit(*spots[p], *(v - GAP - 2 for v in sizes[p]), [(*spots[o], *(v - 2 for v in sizes[o]))])
+               for p in spots for o in spots if p < o)

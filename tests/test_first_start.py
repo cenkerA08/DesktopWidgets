@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("DESKTOPWIDGETS_REDUCED_MOTION", "1")
 from desktop_widgets import config
 from desktop_widgets import theme as th
+from desktop_widgets.manager import Manager
 from desktop_widgets.services import first_start, weather
 from desktop_widgets.ui import welcome_screen
 from desktop_widgets.ui.city_picker import CityPicker
@@ -81,6 +82,62 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(first_start.dock_apps([]), [])
 
 
+class OldDesktopTests(unittest.TestCase):
+    """The way back from a fresh desktop, without windows."""
+
+    def group(self, gid, apps=1, layout="icons", x=0):
+        return {"id": gid, "name": f"G{gid}", "apps": [entry(f"{gid}-{i}") for i in range(apps)], "x": x, "y": 0,
+                "units": 2, "layout": layout}
+
+    def test_everything_comes_back_and_nothing_added_since_is_lost(self):
+        mgr = Manager.__new__(Manager)
+        mgr.data = config._default()
+        mgr.data.update(groups=[self.group(1, 3, "dock"), self.group(2, 2, x=50), self.group(3), self.group(4)], next_id=6,
+                        stacks=[{"id": 5, "name": "Tabs", "groups": [3, 4], "x": 9, "y": 9, "units": 2}])
+        mgr.data["notes"].update(enabled=True, text="old", x=7)
+        mgr.data["arrange_undo"] = {"apps1": [0, 0]}
+        for name in ("all_widgets", "close_editor", "_create_all"):
+            setattr(mgr, name, Mock(return_value=[]))
+        mgr._remember_desktop()
+        self.assertNotIn("arrange_undo", mgr.data)
+        # The fresh desktop: tabs and dock gone, one widget moved, a new dock made
+        kept = mgr.data["groups"][1]
+        kept.update(x=900)
+        mgr.data.update(groups=[kept, self.group(6, 1, "dock")], stacks=[], next_id=7)
+        mgr.data["desktop_before"]["made"] = [6]
+        mgr.data["notes"].update(enabled=False, x=600)
+        mgr.data["today"].update(enabled=True)
+        # And then used for a while
+        kept["apps"].append(entry("added"))
+        mgr.data["notes"]["text"] = "new words"
+        mgr.data["groups"].append(self.group(7, 2, "dock"))
+        with patch.object(config, "save"):
+            mgr.desktop_back()
+        groups = {g["id"]: g for g in mgr.data["groups"]}
+        self.assertEqual(sorted(groups), [1, 2, 3, 4, 7])
+        self.assertEqual((groups[2]["x"], groups[2]["apps"][-1]["name"]), (50, "added"))
+        self.assertEqual([g["id"] for g in groups.values() if g["layout"] == "dock"], [1])
+        self.assertEqual(mgr.data["stacks"][0]["groups"], [3, 4])
+        self.assertEqual((mgr.data["notes"]["enabled"], mgr.data["notes"]["x"], mgr.data["notes"]["text"]), (True, 7, "new words"))
+        self.assertFalse(mgr.data["today"]["enabled"])
+        self.assertNotIn("desktop_before", mgr.data)
+        mgr._create_all.assert_called_once()
+
+    def test_many_widgets_find_a_place_and_too_many_are_noticed(self):
+        sizes = {"today": (360, 124), "media": (360, 258), "notes": (174, 210)}
+        sizes.update({f"apps{i}": (174 if i % 2 else 360, 210) for i in range(6)})
+        spots = first_start.layout(sizes, 1920, 1032, True, [(546, 934, 828, 74), (24, 24, 148, 44)])
+        self.assertEqual(set(spots), set(sizes))
+        self.assertFalse(first_start.crowded(sizes, spots))
+        sizes.update({f"more{i}": (360, 400) for i in range(12)})
+        self.assertTrue(first_start.crowded(sizes, first_start.layout(sizes, 1920, 1032)))
+
+    def test_games_are_not_offered_twice(self):
+        found = [entry(n, "game") for n in "abcd"]
+        self.assertTrue(first_start.has_games([{"name": "Fun", "apps": found[:3]}], found))
+        self.assertFalse(first_start.has_games([{"name": "Work", "apps": [entry("x")]}, {"name": "Games", "apps": []}], found))
+
+
 class WindowTests(unittest.TestCase):
     def setUp(self):
         weather._state.update(place=None, data=None, at=0.0, next=0.0, busy=False)
@@ -88,7 +145,8 @@ class WindowTests(unittest.TestCase):
         self.root.withdraw()
         self.data = config._default()
         self.mgr = SimpleNamespace(root=self.root, data=self.data, close_editor=Mock(), furnish=Mock(), practice=None,
-                                   all_rects=lambda **kw: [], _editor=None)
+                                   all_rects=lambda **kw: [], _editor=None, dock=None, all_widgets=lambda: [],
+                                   standing=lambda area: [], _key=Manager._key)
         self.mgr.did = lambda what: self.mgr.practice and self.mgr.practice.did(what)
         saver = patch.object(config, "save")
         saver.start()
@@ -154,6 +212,29 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(self.data["notes"]["text"].endswith("☐ Train"))
         note.destroy()
 
+    def test_who_has_widgets_can_choose_again(self):
+        self.data["notes"] = {"x": 40, "y": 40, "text": "Hello\n\n☐ Bread", "units": 1}
+        note = NotesWidget(self.mgr)
+        self.mgr.all_widgets, self.mgr.notes_win = lambda: [note], note
+        entries = [entry("Google Chrome"), entry("Doom", "game")]
+        with patch.object(welcome_screen, "_look", return_value=(entries, False, True)):
+            screen = welcome_screen.WelcomeScreen(self.mgr, Mock())
+            self.pump(lambda: screen.ready and len(screen._cut) == 6)
+            self.assertFalse(screen.fresh)
+            self.assertEqual(screen._describe("notes")[1][:3], "For")
+            self.assertEqual(screen._describe("today")[1][:4], "New:")
+            screen._switch("notes", False)
+            screen.finish(True)
+            parts, *_rest, own = self.mgr.furnish.call_args.args
+            self.assertNotIn("notes", parts)
+            self.assertEqual(own, {"notes": note})
+            self.assertIsNone(self.mgr.practice)
+            self.mgr.furnish.reset_mock()
+            again = welcome_screen.WelcomeScreen(self.mgr, Mock())
+            again.finish(False)                                     # keep it as it is
+            self.assertFalse(self.mgr.furnish.called)
+        note.destroy()
+
     def test_the_first_start_offers_makes_and_lets_you_try(self):
         entries = [entry("Google Chrome", open=True), entry("Doom", "game", last_played=3), entry("Spotify")]
         with patch.object(welcome_screen, "_look", return_value=(entries, False, True)):
@@ -166,7 +247,7 @@ class WindowTests(unittest.TestCase):
         screen._switch("media", False)
         screen.finish(True)
         parts, dock, games, _left = self.mgr.furnish.call_args.args
-        self.assertEqual(parts, ["today", "dock", "games", "system"])
+        self.assertEqual(parts, ["dock", "today", "games", "system"])
         self.assertEqual([a["name"] for a in dock + games], ["Google Chrome", "Spotify", "Doom"])
         done.assert_called_once()
         card = self.mgr.practice

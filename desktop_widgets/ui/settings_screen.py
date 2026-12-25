@@ -25,7 +25,7 @@ from desktop_widgets.version import VERSION
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
-W, H, SIDE = 840, 610, 28
+W, H, SIDE = 840, 664, 28
 TOP = 76                        # upper edge of the picture
 PIC_W, PIC_H = 480, 270
 COL_X = SIDE + PIC_W + 28       # the choices next to it
@@ -114,8 +114,9 @@ class SettingsScreen:
 
         # Everything else
         card = t.btn
-        rounded_rect(cv, SIDE, CARD_Y, W - SIDE, CARD_Y + 3 * ROW_H, R_PANEL, fill=card, outline=t.border)
-        rows = (("Quick launcher", self._launcher_text(), self._launcher_picker),
+        rounded_rect(cv, SIDE, CARD_Y, W - SIDE, CARD_Y + 4 * ROW_H, R_PANEL, fill=card, outline=t.border)
+        rows = (("Ready-made desktop", "Choose your widgets again and get them in a neat layout", self._ready_made_button),
+                ("Quick launcher", self._launcher_text(), self._launcher_picker),
                 ("Start with Windows", self._autostart_text(), self._autostart_switch),
                 ("Your data", "Widgets and settings are saved on this PC", self._data_button))
         for i, (title, detail, control) in enumerate(rows):
@@ -259,6 +260,15 @@ class SettingsScreen:
             self.mgr.popup([(label, "check" if label == current else None, lambda l=label: choose(l))
                             for label in [*SHORTCUTS, "Off"]])
         return RoundedButton(parent, current, pop, self._card_theme(), icon="chevron_down", height=32, padx=12)
+
+    def _ready_made_button(self, parent):
+        t = self._card_theme()
+        RoundedButton(parent, "Choose", lambda: self._leave(self.mgr.open_ready_made), t, height=32,
+                      padx=12).pack(side="right")
+        if self.mgr.data.get("desktop_before"):
+            RoundedButton(parent, "Put the old one back", lambda: self._leave(self.mgr.desktop_back), t, height=32,
+                          padx=12).pack(side="right", padx=(0, 8))
+        self.cv.create_window(W - SIDE - 16, CARD_Y + ROW_H // 2, window=parent, anchor="e")
 
     def _data_button(self, parent):
         return RoundedButton(parent, "Open folder", lambda: os.startfile(config.DATA_DIR), self._card_theme(),

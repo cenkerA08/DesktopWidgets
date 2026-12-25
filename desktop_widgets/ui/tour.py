@@ -39,6 +39,10 @@ class Page:
 
 TOURS = {
     "1.1.7": [
+        Page("A fresh desktop", "Choose your widgets again and get them in a neat layout. You can always go back.",
+             "desktop", 1.0,
+             (("switches", "Turn on what you want"), ("neat", "Everything gets its place"),
+              ("back", "Not better? Put it back")), ("Choose my widgets", "ready")),
         Page("Today", "The time, the date and the weather in one widget. The weather shows after you type your city.",
              "today/days", 1.05,
              (("bar:add", "Click + in the corner bar"), ("nav:today", "Choose Today"),
@@ -237,6 +241,76 @@ def _move(s, data):
     for i, app in enumerate(previews.sample_apps(data)[:4]):
         s.app(app, x + 30 + i % 2 * 44, y + 23 + i // 2 * 33, 23)
     s.cursor(x + 84, y + 54)
+
+
+def _mini(s, x, y, w, h):
+    """A small screen with a neat desktop on it."""
+    t = s.t
+    s.card(x, y, w, h, 9, th.mix(t.btn, "#3a6ea5", 0.35))
+    face, line, u = t.bg, th.mix(t.bg, t.txt, 0.35), w / 190
+    wide = 50 * u
+    right, left = x + w - 7 * u - wide, x + 7 * u
+    s.rect(right, y + 7 * u, wide, 16 * u, 4 * u, face)
+    s.rect(right + 5 * u, y + 11 * u, 18 * u, 7 * u, 2 * u, line)
+    s.rect(right, y + 26 * u, wide, 27 * u, 4 * u, face)
+    for i in range(8):
+        s.rect(right + (6 + i % 4 * 10.5) * u, y + (31 + i // 4 * 10) * u, 7 * u, 7 * u, 2 * u,
+               ("#4cc2ff", "#ff8a65", "#4ade80", "#a78bfa")[(i + i // 4) % 4])
+    foot = y + h - 7 * u
+    s.rect(left, foot - 30 * u, wide, 30 * u, 4 * u, face)
+    s.rect(left + 5 * u, foot - 25 * u, 15 * u, 15 * u, 3 * u, "#d9775f")
+    s.rect(left + 24 * u, foot - 21 * u, 19 * u, 3 * u, u, line)
+    s.rect(left + 5 * u, foot - 6 * u, 38 * u, 2 * u, u, line)
+    s.rect(x + w / 2 - 26 * u, foot - 12 * u, 52 * u, 12 * u, 4 * u, face)
+    for i in range(5):
+        s.rect(x + w / 2 + (-22 + i * 9.4) * u, foot - 9.4 * u, 7 * u, 7 * u, 2 * u,
+               ("#f2c14e", "#4cc2ff", "#4ade80", "#ff8a65", "#a78bfa")[i])
+
+
+def _switch(s, x, y, on):
+    s.rect(x, y - 8, 30, 16, 8, s.t.accent if on else th.mix(s.t.bg, s.t.txt, 0.3))
+    s.rect(x + (17 if on else 3), y - 5, 10, 10, 5, th.on_color(s.t.accent) if on else s.t.bg)
+
+
+def _switches(s, _data):
+    """The list with a switch for every widget."""
+    x, w = 34, s.w - 68
+    s.card(x, 12, w, s.h + 20, 12)
+    for i, (name, on) in enumerate((("Today", True), ("Dock", True), ("Steam", False), ("Notes", True))):
+        s.text(x + 16, 34 + i * 27, name, 12, semi=True)
+        _switch(s, x + w - 46, 34 + i * 27, on)
+    s.cursor(x + w - 26, 40)
+
+
+def _neat(s, _data):
+    _mini(s, (s.w - 184) / 2, 9, 184, 108)
+
+
+def _back(s, _data):
+    """The card that asks whether to keep the new desktop."""
+    t, x, w = s.t, 24, s.w - 48
+    s.card(x, 26, w, 78, 12)
+    s.text(x + 14, 46, "Do you like it?", 12.5, semi=True)
+    half = (w - 36) / 2
+    s.rect(x + 14, 64, half, 28, 8, t.border)
+    s.rect(x + 15, 65, half - 2, 26, 7, t.btn)
+    s.text(x + 14 + half / 2, 78, "Put it back", 11.5, anchor="mm")
+    s.rect(x + 22 + half, 64, half, 28, 8, t.accent)
+    s.text(x + 22 + half * 1.5, 78, "Keep it", 11.5, th.on_color(t.accent), True, "mm")
+    s.cursor(x + half - 4, 82)
+
+
+def _desktop(s, _data):
+    """The ready-made desktop next to its switches."""
+    w = 420
+    x, y, h = (s.w - w - 200) / 2, 26, s.h - 52
+    _mini(s, x, y, w, h)
+    s.card(x + w + 16, y, 184, h, 14)
+    names = ("Today", "Dock", "Games", "Steam", "Music", "Notes")
+    for i, name in enumerate(names):
+        cy = y + (i + 0.5) * h / len(names)
+        s.text(x + w + 34, cy, name, 13, semi=True)
+        _switch(s, x + w + 152, cy, name != "Steam")
 
 
 def _city(s, _data):
@@ -438,7 +512,8 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"move": _move, "city": _city, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types, "size": _size,
+_SCENES = {"move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
+           "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}
 
 
@@ -603,6 +678,8 @@ class Tour:
         self.close()
         if what == "settings":
             self.mgr.open_settings()
+        elif what == "ready":
+            self.mgr.open_ready_made()
         else:
             self.mgr.show_add_picker(*what.split("/"))
 

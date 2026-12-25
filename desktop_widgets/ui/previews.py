@@ -109,6 +109,44 @@ def draw(kind: str, look: str, data: dict, t, w: int, h: int) -> Image.Image:
     return stage.im.convert("RGB").resize((w * K, h * K), Image.Resampling.LANCZOS)
 
 
+def fill(s, x, y, width, height, look, group, apps, tabs) -> None:
+    """Draw an apps widget with its apps at this spot."""
+    t = s.t
+    from desktop_widgets.widgets.base_widget import BaseWidget
+    cols, top = BaseWidget.grid_cols_at(width), 50 if look == "tabs" else 44
+    if look == "tiles":
+        cols = app_cards.cols_for(group.get("units", 2))
+        pitch = app_cards.pitch(width, cols)
+        slots = app_cards.bento(max(1, len(apps)), cols, hug=False)[2]
+    s.glass(x, y, width, height, 20)
+    if not apps:
+        s.text(x + width / 2, y + height / 2, "Pick your apps", 13, t.txt2, anchor="mm")
+    elif look == "dock":
+        for i, app in enumerate(apps):
+            s.app(app, x + 12 + 58 * (i + 0.5), y + 37, 46)
+    elif look == "tiles":
+        for app, slot in zip(apps, slots):
+            bx, by, bw, bh = app_cards.slot_box(slot, x + th.PAD, y + th.PAD, pitch)
+            s.paste(app_cards.Card(app, t, bw, bh, slot.kind, False, K).frame(), bx, by)
+            if slot.kind == "big":
+                s.text(bx + 14, by + bh - 24, app["name"], 17, semi=True, room=bw - 28)
+            elif slot.kind == "wide":
+                s.text(bx + 70, by + bh / 2, app["name"], 13, semi=True, room=bw - 78)
+    else:
+        at = x + 12
+        for name in tabs if look == "tabs" else ():
+            size = s.text(0, -40, name, 13, semi=True) + 22
+            if at + size > x + width - 8:
+                break
+            if name == group["name"]:
+                s.rect(at, y + 12, size, 28, 14, t.txt)
+            s.text(at + 11, y + 26, name, 13, t.bg if name == group["name"] else t.txt2, True)
+            at += size + 2
+        if look != "tabs":
+            s.text(x + 16, y + 23, group["name"], 13, semi=True, room=width - 32)
+        s.icons(x, y + top, width, apps, cols)
+
+
 def widget(look: str, group: dict, apps: list, tabs, t, w: int, h: int) -> Image.Image:
     """An apps widget as it will look with these apps, on your own wallpaper, at
     K times w x h. Of a widget too large for the picture you see the end, where
@@ -144,33 +182,7 @@ def widget(look: str, group: dict, apps: list, tabs, t, w: int, h: int) -> Image
         back = back.crop((side, 0, side + w * K, tall))
     s = Stage(w / scale, h / scale, t, back)
     x, y = (s.w - width) / 2, (s.h - height) / 2
-    s.glass(x, y, width, height, 20)
-    if not apps:
-        s.text(x + width / 2, y + height / 2, "Pick your apps", 13, t.txt2, anchor="mm")
-    elif look == "dock":
-        for i, app in enumerate(apps):
-            s.app(app, x + 12 + 58 * (i + 0.5), y + 37, 46)
-    elif look == "tiles":
-        for app, slot in zip(apps, slots):
-            bx, by, bw, bh = app_cards.slot_box(slot, x + th.PAD, y + th.PAD, pitch)
-            s.paste(app_cards.Card(app, t, bw, bh, slot.kind, False, K).frame(), bx, by)
-            if slot.kind == "big":
-                s.text(bx + 14, by + bh - 24, app["name"], 17, semi=True, room=bw - 28)
-            elif slot.kind == "wide":
-                s.text(bx + 70, by + bh / 2, app["name"], 13, semi=True, room=bw - 78)
-    else:
-        at = x + 12
-        for name in tabs if look == "tabs" else ():
-            size = s.text(0, -40, name, 13, semi=True) + 22
-            if at + size > x + width - 8:
-                break
-            if name == group["name"]:
-                s.rect(at, y + 12, size, 28, 14, t.txt)
-            s.text(at + 11, y + 26, name, 13, t.bg if name == group["name"] else t.txt2, True)
-            at += size + 2
-        if look != "tabs":
-            s.text(x + 16, y + 23, group["name"], 13, semi=True, room=width - 32)
-        s.icons(x, y + top, width, apps, cols)
+    fill(s, x, y, width, height, look, group, apps, tabs)
     return s.im.convert("RGB").resize((w * K, h * K), Image.Resampling.LANCZOS)
 
 
@@ -339,7 +351,7 @@ def _note(width, height, lines):
         s.text(x + 16, y + 23, "Notes", 13, semi=True)
         for i, line in enumerate(lines):
             middle, left = y + 54 + i * 21, x + 16
-            if line[:1] in "☐☑":                       # something to tick off
+            if line.startswith(("☐ ", "☑ ")):                       # something to tick off
                 done, line = line[0] == "☑", line[2:]
                 s.rect(left, middle - 6.5, 13, 13, 4, s.t.accent if done else s.t.txt2)
                 if done:

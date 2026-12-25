@@ -86,24 +86,7 @@ class Manager:
         th.init_fonts(self.root)
         self._read_wallpaper()
 
-        stacked = self.stacked_ids()                # groups in tabs are shown by their tabs widget
-        for g in self.data["groups"]:
-            if g["id"] not in stacked:
-                self._create_group(g)
-        for st in self.data.get("stacks", []):
-            self._create_stack(st)
-        for blk in self.data.get("docs_widgets", []):
-            try:
-                self.docs_wins[blk["id"]] = DocsWidget(self, blk)
-            except Exception as exc:
-                print(f"[manager] files error: {exc}")
-        for key in SINGLES:
-            if self.data.get(key, {}).get("enabled"):
-                try:
-                    self._create_single(key)
-                except Exception as exc:
-                    print(f"[manager] {key} error: {exc}")
-
+        self._create_all()
         self.tray_bar = TrayBar(self)
         self.root.update_idletasks()            # windows exist now, still invisible
         self._tidy_after_update()
@@ -254,6 +237,26 @@ class Manager:
 
     # ── Widgets ────────────────────────────────────────────
 
+    def _create_all(self) -> None:
+        """A window for every widget in the settings."""
+        stacked = self.stacked_ids()                # groups in tabs are shown by their tabs widget
+        for g in self.data["groups"]:
+            if g["id"] not in stacked:
+                self._create_group(g)
+        for st in self.data.get("stacks", []):
+            self._create_stack(st)
+        for blk in self.data.get("docs_widgets", []):
+            try:
+                self.docs_wins[blk["id"]] = DocsWidget(self, blk)
+            except Exception as exc:
+                print(f"[manager] files error: {exc}")
+        for key in SINGLES:
+            if self.data.get(key, {}).get("enabled"):
+                try:
+                    self._create_single(key)
+                except Exception as exc:
+                    print(f"[manager] {key} error: {exc}")
+
     def _create_group(self, g: dict) -> GroupWidget:
         gw = (DockWidget if g.get("layout") == "dock" else GroupWidget)(self, g)
         self.wins[g["id"]] = gw
@@ -321,34 +324,103 @@ class Manager:
             self.add_app(widget.group["id"])        # straight on to choosing the apps
         return widget
 
-    def furnish(self, parts: list, dock_apps: list, games: list, left_free: bool) -> None:
-        """The ready-made desktop of the first start (services/first_start.py)."""
+    def furnish(self, parts: list, dock_apps: list, games: list, left_free: bool, own: dict | None = None) -> None:
+        """Make the desktop chosen in the welcome screen. own: {part: widget},
+        the widgets that were there; those not in parts leave the desktop."""
         from desktop_widgets.services import first_start
         area = area_for(self.root, 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
-        made = {}
+        own, made, first_id = own or {}, {}, self.data["next_id"]
+        if own:
+            self._remember_desktop()
+            for part, widget in own.items():
+                if part not in parts:
+                    self.remove_widget(widget, ask=False)
         for part in parts:
-            if part in ("dock", "games"):
+            if part in own:
+                made[part] = own[part]
+            elif part in ("dock", "games"):
                 group = self._new_group("Apps" if part == "dock" else "Games", "dock" if part == "dock" else "icons")
                 group.update(x=area[2] - 500, y=area[1] + 60)
                 self.add_app_entries(group["id"], dock_apps if part == "dock" else games)
                 made[part] = self._create_group(group)
-                continue
-            key = "statsplus" if part == "system" else part
-            blk = self.data.setdefault(key, {})
-            blk.update(enabled=True, x=area[2] - 500, y=area[1] + 60)
-            if part == "notes":
-                blk.update(units=1, h=NotesWidget.height_for(2))
-            made[part] = self._create_single(key)
-        k = self.widget_scale(area)
-        spots = first_start.layout({p: (w.W, w.H) for p, w in made.items()}, (area[2] - area[0]) / k,
-                                   (area[3] - area[1]) / k, left_free)
-        for part, widget in made.items():
-            x, y = spots[part]
+            else:
+                key = "statsplus" if part == "system" else part
+                blk = self.data.setdefault(key, {})
+                blk.update(enabled=True, x=area[2] - 500, y=area[1] + 60)
+                if part == "notes" and not blk.get("text"):
+                    blk.update(units=1, h=NotesWidget.height_for(2))
+                made[part] = self._create_single(key)
+        if own:
+            self.data["desktop_before"]["made"] = list(range(first_id, self.data["next_id"]))
+        k, solid = self.widget_scale(area), self.standing(area)
+        spots = first_start.layout({p: (w.W, w.H) for p, w in made.items() if w is not own.get("dock")},
+                                   (area[2] - area[0]) / k, (area[3] - area[1]) / k, left_free, solid)
+        for part, (x, y) in spots.items():
+            widget = made[part]
             blk = widget._home_block()
             blk["x"], blk["y"] = area[0] + round(x * k), area[1] + round(y * k)
-            widget.restore_home()
-            widget._save_geometry()
+            if part in own:
+                motion.glide(widget.win, blk["x"], blk["y"], ms=300)
+            else:
+                widget.restore_home()
+                widget._save_geometry()
         config.save(self.data)
+
+    def standing(self, area) -> list[tuple]:
+        """What does not move on this screen, the dock and the corner bar, in
+        design units from its corner."""
+        k = self.widget_scale(area)
+        boxes = [b for b in self._bar() + self._dock_box(area)
+                 if area[0] <= b["x"] < area[2] and area[1] <= b["y"] < area[3]]
+        return [((b["x"] - area[0]) / k, (b["y"] - area[1]) / k, b["w"] / k, b["h"] / k) for b in boxes]
+
+    # What a widget there is only one of gets back; what you wrote in it is never touched
+    _LOOKS = ("enabled", "x", "y", "layout", "units", "h")
+
+    def _remember_desktop(self) -> None:
+        import copy
+        self.data.pop("arrange_undo", None)
+        self.data["desktop_before"] = {
+            **{key: copy.deepcopy(self.data.get(key, [])) for key in ("groups", "stacks", "docs_widgets")},
+            "singles": {key: {k: v for k, v in self.data.get(key, {}).items() if k in self._LOOKS} for key in SINGLES}}
+
+    def desktop_back(self) -> None:
+        """Put back the desktop from before the ready-made one. Apps, files and
+        widgets added since then stay."""
+        before = self.data.pop("desktop_before", None)
+        if not before:
+            return
+        self.close_editor()
+        for widget in self.all_widgets():
+            self._forget(widget)
+        made = set(before.get("made", ()))
+        for key in ("groups", "docs_widgets"):
+            now = {b["id"]: b for b in self.data.get(key, [])}
+            places = ("x", "y", "units", "layout", "rows")
+            old = [dict(now.get(b["id"], b), **{k: b[k] for k in places if k in b}) for b in before[key]]
+            known = {b["id"] for b in old}
+            self.data[key] = old + [b for i, b in now.items() if i not in known and i not in made]
+        docks = [g for g in self.data["groups"] if g.get("layout") == "dock"]
+        for group in docks[1:]:                     # there is only one
+            group["layout"] = "icons"
+        ids, taken, stacks = {g["id"] for g in self.data["groups"]}, set(), []
+        known = {st["id"] for st in before["stacks"]}
+        for st in before["stacks"] + [s for s in self.data.get("stacks", []) if s["id"] not in known]:
+            st["groups"] = [gid for gid in st["groups"] if gid in ids and gid not in taken]
+            taken.update(st["groups"])
+            if st["groups"]:
+                stacks.append(st)
+        self.data["stacks"] = stacks
+        for key, saved in before["singles"].items():
+            self.data.setdefault(key, {}).update({"enabled": False, **saved})
+        self._create_all()
+        config.save(self.data)
+
+    def open_ready_made(self) -> None:
+        from desktop_widgets.ui.welcome_screen import WelcomeScreen
+        self.close_editor()
+        if self.root.grab_current() is None:
+            WelcomeScreen(self, on_done=lambda: None)
 
     def did(self, what: str) -> None:
         """Something the first-start card asks people to try was done."""
