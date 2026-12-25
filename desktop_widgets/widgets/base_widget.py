@@ -490,7 +490,9 @@ class BaseWidget:
         gap = px(MARGIN * self.k)
         sx, sy = magnetic_snap(x - left, y - top, *self.size_px, others, threshold=px(16 * self.k),
                                sw=right - left, sh=bottom - top, gap=gap)
-        return clamp(sx + left, sy + top, *self.size_px, area, margin=gap)
+        sx, sy = clamp(sx + left, sy + top, *self.size_px, area, margin=gap)
+        dock = getattr(self.mgr, "dock", None)
+        return self.mgr.beside_dock((sx, sy, *self.size_px), area) if dock else (sx, sy)
 
     def _monitor_rects(self, area):
         return [r for r in self.mgr.all_rects(exclude=self) if area_for(self.win, *r) == area]

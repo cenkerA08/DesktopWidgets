@@ -90,10 +90,14 @@ class AddWidgetScreen:
             item.set_selected(key == kind)
         _name, _icon, question, looks = KINDS[kind]
         self.now = current_look(self.mgr, kind)
+        dock = kind == "apps" and getattr(self.mgr, "dock", None) is not None
+        self.there = {"dock"} if dock else {self.now}       # can't be added again
         cv.delete("page")
         cv.create_text(NAV_W + 24, 34, text=question, anchor="w", fill=t.txt, font=TYPE["title"], tags="page")
         self.boxes, self._photos = {}, []
         for i, (look, name, detail) in enumerate(looks):
+            if dock and look == "dock":
+                detail = "You have it. Right-click it to add apps"
             x, y = NAV_W + 24 + i % 2 * (CARD_W + 16), 60 + i // 2 * (CARD_H + 14)
             self.boxes[look] = (x, y)
             cv.addtag_withtag("page", rounded_rect(cv, x, y, x + CARD_W, y + CARD_H, 14, fill=t.btn, outline=t.border))
@@ -101,7 +105,7 @@ class AddWidgetScreen:
             cv.create_text(x + 14, y + PIC_H + 25, text=name, anchor="w", fill=t.txt, font=TYPE["strong"], tags="page")
             cv.create_text(x + 14, y + PIC_H + 45, text=detail, anchor="w", fill=t.txt2, font=TYPE["caption"], tags="page")
         self.chosen = None
-        self._point(self.now or looks[0][0])
+        self._point(self.now or next(look for look, *_ in looks if look not in self.there))
         self._draw_next()
 
     def _draw_next(self) -> None:
@@ -139,13 +143,13 @@ class AddWidgetScreen:
     def _point(self, look) -> None:
         """Mark a card and show its button."""
         over = look is not None
-        self.cv.config(cursor="hand2" if over and look != self.now else "")
+        self.cv.config(cursor="hand2" if over and look not in self.there else "")
         if look is None or look == self.chosen:
             return
         self.chosen, t, cv = look, self.t, self.cv
         cv.delete("mark")
         for key, (x, y) in self.boxes.items():
-            if key != look and key != self.now:
+            if key != look and key not in self.there:
                 continue
             right, bottom = x + CARD_W - 12, y + CARD_H - 12
             tags = ("page", "mark")
@@ -153,7 +157,7 @@ class AddWidgetScreen:
                 ring = rounded_rect(cv, x, y, x + CARD_W, y + CARD_H, 14, outline=t.accent, width=2)
                 cv.addtag_withtag("page", ring)
                 cv.addtag_withtag("mark", ring)
-            if key == self.now:
+            if key in self.there:
                 cv.create_text(right - 2, bottom - 15, text=ICON["check"], anchor="e", fill=t.ok,
                                font=(th.ICON_FONT, -15), tags=tags)
                 continue
@@ -169,7 +173,7 @@ class AddWidgetScreen:
         self._point(looks[max(0, min(len(looks) - 1, looks.index(self.chosen) + step))])
 
     def add(self, look: str) -> None:
-        if look == self.now:
+        if look in self.there:
             return                                  # already on the desktop like this
         kind = self.kind
         self.close()

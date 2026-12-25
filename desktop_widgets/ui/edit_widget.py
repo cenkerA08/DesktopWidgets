@@ -210,10 +210,14 @@ class EditWidget(Panel):
             self.label(body, "Name")
             self.add(text_field(body, t, blk.get("name", ""), self.width, self._rename))
         if kind not in ("files", "notes") and not (tabs and len(tabs) > 1):
-            looks = KINDS[kind][3]
+            looks = [look for look in KINDS[kind][3] if kind != "apps" or look[0] != "dock"
+                     or self.mgr.dock in (None, widget)]         # there is only one dock
             now = "tabs" if tabs else blk.get("layout") or looks[0][0]
             self.label(body, "Type")
             self.add(segments(body, t, [(key, name) for key, name, _d in looks], now, self._set_look, self.width))
+        if kind == "apps" and widget is self.mgr.dock:
+            self.label(body, "Place")
+            self.add(segments(body, t, [(True, "Bottom"), (False, "Top")], widget.at_bottom, self._set_edge, self.width))
         if tabs:
             self._tabs(body, tabs)
         if widget.MIN_UNITS != widget.MAX_UNITS:
@@ -262,6 +266,10 @@ class EditWidget(Panel):
         self.widget = self.mgr.set_look(self.widget, look)
         self.build()
         self.win.lift()
+
+    def _set_edge(self, bottom: bool) -> None:
+        self.widget.move_to(bottom)
+        self.build()
 
     def _set_units(self, units: int) -> None:
         self.blk["units"] = units

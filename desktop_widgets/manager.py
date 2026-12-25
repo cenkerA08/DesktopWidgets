@@ -191,7 +191,7 @@ class Manager:
         """An update changed the widgets' sizes: line them up again, once. Not
         while a widget's screen is missing (common right after sign-in), or
         the squeezed positions would be kept."""
-        if not (self.data.get("tidy_once") or self.data.get("grow_once")):
+        if not any(self.data.get(key) is not None for key in ("tidy_once", "grow_once", "dock_once")):
             return
         areas = work_areas(self.root)
         homes = [w._home_block() for w in self.all_widgets()]
@@ -211,6 +211,10 @@ class Manager:
             elif tidy:
                 self.auto_arrange("refit")
                 self.data.pop("arrange_undo", None)
+            for gid in self.data.pop("dock_once", None) or []:      # the dock moved, or is icons now
+                if gid in self.wins:
+                    widget = self.wins[gid]
+                    self.make_room(widget, self._rest(widget))
             config.save(self.data)
 
     @staticmethod
@@ -261,6 +265,11 @@ class Manager:
                 [w for w in (self.statsplus_win, self.notes_win, self.media_win, self.steam_win) if w] +
                 list(self.docs_wins.values()))
 
+    @property
+    def dock(self) -> DockWidget | None:
+        """The dock; there is only one."""
+        return next((w for w in self.wins.values() if isinstance(w, DockWidget)), None)
+
     def all_rects(self, exclude=None) -> list[tuple[int, int, int, int]]:
         return [w.rect() for w in self.all_widgets() if w is not exclude]
 
@@ -271,6 +280,9 @@ class Manager:
     def add_widget(self, kind: str, look: str):
         """Put a new widget on the desktop, as picked in Add widget. A widget
         there is only one of just switches to the other look."""
+        if kind == "apps" and look == "dock" and self.dock:
+            self.add_app(self.dock.group["id"])     # there is one already: more apps for it
+            return self.dock
         if kind == "apps":
             widget = self._add_apps(look)
         elif kind == "files":
@@ -343,6 +355,12 @@ class Manager:
     def _place_free(self, widget) -> None:
         """A new widget starts on the first free spot of the screen in use."""
         area = area_for(self.root, self.root.winfo_pointerx(), self.root.winfo_pointery())
+        if widget is self.dock:                     # it has its own place: others move aside
+            widget._home_block().update(x=(area[0] + area[2]) // 2, y=area[3] - 1)
+            widget.restore_home()
+            widget._save_geometry()
+            self.make_room(widget, widget.rect())
+            return
         k = self.widget_scale(area)
         w, h = round(widget.W * k), round(widget.H * k)
         x, y = arrange.free_spot(w, h, self._boxes(area, widget) + self._bar(), area, k)
@@ -394,7 +412,7 @@ class Manager:
         widgets get a new window when they become a dock or tabs)."""
         blk = widget._home_block()
         tabbed = widget in self.stack_wins.values()
-        if ("tabs" if tabbed else blk.get("layout")) == look:
+        if ("tabs" if tabbed else blk.get("layout")) == look or (look == "dock" and self.dock):
             return widget
         if widget.KIND != "apps":
             blk["layout"] = look
@@ -428,6 +446,7 @@ class Manager:
             blk = new._home_block()
             blk["x"], blk["y"] = clamp(x, y, w, h, area_for(self.root, *old))
             new.restore_home()
+            new._save_geometry()
         self.make_room(new, new.rect())
         config.save(self.data)
         return new
@@ -469,8 +488,10 @@ class Manager:
         return [{"x": x, "y": y, "w": w, "h": h}]
 
     def _move(self, spots: dict) -> None:
-        """Slide widgets to {widget: (x, y)} and remember it."""
+        """Slide widgets to {widget: (x, y)} and remember it. The dock stays."""
         for widget, (x, y) in spots.items():
+            if widget is self.dock:
+                continue
             blk = widget._home_block()
             blk["x"], blk["y"] = x, y
             motion.glide(widget.win, x, y, ms=220)
@@ -481,8 +502,26 @@ class Manager:
         """`widget` now covers `rect`: whatever it lies on moves aside."""
         x, y, w, h = rect
         area = area_for(self.root, x, y, w, h)
-        self._move(arrange.make_room({"x": x, "y": y, "w": w, "h": h}, self._boxes(area, widget), area,
+        fixed = []
+        if self.dock and widget is not self.dock:   # never the dock: then the widget itself does
+            fixed = self._dock_box(area)
+            x, y = self.beside_dock(rect, area)
+            if (x, y) != tuple(rect[:2]):
+                self._move({widget: (x, y)})
+        boxes = [b for b in self._boxes(area, widget) if b["key"] is not self.dock]
+        self._move(arrange.make_room({"x": x, "y": y, "w": w, "h": h}, boxes, area, fixed,
                                      k=self.widget_scale(area)))
+
+    def _dock_box(self, area) -> list[dict]:
+        return [b for b in self._boxes(area) if b["key"] is self.dock] if self.dock else []
+
+    def beside_dock(self, rect, area) -> tuple[int, int]:
+        """The spot closest to `rect` that leaves the dock free."""
+        x, y, w, h = rect
+        dock, box = self._dock_box(area), {"x": x, "y": y, "w": w, "h": h}
+        if not any(arrange._overlap(box, d) for d in dock):
+            return x, y
+        return arrange.nearest_free(box, dock, area, k=self.widget_scale(area))
 
     def after_resize(self, widget, old) -> None:
         """A widget became taller or shorter: the ones touching it from below
@@ -496,7 +535,7 @@ class Manager:
         if delta:
             chain, edge = [], bottom
             for b in sorted(boxes, key=lambda b: b["y"]):
-                if b["x"] < x + w and b["x"] + b["w"] > x and edge <= b["y"] <= edge + gap + 4:
+                if b["key"] is not self.dock and b["x"] < x + w and b["x"] + b["w"] > x and edge <= b["y"] <= edge + gap + 4:
                     chain.append(b)
                     edge = max(edge, b["y"] + b["h"])
             moved = [dict(b, y=b["y"] + delta) for b in chain]
@@ -715,14 +754,21 @@ class Manager:
         return spots
 
     def _plan_on(self, area, style: str) -> dict:
-        k = self.widget_scale(area)
-        plan = arrange.plan_style(style, area, self._boxes(area), k)
+        k, dock, room = self.widget_scale(area), self._dock_box(area), area
+        if dock and style in ("dashboard", "bottom"):       # these use the middle: keep off the dock's strip
+            d, spare = dock[0], round((arrange.MARGIN - arrange.GAP) * k)
+            room = (area[0], area[1], area[2], d["y"] + spare) if self.dock.at_bottom else \
+                (area[0], d["y"] + d["h"] - spare, area[2], area[3])
+        plan = arrange.plan_style(style, room, [b for b in self._boxes(area) if b["key"] is not self.dock], k)
         boxes = {w: {"x": s["x"], "y": s["y"], "w": s["rw"], "h": s["rh"]} for w, s in plan.items()}
+        fixed = self._bar() + dock
         for w, box in boxes.items():
-            if any(arrange._overlap(box, bar) for bar in self._bar()):
+            if any(arrange._overlap(box, f) for f in fixed):
                 others = [b for b in boxes.values() if b is not box]
-                box["x"], box["y"] = arrange.nearest_free(box, others + self._bar(), area, k=k)
+                box["x"], box["y"] = arrange.nearest_free(box, others + fixed, area, k=k)
                 plan[w].update(x=box["x"], y=box["y"])
+        for d in dock:
+            plan[self.dock] = {"x": d["x"], "y": d["y"], "rw": d["w"], "rh": d["h"]}
         return plan
 
     @staticmethod

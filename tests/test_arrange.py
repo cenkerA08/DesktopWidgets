@@ -140,6 +140,49 @@ class ManagerTests(unittest.TestCase):
             self.assert_no_overlap()
         self.assertEqual(self.mgr.data["stacks"], [])
 
+    def assert_dock_in_place(self, bottom=True):
+        x, y, w, h = self.mgr.dock.rect()
+        gap = round(24 * self.mgr.dock.k)
+        self.assertAlmostEqual(x + w / 2, (AREA[0] + AREA[2]) / 2, delta=1)
+        self.assertEqual(y, AREA[3] - gap - h if bottom else AREA[1] + gap)
+
+    def test_there_is_only_one_dock(self):
+        dock = self.mgr.set_look(self.mgr.wins[2], "dock")
+        self.assertIs(self.mgr.dock, dock)
+        other = self.mgr.wins[1]
+        self.assertIs(self.mgr.set_look(other, "dock"), other)
+        with patch.object(self.mgr, "add_app") as add:
+            self.assertIs(self.mgr.add_widget("apps", "dock"), dock)
+        add.assert_called_once_with(2)
+        self.assertEqual([g.get("layout") for g in self.mgr.data["groups"]].count("dock"), 1)
+
+    def test_dock_stays_in_the_middle_of_the_bottom_or_top(self):
+        dock = self.mgr.set_look(self.mgr.wins[2], "dock")
+        dock.move_to(True)
+        self.assert_dock_in_place()
+        dock.move_to(False)
+        self.assert_dock_in_place(bottom=False)
+        dock.group["apps"] = dock.group["apps"][:3]
+        self.mgr._refresh_group(2)
+        self.assert_dock_in_place(bottom=False)
+        self.assertEqual(dock._snapped(77, AREA[3] - 200, AREA)[1], AREA[3] - round(24 * dock.k) - dock.size_px[1])
+        dock.move_to(True)
+        for style in ("tidy", "balanced", "dashboard", "bottom"):
+            self.mgr.auto_arrange(style)
+            self.assert_dock_in_place()
+            self.assert_no_overlap()
+
+    def test_a_widget_put_on_the_dock_moves_aside(self):
+        dock = self.mgr.set_look(self.mgr.wins[2], "dock")
+        dock.move_to(True)
+        other = self.mgr.wins[1]
+        x, y = dock.rect()[:2]
+        other._home_block().update(x=x, y=y)
+        other.restore_home()
+        self.mgr.make_room(other, other.rect())
+        self.assert_dock_in_place()
+        self.assert_no_overlap()
+
     def state(self):
         return {gid: (w._win_x(), w._win_y(), w.W) for gid, w in self.mgr.wins.items()}
 

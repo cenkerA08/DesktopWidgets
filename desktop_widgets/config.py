@@ -61,7 +61,7 @@ def _default() -> dict:
             "enabled":  False,
             "x": 140, "y": 140, "rows": 1,
         },
-        "design_revision": 7,
+        "design_revision": 8,
         "tray_corner": "bottom_right",
     }
 
@@ -119,6 +119,14 @@ def _migrate(d: dict) -> dict:
         if d.get("notes", {}).get("h") == 174:  # small notes are now as high as two rows of icons
             del d["notes"]["h"]
         d["design_revision"] = 7
+    if d["design_revision"] < 8:                # one dock, always in the middle: the fullest one stays
+        docks = sorted((g for g in d.get("groups", []) if g.get("layout") == "dock"),
+                       key=lambda g: -len(g.get("apps", [])))
+        for g in docks[1:]:
+            g.update(layout="icons", units=2)
+        if docks:
+            d["dock_once"] = [g["id"] for g in docks]
+        d["design_revision"] = 8
     # Apps dropped from Explorer were saved with forward slashes, which
     # broke their icons. Normalise them once on load.
     from desktop_widgets.services.apps import normalize_path

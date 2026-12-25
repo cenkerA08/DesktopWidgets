@@ -54,5 +54,17 @@ class SoftSolidTests(unittest.TestCase):
         self.assertGreater(middle, edge)                                 # soft, not a hard box
 
 
+class OneDockTests(unittest.TestCase):
+    def test_the_fullest_dock_stays_and_the_others_keep_their_apps_as_icons(self):
+        app = {"name": "a", "path": "C:/a.exe"}
+        data = config._migrate({"design_revision": 7, "stacks": [], "groups": [
+            {"id": 1, "name": "A", "apps": [app], "layout": "dock"},
+            {"id": 2, "name": "B", "apps": [app] * 3, "layout": "dock"},
+            {"id": 3, "name": "C", "apps": [], "layout": "tiles"}]})
+        self.assertEqual([g["layout"] for g in data["groups"]], ["icons", "dock", "tiles"])
+        self.assertEqual([len(g["apps"]) for g in data["groups"]], [1, 3, 0])
+        self.assertEqual(data["dock_once"], [2, 1])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -30,7 +30,7 @@ STYLES = (
     ("tidy", "Tidy up", "Your layout, lined up and evenly spaced"),
     ("balanced", "Balanced", "Split over both sides, middle free"),
     ("dashboard", "Dashboard", "One neat block in the middle"),
-    ("bottom", "Bottom dock", "Centred rows along the bottom"),
+    ("bottom", "Bottom rows", "Centred rows along the bottom"),
 )
 
 
@@ -195,11 +195,11 @@ def _settle_overlaps(boxes, area):
 
 
 @_scaled
-def make_room(fixed: dict, boxes: list[dict], area: tuple, k: float = 1.0) -> dict:
+def make_room(fixed: dict, boxes: list[dict], area: tuple, still: list = [], k: float = 1.0) -> dict:
     """`fixed` was put down or grew: the widgets it now covers move to the
-    nearest free spot. Returns only those: {key: (x, y)}."""
+    nearest free spot, clear of what stands `still`. Returns only those: {key: (x, y)}."""
     covered = [dict(b) for b in boxes if _overlap(fixed, b, GAP - 1)]
-    placed = [fixed] + [b for b in boxes if not _overlap(fixed, b, GAP - 1)]
+    placed = [fixed, *still] + [b for b in boxes if not _overlap(fixed, b, GAP - 1)]
     moved = {}
     for b in sorted(covered, key=lambda b: -b["w"] * b["h"]):       # the largest is hardest to fit
         spot = _nearest_free(b, placed, area, GAP)

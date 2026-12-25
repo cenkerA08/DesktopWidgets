@@ -77,7 +77,7 @@ class MotionTests(unittest.TestCase):
             return {'key': key, 'x': 100, 'y': y, 'w': 200, 'h': h}
         grown = SimpleNamespace(rect=lambda: (100, 100, 200, 340), win=SimpleNamespace())
         moved = {}
-        mgr = SimpleNamespace(root=self.root, data={}, _rest=Manager._rest, _move=moved.update, make_room=None,
+        mgr = SimpleNamespace(root=self.root, data={}, dock=None, _rest=Manager._rest, _move=moved.update, make_room=None,
                               _boxes=lambda area, w: [box('touching', 412, 100), box('far', 800, 100)])
         with patch('desktop_widgets.manager.area_for', return_value=(0, 0, 1920, 1080)):
             Manager.after_resize(mgr, grown, (100, 100, 200, 300))

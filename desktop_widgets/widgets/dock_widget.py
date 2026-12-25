@@ -1,7 +1,8 @@
 """
 dock_widget.py — The Apps widget as a dock.
 
-One slim bar of icons without a title. Icons grow as the pointer passes, the
+One slim bar of icons without a title, always in the middle of the bottom or
+the top of the screen. There is only one. Icons grow as the pointer passes, the
 app's name floats above the bar, and one click opens it.
 Everything else (adding, reordering, dragging apps out, dropping shortcuts in)
 is inherited from the Apps widget.
@@ -17,6 +18,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
 
 import desktop_widgets.theme as _th
 from desktop_widgets.services import running
+from desktop_widgets.services.arrange import MARGIN as EDGE
 from desktop_widgets.services.screens import area_for
 from desktop_widgets.theme import is_light
 from desktop_widgets.ui import glass, motion
@@ -364,13 +366,50 @@ class DockWidget(GroupWidget):
         apps.insert(dst, apps.pop(src))
         self._near.snap(0.0)
 
+    # ── Its place: the middle of the bottom or the top ─────
+
+    def _spot_on(self, area, at_bottom: bool) -> tuple[int, int]:
+        left, top, right, bottom = area
+        (w, h), gap = self.size_px, tk.px(EDGE * self.k)
+        return left + (right - left - w) // 2, bottom - gap - h if at_bottom else top + gap
+
+    def _low(self, y, area) -> bool:
+        return y + self.size_px[1] / 2 > (area[1] + area[3]) / 2
+
+    @property
+    def at_bottom(self) -> bool:
+        y = self._home_block().get("y", self._win_y())
+        return self._low(y, area_for(self.win, *self.rect()))
+
+    def _settle(self, x, y) -> tuple[int, int]:
+        """A saved spot only says which screen, and top or bottom."""
+        area = area_for(self.win, x, y, 40, 40)
+        low = self._low(y, area)
+        self._fit_scale(area)
+        self._take_size()
+        return self._spot_on(area, low)
+
+    def _snapped(self, x, y, area):
+        return self._spot_on(area, self._low(y, area))
+
+    def move_to(self, bottom: bool) -> None:
+        """Slide to the bottom or the top of this screen."""
+        x, y = self._spot_on(area_for(self.win, *self.rect()), bottom)
+        self._home_block().update(x=x, y=y)
+        motion.glide(self.win, x, y, ms=220, done=self._save_geometry)
+        self.mgr.make_room(self, (x, y, *self.size_px))
+
     def _refresh_size(self) -> None:
-        """Grow from the middle, so a centred dock stays centred."""
-        x, y, w, h = self.rect()
-        new_w, new_h = round(self._natural_w * self.k), round(self._natural_h * self.k)
-        self.win.geometry(f"+{x - (new_w - w) // 2}+{y - (new_h - h)}")
-        super()._refresh_size()
+        """More or fewer icons: stay in the middle."""
+        old, blk = self.rect(), self._home_block()
+        self.win._motion_glide = None
+        x, y = self._settle(old[0], blk.get("y", old[1]))
+        if (x, y, *self.size_px) == old:
+            return
+        self.win.geometry(f"{self.W}x{self.H}+{x}+{y}")
+        self.cv.config(width=self.W, height=self.H)
         self._save_geometry()
+        self.mgr.make_room(self, (x, y, *self.size_px))
 
     def destroy(self) -> None:
         self._hide_name()
