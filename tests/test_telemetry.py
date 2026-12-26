@@ -1,3 +1,4 @@
+import json
 import unittest
 from datetime import date, timedelta
 from unittest.mock import patch
@@ -67,7 +68,7 @@ class FeedbackScheduleTests(unittest.TestCase):
 
     def test_nothing_is_sent_or_asked_without_a_backend_url(self):
         self.update_times(3)
-        with patch.object(telemetry, 'TELEMETRY_URL', ''), patch('requests.post') as post:
+        with patch.object(telemetry, 'TELEMETRY_URL', ''), patch('urllib.request.urlopen') as post:
             self.assertFalse(telemetry.should_ask_feedback(self.data, self.today))
             telemetry.ping(self.data, '1.0.53')
         post.assert_not_called()
@@ -79,12 +80,14 @@ class FeedbackScheduleTests(unittest.TestCase):
         thread.assert_not_called()
 
     def test_ping_payload_is_anonymous(self):
-        with patch('requests.post') as post:
-            post.return_value.ok = True
-            telemetry._post('/ping', {'install_id': 'x', 'version': '1.0.53', 'os': 'Windows 11'})
-        url, = post.call_args.args
-        self.assertEqual(url, 'https://example.invalid/ping')
-        self.assertEqual(set(post.call_args.kwargs['json']), {'install_id', 'version', 'os'})
+        with patch('urllib.request.urlopen') as post:
+            post.return_value.__enter__.return_value.status = 200
+            self.assertTrue(telemetry._post('/ping', {'install_id': 'x', 'version': '1.0.53', 'os': 'Windows 11'}))
+        request, = post.call_args.args
+        self.assertEqual(request.full_url, 'https://example.invalid/ping')
+        self.assertEqual(request.get_method(), 'POST')
+        self.assertEqual(request.get_header('Content-type'), 'application/json')
+        self.assertEqual(set(json.loads(request.data)), {'install_id', 'version', 'os'})
 
 
 if __name__ == '__main__':

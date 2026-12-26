@@ -105,6 +105,22 @@ class AppsWidgetTests(unittest.TestCase):
             self.mgr.open_app.assert_called_once_with('C:/none/4.exe')
             dock.destroy()
 
+    def test_the_dot_of_the_app_in_use_becomes_a_strip(self):
+        dock = DockWidget(self.mgr, self.group)
+        paths = [app['path'] for app in self.group['apps']]
+        with patch('desktop_widgets.services.app_windows.foreground', return_value=5), \
+                patch('desktop_widgets.services.app_windows.apps_of', side_effect=[{paths[1]}, None, {paths[3]}]):
+            for expected in (1, 1, 3):              # None: a click on one of our widgets changes nothing
+                dock._used = 0
+                dock._watch_used()
+                self.assertEqual([p for p, s in dock._strips.items() if s.target], [paths[expected]])
+        with patch('desktop_widgets.services.app_windows.foreground', return_value=7), \
+                patch('desktop_widgets.services.app_windows.apps_of', return_value=None), \
+                patch('desktop_widgets.services.app_windows.is_away', return_value=True):
+            dock._watch_used()                      # it was closed, and a widget got the keyboard
+        self.assertFalse(any(s.target for s in dock._strips.values()))
+        dock.destroy()
+
     def test_empty_dock_offers_to_add_apps(self):
         empty = DockWidget(self.mgr, dict(self.group, apps=[]))
         next(s for s in empty._spots if 'click' in s)['click']()

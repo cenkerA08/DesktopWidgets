@@ -9,7 +9,7 @@ The server derives the country from the connection (Cloudflare does this) and
 never stores the IP address. data["telemetry"]["enabled"] = False turns pings off.
 """
 from __future__ import annotations
-import os, platform, threading, uuid
+import json, os, platform, threading, urllib.request, uuid
 from datetime import date, datetime
 
 # Set this to your deployed Worker URL (see backend/README.md); empty disables
@@ -128,10 +128,11 @@ def _post(path: str, payload: dict) -> bool:
     if not url:
         return False
     try:
-        import requests
-        response = requests.post(url + path, json=payload, timeout=6,
-                                 headers={"User-Agent": "DesktopWidgets"})
-        return response.ok
+        # Not the requests library: that takes 12 MB of memory for this one message.
+        request = urllib.request.Request(url + path, json.dumps(payload).encode(), method="POST",
+                                         headers={"User-Agent": "DesktopWidgets", "Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=6) as response:
+            return 200 <= response.status < 300
     except Exception:
         return False
 

@@ -7,7 +7,8 @@ is only one. Icons grow as the pointer passes, the app's name floats next to the
 bar, and one click opens it.
 
 Everything is worked out for a lying dock: `a` runs along the bar and `b` goes
-from its back to its foot, where the dots are. _to() turns that into x and y; a
+from its back to its foot, where the dots are: one under every open app, drawn out
+into a strip under the app in use. _to() turns that into x and y; a
 standing dock has its foot at the edge of the screen.
 Everything else (adding, reordering, dragging apps out, dropping shortcuts in)
 is inherited from the Apps widget.
@@ -22,7 +23,7 @@ from typing import TYPE_CHECKING
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
 
 import desktop_widgets.theme as _th
-from desktop_widgets.services import running
+from desktop_widgets.services import app_windows, running
 from desktop_widgets.services.arrange import MARGIN as EDGE
 from desktop_widgets.services.screens import area_for, clamp
 from desktop_widgets.theme import is_light
@@ -37,6 +38,9 @@ if TYPE_CHECKING:
 SIDE = 12               # space at both ends
 GROW = 1.28             # how large the icon under the pointer gets
 FOOT = 14               # below the icons: the "open" dot
+DOT = 4
+STRIP = 0.68            # under the app in use, as a part of its icon
+LOOK_MS = 150           # how often to see which app is in use
 HEAD = 14               # above the icons
 EDGES = ("bottom", "top", "left", "right")
 
@@ -59,7 +63,10 @@ class DockWidget(GroupWidget):
         self._bubble_text = None
         self._launched = ("", 0.0)
         self._mouse = None                                              # on the screen, while it is dragged
+        self._strips: dict = {}                                         # app path -> how far its dot is a strip
+        self._used = 0                                                  # the window in use when we last looked
         super().__init__(mgr, group)
+        self._watch_used()
 
     # ── Lying or standing ──────────────────────────────────
 
@@ -254,20 +261,23 @@ class DockWidget(GroupWidget):
             return tuple(v * s for v in self._to(a / s, b / s))
         places, base = [(x * s, y * s, size * s) for x, y, size in self._layout_now()], self._icon * s
         out = self._base.copy()
-        dot = _rgb(t.txt3)
         order = sorted(range(len(apps)), key=lambda i: places[i][2])         # the biggest on top
         d = ImageDraw.Draw(out)
         for i in order:
             x, y, size = places[i]
             sprite, full = self._sprite(apps[i], t)
-            if running.is_running(apps[i]["path"]):
-                side = round(4 * s) * 4
-                pill = Image.new("L", (side, side))
-                ImageDraw.Draw(pill).ellipse((0, 0, side - 1, side - 1), fill=255)
+            strip = self._strips.get(apps[i]["path"])
+            strip = max(0.0, strip.value) if strip else 0.0
+            if strip or running.is_running(apps[i]["path"]):
+                deep = round(DOT * s)
+                long = deep + round((size * STRIP - deep) * strip)
+                pill = Image.new("L", ((deep, long) if self.upright else (long, deep)))
+                pill = pill.resize((pill.width * 4, pill.height * 4))
+                ImageDraw.Draw(pill).rounded_rectangle((0, 0, pill.width - 1, pill.height - 1), radius=deep * 2, fill=255)
                 pill = pill.reduce(4)
-                half = pill.width / 2
-                px, py = turn(x, y + 5 * s + half)
-                out.paste(dot + (255,), (round(px - half), round(py - half)), pill)
+                px, py = turn(x, y + 5 * s + deep / 2)
+                tone = _rgb(_th.mix(t.txt3, t.accent, min(1.0, strip)))
+                out.paste(tone + (255,), (round(px - pill.width / 2), round(py - pill.height / 2)), pill)
             scale = size / full
             side = max(8, round(sprite.width * scale))
             icon = sprite.resize((side, side), Image.Resampling.BICUBIC, reducing_gap=2.0)
@@ -340,11 +350,41 @@ class DockWidget(GroupWidget):
             self._bubble.destroy()
             self._bubble = self._bubble_text = None
 
+    # ── The app in use ─────────────────────────────────────
+
+    def _watch_used(self) -> None:
+        try:
+            if not self.win.winfo_exists():
+                return
+            self.win.after(LOOK_MS, self._watch_used)
+        except tk.TclError:
+            return
+        hwnd = app_windows.foreground()
+        if hwnd == self._used:
+            return
+        used = app_windows.apps_of(hwnd, [a["path"] for a in self.group["apps"]]) if hwnd else None
+        if used is not None:
+            self._used = hwnd
+            self._show_used(used)
+        elif self._used and app_windows.is_away(self._used):
+            self._used = 0                          # closed or minimised, and one of ours came up
+            self._show_used(set())
+
+    def _show_used(self, used) -> None:
+        """Draw the dots of these apps out into strips, and let the others shrink back."""
+        changed = False
+        for path in used | set(self._strips):
+            spring = self._strips.setdefault(path, motion.Spring(0.0, stiffness=300, damping=0.85))
+            changed = changed or spring.target != (path in used)
+            spring.target = float(path in used)
+        if changed:
+            self._wake()
+
     # ── Motion ─────────────────────────────────────────────
 
     def _wake(self) -> None:
         if not motion.enabled():
-            for spring in (self._near, self._px_at, self._py_at):
+            for spring in (self._near, self._px_at, self._py_at, *self._strips.values()):
                 spring.snap(spring.target)
             self._hops.clear()
             self._paint()
@@ -358,7 +398,7 @@ class DockWidget(GroupWidget):
         try:
             now = time.perf_counter()
             dt, self._frame_last = min(0.05, now - self._frame_last), now
-            moving = any([s.step(dt) for s in (self._near, self._px_at, self._py_at)])
+            moving = any([s.step(dt) for s in (self._near, self._px_at, self._py_at, *self._strips.values())])
             self._paint()
             if (moving or self._hops) and self.win.winfo_exists():
                 self._frame_job = self.win.after(motion.FRAME_MS, self._frame)

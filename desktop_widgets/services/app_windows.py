@@ -157,6 +157,39 @@ def show(path: str) -> bool:
     return _user.GetForegroundWindow() == hwnd or _always_on_top(hwnd) or bring_forward(hwnd)
 
 
+def foreground() -> int:
+    """The window that has the keyboard now; 0 while Windows is switching."""
+    return _user.GetForegroundWindow() or 0
+
+
+def is_away(hwnd: int) -> bool:
+    """Whether a window was closed, hidden or minimised."""
+    return not _user.IsWindowVisible(hwnd) or bool(_user.IsIconic(hwnd))
+
+
+def apps_of(hwnd: int, paths) -> set | None:
+    """Which of these pinned apps a window belongs to. None: it is one of our own,
+    or a Store app that is still coming up."""
+    kind = _class(hwnd)
+    pid = _owner(hwnd, kind)
+    if pid == os.getpid() or kind == _HOST and pid == _pid(hwnd):
+        return None
+    exe = running._norm(_exe(pid) or "?")
+    if os.path.basename(exe) == "explorer.exe" and kind != "CabinetWClass":     # the desktop, the taskbar
+        return set()
+    store = None
+    found = set()
+    for path in paths:
+        target = running.target(path) or ""
+        if target.startswith(STORE):
+            store = running._store_id(pid) if store is None else store
+            if store == target:
+                found.add(path)
+        elif target == exe:
+            found.add(path)
+    return found
+
+
 def close(path: str) -> bool:
     """Ask every window of the app to close. False when Windows doesn't let us."""
     asked = [bool(_user.PostMessageW(hwnd, WM_CLOSE, 0, 0)) for hwnd in windows(path)]

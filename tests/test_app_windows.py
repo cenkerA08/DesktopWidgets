@@ -82,6 +82,15 @@ class ClosingTests(unittest.TestCase):
         with patch.object(app_windows, "windows", return_value=[1]), patch.object(running, "_starts_more", {"game.lnk"}):
             self.assertFalse(app_windows.show("game.lnk"))
 
+    def test_the_app_in_use_is_recognised(self):
+        proc = self.start("two")
+        hwnd = app_windows.windows("app")[0]
+        mine = running._norm(app_windows._exe(proc.pid))
+        with patch.object(running, "target", side_effect={"this": mine, "other": r"c:\\other.exe"}.get):
+            self.assertEqual(app_windows.apps_of(hwnd, ["this", "other", "unknown"]), {"this"})
+        with patch.object(app_windows, "_pid", return_value=os.getpid()):
+            self.assertIsNone(app_windows.apps_of(hwnd, ["this"]))      # one of our own widgets
+
     def test_quit_ends_an_app_without_a_window(self):
         proc = self.start("hidden")
         self.assertEqual(app_windows.windows("app"), [])

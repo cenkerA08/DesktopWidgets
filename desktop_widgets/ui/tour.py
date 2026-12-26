@@ -39,6 +39,12 @@ class Page:
 
 
 TOURS = {
+    "1.1.14": [
+        Page("See what you are using", "The app you are using has a strip under it in the dock. Other open apps keep their dot.",
+             "used", 1.0,
+             (("strip:0", "A dot: the app is open"), ("strip:1", "A strip: you are using it"),
+              ("strip:2", "Switch, and it moves along"))),
+    ],
     "1.1.13": [
         Page("Show and close your apps", "Your dock does more with apps that are open: bring them to the front, or close them.",
              "open_app", 1.0,
@@ -421,7 +427,7 @@ def _with_dots(data):
     return sorted(previews.sample_apps(data), key=lambda a: a["path"].lower().endswith(".url"))
 
 
-def _open_bar(s, apps, cx, y, size, is_open, on):
+def _open_bar(s, apps, cx, y, size, is_open, on, used=None):
     """A lying dock with dots. Returns the middle of the app that is pointed at."""
     step = size * 1.24
     w, h = step * len(apps) + size * 0.4, size * 1.6
@@ -430,9 +436,11 @@ def _open_bar(s, apps, cx, y, size, is_open, on):
     for i, app in enumerate(apps):
         at = x + size * 0.2 + step * (i + 0.5)
         s.app(app, at, y + h * 0.46, size * (1.14 if i == on else 1))
-        if i in is_open:
+        if i == used:
+            s.rect(at - size * 0.34, y + h - 7, size * 0.68, 4, 2, s.t.accent)
+        elif i in is_open:
             s.rect(at - 2, y + h - 7, 4, 4, 2, s.t.txt)
-    return x + size * 0.2 + step * (on + 0.5)
+    return x + size * 0.2 + step * ((on or 0) + 0.5)
 
 
 def _close_menu(s, x, y):
@@ -452,6 +460,20 @@ def _open_app(s, data):
     _app_window(s, apps[3], s.w / 2 - 170, 26, 340, max(40, y - 48))
     at = _open_bar(s, apps, s.w / 2, y, 46, (0, 3, 4), 3)
     s.cursor(at + 4, y + 38)
+
+
+def _used(s, data):
+    """The app in use, with its strip in the dock."""
+    apps, y = _with_dots(data)[:7], s.h - 92
+    _app_window(s, apps[2], s.w / 2 - 170, 26, 340, max(40, y - 48))
+    _open_bar(s, apps, s.w / 2, y, 46, (0, 2, 4), None, 2)
+
+
+def _strip(s, data, which):
+    used = {"0": None, "1": 1, "2": 2}[which]
+    at = _open_bar(s, _with_dots(data)[:4], s.w / 2, 34, 38, (1, 2), 2 if used == 2 else None, used)
+    if used == 2:
+        s.cursor(at + 4, 66)
 
 
 def _open(s, data, which):
@@ -771,7 +793,7 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"open_app": _open_app, "open": _open, "clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
+_SCENES = {"used": _used, "strip": _strip, "open_app": _open_app, "open": _open, "clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
            "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
            "kinds": _kinds, "piles_pair": _piles_pair, "pile": _pile, "award": _award, "week": _week, "steam_pair": _steam_pair, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}

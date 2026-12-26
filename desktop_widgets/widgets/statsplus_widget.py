@@ -42,6 +42,7 @@ ALL_METRICS = [
     ("net_down",  "Download",     "MB/s", None),
     ("uptime",    "Uptime",       "",     None),
 ]
+ASK_TEMP_AGAIN = 300        # seconds, when this PC gave no CPU temperature
 DEFAULT_METRICS = ["cpu_pct", "cpu_temp", "ram_pct", "gpu_pct", "gpu_temp"]
 
 GAP      = 8       # space between cards
@@ -222,6 +223,7 @@ class _StatsPoller:
         self._prev_net    = None
         self._prev_net_t  = None
         self._running     = True
+        self._ask_temp_at = 0.0
         self._history: dict[str, deque] = {}   # metric -> recent raw values
 
     def start(self) -> None:
@@ -263,7 +265,9 @@ class _StatsPoller:
                     pass
                 # Fallback: WMI thermal zone (Windows — psutil sensors_temperatures
                 # always returns empty on Windows, so this is the primary path)
-                if not s.has_temp:
+                # Asking is slow, and most PCs never tell: then only now and again.
+                ask = time.monotonic() >= self._ask_temp_at
+                if ask and not s.has_temp:
                     try:
                         import wmi as _wmi
                         w = _wmi.WMI(namespace="root\\wmi")
@@ -279,7 +283,7 @@ class _StatsPoller:
                     except Exception:
                         pass
                 # Second fallback: OpenHardwareMonitor/LibreHardwareMonitor WMI
-                if not s.has_temp:
+                if ask and not s.has_temp:
                     try:
                         import wmi as _wmi
                         w = _wmi.WMI(namespace="root\\OpenHardwareMonitor")
@@ -296,6 +300,8 @@ class _StatsPoller:
                             s.has_temp = True
                     except Exception:
                         pass
+                    if not s.has_temp:
+                        self._ask_temp_at = time.monotonic() + ASK_TEMP_AGAIN
                 try:
                     now_disk = psutil.disk_io_counters()
                     now_t = time.time()

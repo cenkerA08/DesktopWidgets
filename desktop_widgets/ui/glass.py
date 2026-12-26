@@ -20,7 +20,7 @@ BLUR = 10               # in the small copy's pixels
 CLEAR_BLUR = 0.8        # the same for clear glass: shapes stay visible, fine detail doesn't disturb text
 _MOVING = {"wallpaper32.exe", "wallpaper64.exe", "lively.exe", "livelywpf.exe", "lively.ui.winui.exe"}
 
-_screens: list = []     # [((left, top, right, bottom), {"dark": image, "light": image, "clear dark": image, "clear light": image})]
+_screens: list = []     # [((left, top, right, bottom), {"dark": image, ...})], each look made when it is first needed
 _plain: list = []        # the same screens, as they are: [(rect, image)]
 _signature = None
 _bright = [-1, False]    # the version it was measured for, and the answer
@@ -148,6 +148,14 @@ def _clear(image: Image.Image, light: bool) -> Image.Image:
     return soft.point(curve * 3)
 
 
+def _make(image: Image.Image, look: str) -> Image.Image:
+    """One look of a screen's wallpaper."""
+    if look.startswith("clear"):
+        return _clear(image, look.endswith("light"))
+    soft = image.filter(ImageFilter.GaussianBlur(BLUR))
+    return _tint(ImageEnhance.Color(soft).enhance(1.35))[look]
+
+
 def _look(t) -> str:
     from desktop_widgets.theme import is_light
     return ("clear " if t.clear else "") + ("light" if is_light(t) else "dark")
@@ -176,9 +184,7 @@ def refresh() -> bool:
                     max(r[2] for r in rects), max(r[3] for r in rects)) if rects else (0, 0, 1, 1)
             for rect, path in monitors:
                 plain.append((rect, _place(path, rect, position, colour, span)))
-                small = plain[-1][1].filter(ImageFilter.GaussianBlur(BLUR))
-                screens.append((rect, {**_tint(ImageEnhance.Color(small).enhance(1.35)), "clear dark": _clear(plain[-1][1], False),
-                                       "clear light": _clear(plain[-1][1], True)}))
+                screens.append((rect, {}))
         _screens, _plain = screens, plain
     except Exception as exc:                            # never let the backdrop stop a widget
         print(f"[glass] {exc}")
@@ -232,7 +238,10 @@ def surface(x: int, y: int, w: int, h: int, t) -> Image.Image:
         l, top, r, b = screen[0]
         return max(l - cx, 0, cx - r) + max(top - cy, 0, cy - b)
     rect, looks = min(_screens, key=away)
-    image = looks[_look(t)]
+    look = _look(t)
+    if look not in looks:
+        looks[look] = _make(next(image for r, image in _plain if r == rect), look)
+    image = looks[look]
     bw, bh = min(image.width, w / SCALE), min(image.height, h / SCALE)
     bx = max(0.0, min(image.width - bw, (x - rect[0]) / SCALE))
     by = max(0.0, min(image.height - bh, (y - rect[1]) / SCALE))

@@ -74,6 +74,14 @@ class ClearGlassTests(unittest.TestCase):
                 self.assertGreater(self.contrast(t.txt, behind), 4.0, (name, wall))
                 self.assertGreater(self.contrast(t.txt2, behind), 3.0, (name, wall))
 
+    def test_only_the_look_in_use_is_kept(self):
+        rect, looks = (0, 0, 40, 40), {}
+        with patch.object(glass, '_plain', [(rect, Image.new('RGB', (10, 10), '#406080'))]), \
+             patch.object(glass, '_screens', [(rect, looks)]), patch.object(glass, 'active', return_value=True):
+            for _ in range(2):
+                self.assertEqual(glass.surface(0, 0, 20, 20, theme.PRESETS['Dark']).size, (20, 20))
+        self.assertEqual(set(looks), {'dark'})
+
     def test_a_bright_wallpaper_gets_dark_text(self):
         for wall, name in (('#ffffff', 'Clear light'), ('#203040', 'Clear')):
             with patch.object(glass, '_plain', [((0, 0, 40, 40), Image.new('RGB', (10, 10), wall))]), \
