@@ -12,7 +12,7 @@ import desktop_widgets.theme as th
 from desktop_widgets.services import arrange
 from desktop_widgets.services.screens import area_for, area_scale, clamp, widget_scale, work_areas
 from desktop_widgets.theme import MARGIN
-from desktop_widgets.utils import ask_string, ask_confirm, launch_app, create_desktop_shortcut
+from desktop_widgets.utils import ask_string, ask_confirm, launch_app
 from desktop_widgets.widgets.group_widget import GroupWidget
 from desktop_widgets.widgets.dock_widget import DockWidget
 from desktop_widgets.widgets.piles_widget import PilesWidget
@@ -73,6 +73,7 @@ class Manager:
         self.steam_time_win: PlaytimeWidget | None = None
         self.today_win:     TodayWidget | None     = None
         self.settings_screen: SettingsScreen | None = None
+        self._made_way: dict = {}               # widget -> [where it was, where it went for the dock]
         self._size_spots: dict = {}             # the arrangement at each widget size tried
         self.tray = None
         self.tray_bar: TrayBar | None = None
@@ -401,7 +402,7 @@ class Manager:
         made = set(before.get("made", ()))
         for key in ("groups", "docs_widgets"):
             now = {b["id"]: b for b in self.data.get(key, [])}
-            places = ("x", "y", "units", "layout", "rows")
+            places = ("x", "y", "units", "layout", "rows", "edge")
             old = [dict(now.get(b["id"], b), **{k: b[k] for k in places if k in b}) for b in before[key]]
             known = {b["id"] for b in old}
             self.data[key] = old + [b for i, b in now.items() if i not in known and i not in made]
@@ -478,7 +479,7 @@ class Manager:
         """A new widget starts on the first free spot of the screen in use."""
         area = area_for(self.root, self.root.winfo_pointerx(), self.root.winfo_pointery())
         if widget is self.dock:                     # it has its own place: others move aside
-            widget._home_block().update(x=(area[0] + area[2]) // 2, y=area[3] - 1)
+            widget._home_block().update(x=(area[0] + area[2]) // 2, y=area[3] - 1, edge="bottom")
             widget.restore_home()
             widget._save_geometry()
             self.make_room(widget, widget.rect())
@@ -648,14 +649,41 @@ class Manager:
         x, y, w, h = rect
         area = area_for(self.root, x, y, w, h)
         fixed = []
+        if widget is self.dock:
+            self._dock_left(rect)
         if self.dock and widget is not self.dock:   # never the dock: then the widget itself does
             fixed = self._dock_box(area)
             x, y = self.beside_dock(rect, area)
             if (x, y) != tuple(rect[:2]):
                 self._move({widget: (x, y)})
         boxes = [b for b in self._boxes(area, widget) if b["key"] is not self.dock]
-        self._move(arrange.make_room({"x": x, "y": y, "w": w, "h": h}, boxes, area, fixed,
-                                     k=self.widget_scale(area)))
+        moved = arrange.make_room({"x": x, "y": y, "w": w, "h": h}, boxes, area, fixed, k=self.widget_scale(area))
+        if widget is self.dock:
+            for w in moved:
+                blk = w._home_block()
+                self._made_way.setdefault(w, [(blk["x"], blk["y"]), None])[1] = moved[w]
+        self._move(moved)
+
+    def _dock_left(self, rect) -> None:
+        """The dock goes to `rect`: widgets that made way for it go back, unless
+        they were moved since or their spot is taken."""
+        x, y, w, h = rect
+        here, back = set(self.all_widgets()), {}
+        for widget, (before, after) in list(self._made_way.items()):
+            blk = widget._home_block() if widget in here else {}
+            if (blk.get("x"), blk.get("y")) == after:
+                back[widget] = before
+            else:
+                del self._made_way[widget]
+        taken = [dict(zip("xywh", self._rest(o))) for o in here if o not in back and o is not self.dock]
+        taken.append({"x": x, "y": y, "w": w, "h": h})
+        for widget, spot in list(back.items()):
+            box = dict(zip("xywh", (*spot, *widget.size_px)))
+            if any(arrange._overlap(box, t) for t in taken):
+                del back[widget]
+        for widget in back:
+            del self._made_way[widget]
+        self._move(back)
 
     def _dock_box(self, area) -> list[dict]:
         return [b for b in self._boxes(area) if b["key"] is self.dock] if self.dock else []
@@ -810,11 +838,13 @@ class Manager:
         if group is None:
             return
         from desktop_widgets.services.catalog import identity
+        from desktop_widgets.services.shortcuts import keep
         existing = {identity(a) for a in group["apps"]}
         for entry in entries:
             key = identity(entry)
             if key not in existing:
                 group["apps"].append(cache_store_icon(dict(entry)))
+                keep(entry["path"])                 # the shortcut may be thrown away later
                 if entry.get("launch"):
                     config.URL_APPS[entry["path"]] = {"launch": entry["launch"],
                                                       "icon_path": entry.get("icon_path")}
@@ -865,9 +895,10 @@ class Manager:
 
     def send_app_to_desktop(self, app: dict, src_gid: int) -> None:
         """Create a desktop shortcut and remove the app from its widget."""
-        if not create_desktop_shortcut(app["path"], app["name"]):
+        from desktop_widgets.services.shortcuts import put_on_desktop
+        if not put_on_desktop(app):                 # it stays in the widget
             import tkinter.messagebox as mb
-            mb.showerror("Error", f"Could not create shortcut for {app['name']}.")
+            mb.showerror("Not found", f"{app['name']} can't be found on this PC anymore, so it can't go on the desktop.")
             return
         src = self.group(src_gid)
         if src:
@@ -914,10 +945,13 @@ class Manager:
 
     def _plan_on(self, area, style: str) -> dict:
         k, dock, room = self.widget_scale(area), self._dock_box(area), area
-        if dock and style in ("dashboard", "bottom"):       # these use the middle: keep off the dock's strip
+        if dock and (style in ("dashboard", "bottom") or self.dock.upright):
+            # These use the middle, and every style uses the sides: keep off the dock's strip
             d, spare = dock[0], round((arrange.MARGIN - arrange.GAP) * k)
-            room = (area[0], area[1], area[2], d["y"] + spare) if self.dock.at_bottom else \
-                (area[0], d["y"] + d["h"] - spare, area[2], area[3])
+            left, top, right, bottom = area
+            room = {"bottom": (left, top, right, d["y"] + spare), "top": (left, d["y"] + d["h"] - spare, right, bottom),
+                    "left": (d["x"] + d["w"] - spare, top, right, bottom),
+                    "right": (left, top, d["x"] + spare, bottom)}[self.dock.edge]
         plan = arrange.plan_style(style, room, [b for b in self._boxes(area) if b["key"] is not self.dock], k)
         boxes = {w: {"x": s["x"], "y": s["y"], "w": s["rw"], "h": s["rh"]} for w, s in plan.items()}
         fixed = self._bar() + dock
@@ -985,10 +1019,11 @@ class Manager:
         version = tour.latest()
         tour.Tour(self, version, "0.0.1", notes=load_notes(version, config.DATA_DIR))
 
-    def edit_widget(self, widget) -> None:
+    def edit_widget(self, widget, front: bool = False) -> None:
+        """front: show the widget over other windows while it is edited."""
         from desktop_widgets.ui.edit_widget import EditWidget
         self.close_editor()
-        self._editor = EditWidget(self, widget)
+        self._editor = EditWidget(self, widget, front)
 
     def close_editor(self) -> None:
         editor, self._editor = self._editor, None

@@ -18,7 +18,7 @@ from desktop_widgets.ui import motion
 from desktop_widgets.ui.add_widget_screen import KINDS
 from desktop_widgets.ui.components import RoundedButton, close_button, open_window, stepper
 from desktop_widgets.ui.drawing import rounded_rect
-from desktop_widgets.utils import ask_string
+from desktop_widgets.utils import ask_string, bring_forward, push_desktop
 
 WIDTH, SIDE = 372, 20
 FONTS = ("Segoe UI", "Calibri", "Arial", "Verdana", "Tahoma", "Consolas", "Courier New", "Lucida Console")
@@ -201,9 +201,21 @@ class Panel:
 class EditWidget(Panel):
     TITLE = "Edit widget"
 
-    def __init__(self, mgr, widget):
-        self.widget = widget
+    def __init__(self, mgr, widget, front=False):
+        self.widget, self.front = widget, front
         super().__init__(mgr, lambda: self.widget.rect())
+
+    def build(self) -> None:
+        super().build()
+        if self.front:                              # (again: another type can be another window)
+            bring_forward(self.widget.win.winfo_id())
+
+    def close(self) -> None:
+        if self.front and not self.closed:
+            push_desktop(self.widget.win.winfo_id())
+            if getattr(self.widget, "_shadow", None) is not None:
+                self.widget._shadow.lower()
+        super().close()
 
     @property
     def blk(self) -> dict:
@@ -230,7 +242,8 @@ class EditWidget(Panel):
                 self.add(segments(body, t, [(key, name) for key, name, _d in looks], now, self._set_look, self.width))
         if kind == "apps" and widget is self.mgr.dock:
             self.label(body, "Place")
-            self.add(segments(body, t, [(True, "Bottom"), (False, "Top")], widget.at_bottom, self._set_edge, self.width))
+            self.add(segments(body, t, [(e, e.capitalize()) for e in ("left", "bottom", "top", "right")], widget.edge,
+                              self._set_edge, self.width))
         if tabs:
             self._tabs(body, tabs)
         if widget.MIN_UNITS != widget.MAX_UNITS:
@@ -287,8 +300,8 @@ class EditWidget(Panel):
         self.build()
         self.win.lift()
 
-    def _set_edge(self, bottom: bool) -> None:
-        self.widget.move_to(bottom)
+    def _set_edge(self, edge: str) -> None:
+        self.widget.move_to(edge)
         self.build()
 
     def _set_units(self, units: int) -> None:

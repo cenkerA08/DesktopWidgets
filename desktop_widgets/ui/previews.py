@@ -127,7 +127,8 @@ def fill(s, x, y, width, height, look, group, apps, tabs, groups=None) -> None:
         s.text(x + width / 2, y + height / 2, "Pick your apps", 13, t.txt2, anchor="mm")
     elif look == "dock":
         for i, app in enumerate(apps):
-            s.app(app, x + 12 + 58 * (i + 0.5), y + 37, 46)
+            along = 12 + 58 * (i + 0.5)
+            s.app(app, *((x + 37, y + along) if height > width else (x + along, y + 37)), 46)
     elif look == "tiles":
         for app, slot in zip(apps, slots):
             bx, by, bw, bh = app_cards.slot_box(slot, x + th.PAD, y + th.PAD, pitch)

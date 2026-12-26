@@ -91,8 +91,8 @@ def _maybe_create_shortcut() -> None:
             return  # shortcut already exists for this install path
 
         # Create the shortcut
-        from desktop_widgets.utils import create_desktop_shortcut
-        ok = create_desktop_shortcut(exe_path, "DesktopWidget")
+        from desktop_widgets.services.shortcuts import put_on_desktop
+        ok = put_on_desktop({"path": exe_path, "name": "DesktopWidget"}, replace=True)
         if ok:
             atomic_write_json(flag_file, {"exe_path": exe_path})
     except Exception:
@@ -132,6 +132,8 @@ def main() -> None:
         from desktop_widgets.manager import Manager
         startup.wait_for_desktop()
         app = Manager()
+        from desktop_widgets.services import shortcuts
+        shortcuts.look_after(app.data)
 
         import json
         from desktop_widgets.services.safe_io import atomic_write_json

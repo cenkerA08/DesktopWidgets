@@ -167,7 +167,7 @@ class Drag:
 
     def _show(self, area) -> None:
         w, h = self.widget.size_px
-        moved = self.land != self.at
+        moved = self.land[:2] != self.at            # (x, y), and the size there when it changes
         lines = {} if moved else snapping.lines(*self.at, w, h, self.others(area), area, self.k,
                                                 [spot is not None for spot in self.held])
         half = max(2, round(2 * self.k)) // 2 + 1
@@ -177,7 +177,7 @@ class Drag:
             spot = line and ((line[0] - half, line[1]) if way == "v" else (line[1], line[0] - half))
             self._mark(way, spot, line and (line[2] - line[1], line[3]),
                        lambda size, way=way: _line_image(*size, way == "v", color, self.k))
-        self._mark("spot", self.land if moved else None, (w, h), lambda size: _spot_image(*size, color, self.k))
+        self._mark("spot", self.land[:2] if moved else None, self.land[2:] or (w, h), lambda size: _spot_image(*size, color, self.k))
 
     def _mark(self, name, spot, size, draw) -> None:
         mark = self._marks.get(name)

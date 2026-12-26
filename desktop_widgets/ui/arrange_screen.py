@@ -137,10 +137,9 @@ class ArrangeScreen:
         kind = widget.KIND
         if kind in ("apps", "files"):
             colors = self._app_colors(widget)
-            if hasattr(widget, "_centres"):                         # a dock
-                size = widget._icon
-                for color, (cx, cy) in zip(colors, widget._centres):
-                    box(cx - size / 2, cy - size, cx + size / 2, cy, 12, color)
+            if hasattr(widget, "icon_boxes"):                       # a dock
+                for color, spot in zip(colors, widget.icon_boxes() if colors else ()):
+                    box(*spot, 12, color)
             elif getattr(widget, "style", "") == "tiles" and colors:
                 from desktop_widgets.ui.app_cards import bento, pitch, slot_box
                 order = widget._bento_order(widget.group)

@@ -1,7 +1,8 @@
 """
 settings_screen.py — Settings: the few things that are about the whole app.
 One page: a live picture of the desktop with the look next to it, the rest below.
-Everything about one widget is in its own Edit widget panel (edit_widget.py).
+Everything about one widget is in its own Edit widget panel (edit_widget.py);
+a click on a widget in the picture opens it.
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageColor, ImageDraw, ImageTk
 
 import desktop_widgets.config as config
 from desktop_widgets import theme as th
@@ -31,9 +32,27 @@ PIC_W, PIC_H = 480, 270
 COL_X = SIDE + PIC_W + 28       # the choices next to it
 COL_W = W - SIDE - COL_X
 CARD_Y, ROW_H = TOP + PIC_H + 50, 54
+HINT = "Click a widget to edit it, or a corner to move the small bar there"
 MODES = [("auto", "Auto"), ("light", "Light"), ("dark", "Dark")]
 WIDGET_SIZES = [(0.85, "Small"), (1.0, "Normal"), (1.2, "Large")]
 ICON_SIZES = [(36, "Small"), (48, "Medium"), (64, "Large")]
+
+
+def widget_name(widget) -> str:
+    """What to call a widget: the name it was given, or its kind."""
+    from desktop_widgets.ui.add_widget_screen import KINDS
+    given = widget._home_block().get("name") if widget.KIND in ("apps", "files") else ""
+    look = getattr(widget, "LOOK", "") if widget.KIND == "steam" else ""
+    return given or next((name for key, name, _d in KINDS[widget.KIND][3] if key == look), KINDS[widget.KIND][0])
+
+
+def _marked(size, box, radius, k, fill, outline, line=1) -> Image.Image:
+    """A see-through box over the picture, with smooth edges."""
+    n = 3
+    mark = Image.new("RGBA", (size[0] * n, size[1] * n), ImageColor.getrgb(outline)[:3] + (0,))
+    ImageDraw.Draw(mark).rounded_rectangle([v * k * n for v in box], radius=radius * k * n, fill=fill, outline=outline,
+                                           width=max(1, round(line * k * n)))
+    return mark.reduce(n)
 
 
 class SettingsScreen:
@@ -42,7 +61,8 @@ class SettingsScreen:
         self.closed = False
         self.autostart = None           # None: still asking Windows
         self.note = ""
-        self._hover = None
+        self._hover = None              # pointed at: ("widget", it), ("bar", ) or ("corner", which)
+        self._moving_bar = False        # the small bar is being dragged in the picture
         self.t = config.get_theme(mgr.data)
         self.win, self.cv = open_window(mgr, W, H, self.t)
         self.k = tk.scale_of(self.win)
@@ -86,9 +106,11 @@ class SettingsScreen:
         self._picture = cv.create_image(self.px, self.py, anchor="nw", tags="picture")
         cv.tag_bind("picture", "<Motion>", self._over)
         cv.tag_bind("picture", "<Leave>", lambda e: self._over(None))
-        cv.tag_bind("picture", "<ButtonRelease-1>", self._pick_corner)
+        cv.tag_bind("picture", "<ButtonPress-1>", self._press)
+        cv.tag_bind("picture", "<B1-Motion>", self._over)
+        cv.tag_bind("picture", "<ButtonRelease-1>", self._release)
         self._note = cv.create_text(SIDE, TOP + PIC_H + 22, anchor="w", font=TYPE["caption"], fill=t.txt2,
-                                    text=self.note or "Click a corner to move the small bar there")
+                                    text=self.note or HINT)
         self._shot = None
         self.refresh()
 
@@ -174,12 +196,11 @@ class SettingsScreen:
 
     def _show_picture(self) -> None:
         image, k = self._shot.convert("RGBA"), self.k
-        if self._hover and self._hover != self.mgr.data.get("tray_corner", "bottom_right"):
-            mark = Image.new("RGBA", image.size)
-            ImageDraw.Draw(mark).rounded_rectangle([v * k for v in self._corner_box(self._hover)], radius=6 * k,
-                                                   fill=self.t.accent + "88",
-                                                   outline="#ffffff", width=max(1, round(k)))
-            image.alpha_composite(mark)
+        what, which = self._hover or ("", None)
+        if what == "corner" and which != self.mgr.data.get("tray_corner", "bottom_right"):
+            image.alpha_composite(_marked(image.size, self._corner_box(which), 6, k, self.t.accent + "88", "#ffffff"))
+        elif what == "widget" and which in self.mgr.all_widgets():
+            self._mark_widget(image, which)
         big = Image.new("L", (image.width * 3, image.height * 3))
         ImageDraw.Draw(big).rounded_rectangle((0, 0, big.width - 1, big.height - 1), radius=R_PANEL * k * 3, fill=255)
         out = Image.new("RGB", image.size, self.t.bg)
@@ -187,25 +208,71 @@ class SettingsScreen:
         self._photo = ImageTk.PhotoImage(out, master=self.cv)
         self.cv.itemconfigure(self._picture, image=self._photo)
 
-    def _corner_at(self, e):
-        x, y = e.x - self.px, e.y - self.py
+    def _small(self, rect) -> tuple:
+        """(x1, y1, x2, y2) in the picture of a (x, y, w, h) on the screen."""
+        f = self.pw / (self.screen[2] - self.screen[0])
+        x, y = (rect[0] - self.screen[0]) * f, (rect[1] - self.screen[1]) * f
+        return x, y, x + rect[2] * f, y + rect[3] * f
+
+    def _mark_widget(self, image, widget) -> None:
+        """A line around it, and its name above or below it."""
+        from desktop_widgets.widgets.dock_widget import name_bubble
+        k, box = self.k, self._small(widget.rect())
+        f = self.pw / (self.screen[2] - self.screen[0])
+        image.alpha_composite(_marked(image.size, [v + d for v, d in zip(box, (-1, -1, 1, 1))],
+                                      glass.RADIUS * widget.k * f + 1, k, self.t.accent + "2e", self.t.accent, 2))
+        name = name_bubble(widget_name(widget), self.t, k)
+        x = max(0, min(image.width - name.width, round((box[0] + box[2]) / 2 * k - name.width / 2)))
+        y = round(box[1] * k) - name.height + round(4 * k)
+        if y < 0:
+            y = min(image.height - name.height, round(box[3] * k - 4 * k))
+        image.alpha_composite(name, (x, y))
+
+    def _corner_at(self, x, y):
         if self.pw / 3 < x < self.pw * 2 / 3 or self.ph / 3 < y < self.ph * 2 / 3:
             return None
+        return self._quarter(x, y)
+
+    def _quarter(self, x, y) -> str:
         return ("top" if y < self.ph / 2 else "bottom") + ("_left" if x < self.pw / 2 else "_right")
 
+    def _at(self, e) -> tuple | None:
+        """What is pointed at. The small bar and widgets come before the corner they are in."""
+        x, y = e.x - self.px, e.y - self.py
+        if self._moving_bar:
+            return "corner", self._quarter(x, y)
+        def on(rect, room=0):
+            x1, y1, x2, y2 = self._small(rect)
+            return x1 - room <= x <= x2 + room and y1 - room <= y <= y2 + room
+        if self.mgr.tray_bar and on(self.mgr.tray_bar.rect(), 3):
+            return "bar", None
+        widget = next((w for w in self.mgr.all_widgets() if on(w.rect())), None)
+        if widget is not None:
+            return "widget", widget
+        corner = self._corner_at(x, y)
+        return ("corner", corner) if corner else None
+
     def _over(self, e) -> None:
-        corner = self._corner_at(e) if e is not None else None
-        if corner != self._hover:
-            self._hover = corner
-            self.cv.configure(cursor="hand2" if corner else "")
+        spot = self._at(e) if e is not None else None
+        if spot != self._hover:
+            self._hover = spot
+            self.cv.configure(cursor="" if spot is None else "fleur" if self._moving_bar or spot[0] == "bar" else "hand2")
             self._show_picture()
 
-    def _pick_corner(self, e) -> None:
-        corner = self._corner_at(e)
-        if corner in CORNERS:
-            self.mgr.data["tray_corner"] = corner
+    def _press(self, e) -> None:
+        spot = self._at(e)
+        self._moving_bar = spot is not None and spot[0] == "bar"
+
+    def _release(self, e) -> None:
+        what, which = self._at(e) or ("", None)
+        self._moving_bar = False
+        if what == "widget":
+            self._leave(lambda: self.mgr.edit_widget(which, front=True))
+        elif what == "corner" and which in CORNERS:
+            self.mgr.data["tray_corner"] = which
             config.save(self.mgr.data)
             self.mgr.tray_bar.reposition()
+            self._hover = None
             self.refresh((80, 300))
 
     # ── Look ───────────────────────────────────────────────

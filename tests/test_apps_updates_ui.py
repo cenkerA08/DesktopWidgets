@@ -134,8 +134,8 @@ class AppTests(unittest.TestCase):
 
     def test_shortcut_launch_keeps_shell_arguments(self):
         with patch('os.startfile') as start:
-            launch_app(r'C:\Games\Call of Duty.lnk')
-        start.assert_called_once_with(r'C:\Games\Call of Duty.lnk')
+            launch_app(r'C:\Games\No such game 1.lnk')
+        start.assert_called_once_with(r'C:\Games\No such game 1.lnk')
 
     def test_failed_verification_cannot_install_or_restart(self):
         release = {'tag_name': 'v99.0.0', 'assets': [

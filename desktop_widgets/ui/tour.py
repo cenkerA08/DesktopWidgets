@@ -38,6 +38,16 @@ class Page:
 
 
 TOURS = {
+    "1.1.11": [
+        Page("The dock on the side", "The dock can stand at the left or the right of your screen now. Drag it there, or "
+             "choose its place.", "dock_side", 1.0,
+             (("menu:apps", "Right-click the dock"), ("menu:edit", "Click Edit widget"),
+              ("place", "Choose its place")), changed="1.1.5"),
+        Page("Edit from Settings", "The picture of your desktop in Settings does more now. Click a widget there to change it.",
+             "edit", 1.04,
+             (("bar:settings", "Click the gear in the corner bar"), ("pick", "Click a widget in the picture"),
+              ("width", "Changes show right away")), ("Open Settings", "settings")),
+    ],
     "1.1.10": [
         Page("Collections", "Your games in piles of covers. Click a pile and it opens in the same place.",
              "piles_pair", 0.86,
@@ -73,15 +83,15 @@ TOURS = {
              "your widget fill up.", "adding", 1.08,
              (("menu:add", "Right-click a widget, Add apps"), ("find", "Type a few letters"),
               ("picker", "Pick as many as you like"))),
-        Page("The dock in its place", "There is one dock now, always in the middle of the bottom or the top. Drag it to switch.",
+        Page("The dock in its place", "There is one dock now, always in the middle of an edge of your screen. Drag it to another one.",
              "apps/dock", 1.85,
              (("menu:apps", "Right-click the dock"), ("menu:edit", "Click Edit widget"),
-              ("place", "Choose Bottom or Top")), changed="1.1.5"),
+              ("place", "Choose its place")), changed="1.1.5"),
     ],
     "1.1.5": [
         Page("A whole new look", "Your widgets are made of glass now, in the colours of your wallpaper. Dark or light.",
              "cover"),
-        Page("The dock", "Your favourite apps in one slim bar, in the middle of the bottom or the top. A dot shows what is running.",
+        Page("The dock", "Your favourite apps in one slim bar, at any edge of your screen. A dot shows what is running.",
              "apps/dock", 1.85,
              (("bar:add", "Click + in the corner bar"), ("cards:0", "Choose Apps, then Dock"),
               ("picker", "Pick your apps")), ("Add a dock", "apps/dock")),
@@ -344,6 +354,20 @@ def _desktop(s, _data):
         _switch(s, x + w + 152, cy, name != "Steam")
 
 
+def _pick(s, _data):
+    """A widget pointed at in the picture of the desktop."""
+    x, y, w, h = 24, 12, s.w - 48, s.h - 24
+    _mini(s, x, y, w, h)
+    u = w / 190
+    left, top, wide, tall = x + w - 57 * u, y + 26 * u, 50 * u, 27 * u
+    im = s.im.copy()                                # the line goes around it, not over it
+    s.rect(left - 2, top - 2, wide + 4, tall + 4, 4 * u + 2, s.t.accent)
+    k = previews.K
+    box = [round(v * k) for v in (left + .5, top + .5, left + wide - .5, top + tall - .5)]
+    s.im.paste(im.crop(box), box[:2])
+    s.cursor(left + wide * .55, top + tall * .6)
+
+
 def _city(s, _data):
     """Typing a city."""
     t, x, w = s.t, 16, s.w - 32
@@ -416,7 +440,25 @@ def _place(s, _data):
     x, w = 14, s.w - 28
     s.card(x, 26, w, 78, 12)
     s.text(x + 13, 43, "Place", 11, s.t.txt2)
-    s.cursor(s.segments(x + 11, 56, w - 22, ("Bottom", "Top"), 0) + 24, 81)
+    s.cursor(s.segments(x + 11, 56, w - 22, ("Left", "Bottom", "Top", "Right"), 0) + 16, 81)
+
+
+def _dock_side(s, data):
+    """A standing dock, with the name of the app that is pointed at."""
+    apps = previews.sample_apps(data)[:4]
+    height = len(apps) * 58 + 24
+    x, y = 26, (s.h - height) / 2
+    s.glass(x, y, 74, height, 20)
+    for i, app in enumerate(apps):
+        big, cy = 58 if i == 1 else 46, y + 12 + 58 * (i + 0.5)
+        s.app(app, x + 14 + big / 2, cy, big)
+        if i in (0, 1, 3):
+            s.rect(x + 6, cy - 2, 4, 4, 2, s.t.txt3)
+    cy, name = y + 12 + 58 * 1.5, apps[1]["name"]
+    wide = min(170, s.text(0, -40, name, 13, semi=True) + 26)
+    s.card(x + 86, cy - 15, wide, 30, 9)
+    s.text(x + 99, cy, name, 13, semi=True, room=wide - 24)
+    s.cursor(x + 50, cy + 8)
 
 
 def _menu(s, data, which):
@@ -608,7 +650,7 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
+_SCENES = {"pick": _pick, "dock_side": _dock_side, "corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
            "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
            "kinds": _kinds, "piles_pair": _piles_pair, "pile": _pile, "award": _award, "week": _week, "steam_pair": _steam_pair, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}

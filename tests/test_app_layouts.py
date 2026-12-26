@@ -92,6 +92,19 @@ class AppsWidgetTests(unittest.TestCase):
                     self.assertLessEqual(x + size / 2, dock.W, (count, px))
             dock.destroy()
 
+    def test_a_standing_dock_opens_the_app_that_was_clicked(self):
+        for edge in ('left', 'right'):
+            self.mgr.launch.reset_mock()
+            dock = DockWidget(self.mgr, dict(self.group, edge=edge))
+            self.assertGreater(dock.H, dock.W)
+            for x1, y1, x2, y2 in dock.icon_boxes():
+                self.assertTrue(0 <= x1 and x2 <= dock.W and 0 <= y1 and y2 <= dock.H)
+            x1, y1, x2, y2 = dock.icon_boxes()[4]
+            event = SimpleNamespace(x=round((x1 + x2) / 2), y=round((y1 + y2) / 2), x_root=0, y_root=0)
+            dock._on_press(event); dock._on_release(event)
+            self.mgr.launch.assert_called_once_with('C:/none/4.exe')
+            dock.destroy()
+
     def test_empty_dock_offers_to_add_apps(self):
         empty = DockWidget(self.mgr, dict(self.group, apps=[]))
         next(s for s in empty._spots if 'click' in s)['click']()

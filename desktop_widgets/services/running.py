@@ -72,8 +72,10 @@ def _target(path: str) -> str | None:
         return _program(path)
     if low.endswith(".lnk"):
         try:
+            from desktop_widgets.services.shortcuts import working
             from desktop_widgets.utils import resolve_lnk
-            target = resolve_lnk(path)
+            path = working(path)
+            target = path and resolve_lnk(path)
         except Exception:
             target = None
         if target and target.lower().endswith(".exe"):

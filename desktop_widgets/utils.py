@@ -32,6 +32,16 @@ def push_desktop(hwnd: int) -> None:
         pass
 
 
+def bring_forward(hwnd: int) -> None:
+    """Put a window in front of the other apps, without making it active."""
+    try:
+        hwnd = ctypes.windll.user32.GetAncestor(hwnd, 2)
+        for after in (-1, -2):                      # always on top, and then not anymore: it stays in front
+            ctypes.windll.user32.SetWindowPos(hwnd, ctypes.c_void_p(after), 0, 0, 0, 0, 0x0003 | 0x0010)
+    except Exception:
+        pass
+
+
 def allow_dnd_from_explorer(hwnd: int) -> None:
     """
     Allow drag-and-drop from Explorer even when running as Administrator.
@@ -194,65 +204,6 @@ def setup_wmdrop(hwnd: int, root, callback) -> None:
     allow_dnd_from_explorer._roots[hwnd] = root
 
 
-def create_desktop_shortcut(target_path: str, name: str) -> bool:
-    """
-    Create a .lnk shortcut on the user's Desktop pointing to target_path.
-    Returns True on success. Uses win32com if available, falls back to
-    a PowerShell one-liner so it works without pywin32 too.
-    """
-    desktop = os.path.join(os.path.expanduser("~"), "Desktop")
-    # Also try the shell-known Desktop path (handles OneDrive redirections)
-    try:
-        import ctypes.wintypes as wt
-        buf = ctypes.create_unicode_buffer(260)
-        # CSIDL_DESKTOPDIRECTORY = 0x0010
-        ctypes.windll.shell32.SHGetFolderPathW(None, 0x0010, None, 0, buf)
-        if buf.value:
-            desktop = buf.value
-    except Exception:
-        pass
-
-    safe_name = "".join(c for c in name if c not in r'\/:*?"<>|').strip() or "shortcut"
-    lnk_path = os.path.join(desktop, safe_name + ".lnk")
-    if "://" in target_path:                        # a game link: that is a .url file
-        try:
-            from desktop_widgets.config import URL_APPS
-            icon = (URL_APPS.get(target_path) or {}).get("icon_path")
-            with open(os.path.join(desktop, safe_name + ".url"), "w", encoding="utf-8") as f:
-                f.write(f"[InternetShortcut]\nURL={target_path}\n" + (f"IconIndex=0\nIconFile={icon}\n" if icon else ""))
-            return True
-        except OSError:
-            return False
-
-    # Try win32com first (cleanest)
-    try:
-        import win32com.client
-        shell = win32com.client.Dispatch("WScript.Shell")
-        lnk = shell.CreateShortcut(lnk_path)
-        lnk.TargetPath = target_path
-        lnk.WorkingDirectory = os.path.dirname(target_path)
-        lnk.save()
-        return True
-    except Exception:
-        pass
-
-    # Fallback: PowerShell
-    try:
-        ps = (
-            f'$ws=New-Object -ComObject WScript.Shell;'
-            f'$s=$ws.CreateShortcut("{lnk_path}");'
-            f'$s.TargetPath="{target_path}";'
-            f'$s.WorkingDirectory="{os.path.dirname(target_path)}";'
-            f'$s.Save()'
-        )
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps],
-            capture_output=True, timeout=8, creationflags=0x08000000,
-        )
-        return r.returncode == 0
-    except Exception:
-        return False
-
 # ── String util ────────────────────────────────────────────
 def clip(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
@@ -308,6 +259,9 @@ def _extract(path: str, size: int):
         r = _shell_icon(path, size)
         return r or _letter_tile(path, size)
     if path.lower().startswith('shell:') or path.lower().endswith(('.lnk', '.url', '.appref-ms')):
+        if not path.lower().startswith('shell:') and not os.path.isfile(path):     # thrown away: our copy
+            from desktop_widgets.services.shortcuts import working
+            path = working(path) or path
         if path.lower().endswith('.lnk'):
             r = _shortcut_icon(path, size)
             if r: return r
@@ -600,7 +554,8 @@ def launch_app(path: str) -> None:
         return
     # .lnk files (UWP/Store apps, shortcuts) — always use os.startfile
     if path.lower().endswith((".lnk", ".url", ".appref-ms")):
-        try: os.startfile(path)
+        from desktop_widgets.services.shortcuts import working
+        try: os.startfile(working(path) or path)
         except Exception as e:
             tk.messagebox.showerror("Error", str(e))
         return

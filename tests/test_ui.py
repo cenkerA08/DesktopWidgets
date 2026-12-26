@@ -8,11 +8,11 @@ from PIL import Image
 from types import SimpleNamespace
 from unittest.mock import patch, Mock
 
-from desktop_widgets import config
+from desktop_widgets import config, utils
 from desktop_widgets.widgets.group_widget import GroupWidget
 from desktop_widgets.ui.add_widget_screen import AddWidgetScreen
 from desktop_widgets.ui.components import RoundedButton
-from desktop_widgets.ui.settings_screen import SettingsScreen
+from desktop_widgets.ui.settings_screen import SettingsScreen, widget_name
 from desktop_widgets.ui.drawing import rounded_image
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
@@ -57,21 +57,60 @@ class WidgetUiTests(unittest.TestCase):
             while screen.autostart is None and time.time() < end:
                 self.root.update()
         self.assertIs(screen.autostart, True)
-        self.mgr.tray_bar = Mock(rect=lambda: (0, 0, 140, 44), image=Image.new('RGBA', (140, 44)))
-        spot = SimpleNamespace(x=screen.px + 5, y=screen.py + 5)
-        screen._pick_corner(spot)
+        left, top, right, bottom = screen.screen
+        def spot(x, y):                                             # at a part of the screen
+            return SimpleNamespace(x=screen.px + screen.pw * x, y=screen.py + screen.ph * y)
+        def click(at, to=None):
+            screen._press(at)
+            screen._over(to or at)
+            screen._release(to or at)
+        bar = (right - 200, bottom - 80, 140, 44)
+        self.mgr.tray_bar = Mock(rect=lambda: bar, image=Image.new('RGBA', (140, 44)))
+        click(spot(.02, .02))
         self.assertEqual(self.data['tray_corner'], 'top_left')
-        screen._pick_corner(SimpleNamespace(x=screen.px + screen.pw // 2, y=spot.y))
+        click(spot(.5, .02))
         self.assertEqual(self.data['tray_corner'], 'top_left')      # the middle is not a corner
+        group = {'id': 1, 'name': 'Programs', 'apps': [], 'x': left + 24, 'y': bottom - 400, 'units': 2, 'layout': 'icons'}
+        widget = GroupWidget(self.mgr, group)
+        self.mgr.all_widgets = lambda: [widget]
+        x, y, w, h = widget.rect()
+        on_it = spot((x + w / 2 - left) / (right - left), (y + h / 2 - top) / (bottom - top))
+        on_bar = spot((bar[0] + 70 - left) / (right - left), (bar[1] + 22 - top) / (bottom - top))
+        click(on_bar, on_it)                                        # dragging the bar over a widget
+        self.assertEqual(self.data['tray_corner'], 'bottom_left')
+        self.assertFalse(screen.closed)
+        click(on_bar)                                               # a click on the bar where it is
+        self.assertEqual(widget_name(widget), 'Programs')
         screen._set_mode('light')
         self.assertEqual((self.data['mode'], screen.t.bg), ('light', config.get_theme(self.data).bg))
-        screen.close()
+        self.mgr.edit_widget = Mock()
+        click(on_it)
+        self.mgr.edit_widget.assert_called_once_with(widget, front=True)
+        self.assertTrue(screen.closed)
 
     def tearDown(self):
         self.root.destroy()
         self.root = self.mgr = None
         gc.collect()   # free Tk on the main thread
         self.saver.stop()
+
+    def test_a_widget_comes_forward_and_goes_back(self):
+        import ctypes
+        user = ctypes.WinDLL('user32')
+        for call in (user.GetAncestor, user.GetWindow):
+            call.restype, call.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_uint]
+        ours, other = tk.Toplevel(self.root), tk.Toplevel(self.root)
+        self.root.update()
+        def in_front():
+            window, sought = user.GetAncestor(ours.winfo_id(), 2), user.GetAncestor(other.winfo_id(), 2)
+            while window and window != sought:
+                window = user.GetWindow(window, 2)              # the next one below
+            return bool(window)
+        for _ in range(2):
+            utils.push_desktop(ours.winfo_id())
+            self.assertFalse(in_front())
+            utils.bring_forward(ours.winfo_id())
+            self.assertTrue(in_front())
 
     def test_rounded_widget_and_negative_geometry(self):
         self.data['groups'].append({'id': 1, 'name': 'Programs', 'apps': [], 'x': 60, 'y': 60, 'units': 2, 'layout': 'icons'})

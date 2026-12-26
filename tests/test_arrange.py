@@ -140,11 +140,17 @@ class ManagerTests(unittest.TestCase):
             self.assert_no_overlap()
         self.assertEqual(self.mgr.data["stacks"], [])
 
-    def assert_dock_in_place(self, bottom=True):
+    def assert_dock_in_place(self, edge="bottom"):
         x, y, w, h = self.mgr.dock.rect()
         gap = round(24 * self.mgr.dock.k)
-        self.assertAlmostEqual(x + w / 2, (AREA[0] + AREA[2]) / 2, delta=1)
-        self.assertEqual(y, AREA[3] - gap - h if bottom else AREA[1] + gap)
+        self.assertEqual(self.mgr.dock.edge, edge)
+        self.assertEqual(w < h, edge in ("left", "right"))
+        if edge in ("left", "right"):
+            self.assertAlmostEqual(y + h / 2, (AREA[1] + AREA[3]) / 2, delta=1)
+            self.assertEqual(x, AREA[2] - gap - w if edge == "right" else AREA[0] + gap)
+        else:
+            self.assertAlmostEqual(x + w / 2, (AREA[0] + AREA[2]) / 2, delta=1)
+            self.assertEqual(y, AREA[3] - gap - h if edge == "bottom" else AREA[1] + gap)
 
     def test_there_is_only_one_dock(self):
         dock = self.mgr.set_look(self.mgr.wins[2], "dock")
@@ -156,25 +162,60 @@ class ManagerTests(unittest.TestCase):
         add.assert_called_once_with(2)
         self.assertEqual([g.get("layout") for g in self.mgr.data["groups"]].count("dock"), 1)
 
-    def test_dock_stays_in_the_middle_of_the_bottom_or_top(self):
+    def test_dock_stays_in_the_middle_of_its_edge(self):
         dock = self.mgr.set_look(self.mgr.wins[2], "dock")
-        dock.move_to(True)
-        self.assert_dock_in_place()
-        dock.move_to(False)
-        self.assert_dock_in_place(bottom=False)
-        dock.group["apps"] = dock.group["apps"][:3]
-        self.mgr._refresh_group(2)
-        self.assert_dock_in_place(bottom=False)
-        self.assertEqual(dock._snapped(77, AREA[3] - 200, AREA)[1], AREA[3] - round(24 * dock.k) - dock.size_px[1])
-        dock.move_to(True)
-        for style in ("tidy", "balanced", "dashboard", "bottom"):
-            self.mgr.auto_arrange(style)
-            self.assert_dock_in_place()
+        apps = list(dock.group["apps"])
+        for edge in ("bottom", "left", "top", "right"):
+            dock.group["apps"] = list(apps)
+            self.mgr._refresh_group(2)
+            dock.move_to(edge)
+            self.assert_dock_in_place(edge)
             self.assert_no_overlap()
+            dock.group["apps"] = dock.group["apps"][:3]
+            self.mgr._refresh_group(2)
+            self.assert_dock_in_place(edge)
+            for style in ("tidy", "balanced", "dashboard", "bottom"):
+                self.mgr.auto_arrange(style)
+                self.assert_dock_in_place(edge)
+                self.assert_no_overlap()
+            dock.restore_home()                                 # the next start
+            self.assert_dock_in_place(edge)
+
+    def test_widgets_go_back_when_the_dock_leaves_again(self):
+        dock = self.mgr.set_look(self.mgr.wins[2], "dock")
+        dock.move_to("bottom")
+        left, other = self.mgr.wins[1], self.mgr.wins[3]
+        for widget, y in ((left, 500), (other, 800)):
+            widget._home_block().update(x=24, y=y)
+            widget.restore_home()
+        dock.move_to("left")
+        self.assertGreater(left.rect()[0], 24)
+        other._home_block().update(x=1500, y=300)               # moved by hand in the meantime
+        other.restore_home()
+        dock.move_to("right")
+        self.assertEqual(left.rect()[:2], (24, 500))
+        self.assertEqual(other.rect()[:2], (1500, 300))
+        self.assert_no_overlap()
+
+    def test_dock_goes_to_the_edge_it_is_dragged_to(self):
+        dock = self.mgr.set_look(self.mgr.wins[2], "dock")
+        for edge, x, y in (("right", 2400, 700), ("top", 1200, 90), ("left", 60, 600), ("bottom", 1300, 1300)):
+            x, y = x - dock.W // 2, y - dock.H // 2
+            land = dock._landing(x, y, AREA)
+            self.assertEqual(dock._snapped(x, y, AREA), land[:2])
+            self.assertEqual((dock.edge, dock.size_px), (edge, land[2:]))
+
+    def test_docks_from_before_stay_high_or_low(self):
+        dock = self.mgr.set_look(self.mgr.wins[2], "dock")
+        dock.group.pop("edge", None)
+        for y, edge in ((1300, "bottom"), (24, "top")):
+            dock.group["y"] = y
+            dock.restore_home()
+            self.assert_dock_in_place(edge)
 
     def test_a_widget_put_on_the_dock_moves_aside(self):
         dock = self.mgr.set_look(self.mgr.wins[2], "dock")
-        dock.move_to(True)
+        dock.move_to("bottom")
         other = self.mgr.wins[1]
         x, y = dock.rect()[:2]
         other._home_block().update(x=x, y=y)
