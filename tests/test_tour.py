@@ -31,6 +31,15 @@ class PagesTests(unittest.TestCase):
         self.assertEqual(titles("1.1.1"), ["A whole new look", "The dock", "Tiles", "Music in colour", "Make it yours",
                                            "The right size", "All your games, found"])
 
+    def test_who_skipped_many_versions_first_sees_the_big_changes(self):
+        everything = tour.pages_since("1.1.14", "1.1.1")
+        first, rest = tour.split(everything)
+        self.assertEqual([p.title for _v, p in first], ["A whole new look", "The dock", "All your games, found", "Today",
+                                                        "Collections", "Clear glass"])
+        self.assertEqual(len(first) + len(rest), len(everything))
+        few = tour.pages_since("1.1.14", "1.1.10")
+        self.assertEqual(tour.split(few), (few, []))
+
     def test_every_page_is_short_and_has_its_pictures(self):
         data = config._default()
         for version, pages in tour.TOURS.items():
@@ -62,6 +71,15 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(screen.closed)
         tour.Tour(mgr, "1.1.5")._open("apps/dock")
         self.assertEqual(opened, [("apps", "dock")])
+
+    def test_the_rest_is_one_click_away(self):
+        screen = tour.Tour(SimpleNamespace(root=self.root, data=config._default()), "1.1.14", "1.1.1")
+        rest = list(screen.rest)
+        screen.go(len(screen.pages) - 1)
+        screen._see_rest()
+        self.assertEqual(screen.pages[screen.at], rest[0])
+        self.assertEqual((screen.rest, screen.closed), ([], False))
+        screen.close()
 
     def test_update_window_shows_the_picture_or_else_the_notes(self):
         jpeg = io.BytesIO()

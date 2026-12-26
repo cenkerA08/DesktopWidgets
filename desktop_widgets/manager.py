@@ -1026,7 +1026,7 @@ class Manager:
         from desktop_widgets.services.release_notes import load_notes
         from desktop_widgets.ui import tour
         version = tour.latest()
-        tour.Tour(self, version, "0.0.1", notes=load_notes(version, config.DATA_DIR))
+        tour.Tour(self, version, "0.0.1", notes=load_notes(version, config.DATA_DIR), everything=True)
 
     def edit_widget(self, widget, front: bool = False) -> None:
         """front: show the widget over other windows while it is edited."""

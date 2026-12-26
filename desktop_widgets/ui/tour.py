@@ -25,6 +25,7 @@ from desktop_widgets.ui.tiles import _rgb
 W, H, SIDE = 880, 634, 28
 COVER_H, PIC_H = 495, 288           # the opening picture (16:9), and the ones of the other pages
 STEP_W, STEP_H, STEP_PIC = 264, 184, 128
+MANY = 7                            # more pages than this are split up
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class Page:
     steps: tuple = ()               # ((picture, caption), ...)
     action: tuple = field(default=())   # (button text, what it opens)
     changed: str = ""               # only for who had this version: a change to something it brought
+    big: bool = False               # shown first to who skipped many versions; keep these to about six
 
 
 TOURS = {
@@ -55,7 +57,7 @@ TOURS = {
         Page("Clear glass", "See your wallpaper right through your widgets. The text stays easy to read, whatever is behind it.",
              "clear", 1.0,
              (("bar:settings", "Click the gear in the corner bar"), ("colours", "Choose Clear at Colours"),
-              ("see", "Your wallpaper shines through")), ("Open Settings", "settings")),
+              ("see", "Your wallpaper shines through")), ("Open Settings", "settings"), big=True),
     ],
     "1.1.11": [
         Page("The dock on the side", "The dock can stand at the left or the right of your screen now. Drag it there, or "
@@ -71,7 +73,7 @@ TOURS = {
         Page("Collections", "Your games in piles of covers. Click a pile and it opens in the same place.",
              "piles_pair", 0.86,
              (("pile:shut", "Click a pile to open it"), ("pile:open", "One click starts a game"),
-              ("kinds", "Have Tabs? Switch in Edit widget")), ("Add Collections", "apps/piles")),
+              ("kinds", "Have Tabs? Switch in Edit widget")), ("Add Collections", "apps/piles"), big=True),
         Page("More from Steam", "See how far you are in your games, and how much you played. Put them side by side if you like.",
              "steam_pair", 1.0,
              (("nav:steam", "Click +, then choose Steam"), ("award", "Click a game for what is next"),
@@ -91,7 +93,7 @@ TOURS = {
         Page("Today", "The time, the date and the weather in one widget. The weather shows after you type your city.",
              "today/days", 1.05,
              (("bar:add", "Click + in the corner bar"), ("nav:today", "Choose Today"),
-              ("city", "Type your city")), ("Add Today", "today/days")),
+              ("city", "Type your city")), ("Add Today", "today/days"), big=True),
         Page("Tick it off", "Notes can be a to-do list now. Click a box when something is done.",
              "notes/large", 1.1,
              (("todo:add", "Point at a note, click the list"), ("todo:type", "Type, and Enter for the next"),
@@ -101,7 +103,7 @@ TOURS = {
         Page("All your games, found", "Steam, Epic, Xbox, EA and more: installed games show up by themselves. Pick, and see "
              "your widget fill up.", "adding", 1.08,
              (("menu:add", "Right-click a widget, Add apps"), ("find", "Type a few letters"),
-              ("picker", "Pick as many as you like"))),
+              ("picker", "Pick as many as you like")), big=True),
         Page("The dock in its place", "There is one dock now, always in the middle of an edge of your screen. Drag it to another one.",
              "apps/dock", 1.85,
              (("menu:apps", "Right-click the dock"), ("menu:edit", "Click Edit widget"),
@@ -109,11 +111,12 @@ TOURS = {
     ],
     "1.1.5": [
         Page("A whole new look", "Your widgets are made of glass now, in the colours of your wallpaper. Dark or light.",
-             "cover"),
-        Page("The dock", "Your favourite apps in one slim bar, at any edge of your screen. A dot shows what is running.",
+             "cover", big=True),
+        Page("The dock", "Your favourite apps in one slim bar, at any edge of your screen. "
+             "Click to open or show one, right-click to close it.",
              "apps/dock", 1.85,
              (("bar:add", "Click + in the corner bar"), ("cards:0", "Choose Apps, then Dock"),
-              ("picker", "Pick your apps")), ("Add a dock", "apps/dock")),
+              ("picker", "Pick your apps")), ("Add a dock", "apps/dock"), big=True),
         Page("Tiles", "The app you use most gets the biggest tile, and every tile has its app's colour.",
              "apps/tiles", 0.94,
              (("menu:apps", "Right-click an apps widget"), ("menu:edit", "Click Edit widget"),
@@ -141,6 +144,15 @@ def pages_since(version: str, since: str = "") -> list:
     found = [v for v in TOURS if _version_key(v) <= now and (_version_key(v) > before if before else v == version)]
     return [(v, page) for v in sorted(found, key=_version_key) for page in TOURS[v]
             if not page.changed or before >= _version_key(page.changed)]
+
+
+def split(pages: list) -> tuple[list, list]:
+    """(what to show first, the rest). Nobody walks through many pages, so who
+    skipped a lot of versions first gets only what changed most."""
+    big = [entry for entry in pages if entry[1].big]
+    if len(pages) <= MANY or not big:
+        return pages, []
+    return big, [entry for entry in pages if not entry[1].big]
 
 
 def latest() -> str:
@@ -816,9 +828,11 @@ def paint(what: str, data: dict, t, w: int, h: int, zoom: float = 1.0, back=None
 # ── The window ─────────────────────────────────────────────
 
 class Tour:
-    def __init__(self, mgr, version: str, since: str = "", notes=()):
+    def __init__(self, mgr, version: str, since: str = "", notes=(), everything: bool = False):
         self.mgr, self.notes, self.version = mgr, notes, version
-        self.pages = pages_since(version, since) or pages_since(version)
+        self.pages, self.rest = pages_since(version, since) or pages_since(version), []
+        if not everything:
+            self.pages, self.rest = split(self.pages)
         self.t, self.at, self.closed = config.get_theme(mgr.data), 0, False
         self._images: dict = {}
         self.win, self.cv = open_window(mgr, W, H, self.t)
@@ -923,6 +937,8 @@ class Tour:
         last = self.at == len(self.pages) - 1
         x = W - SIDE
         buttons = [("Done" if last else "Next", lambda: self.go(self.at + 1), True)]
+        if last and self.rest:
+            buttons.append((f"See {len(self.rest)} more", self._see_rest, False))
         if page.action:
             buttons.append((page.action[0], lambda: self._open(page.action[1]), False))
         for text, command, accent in buttons:
@@ -964,6 +980,10 @@ class Tour:
             self.mgr.open_ready_made()
         else:
             self.mgr.show_add_picker(*what.split("/"))
+
+    def _see_rest(self) -> None:
+        self.pages, self.rest = self.pages + self.rest, []
+        self.go(self.at + 1)
 
     def _all_changes(self) -> None:
         from desktop_widgets.ui.changelog_screen import ChangelogScreen
