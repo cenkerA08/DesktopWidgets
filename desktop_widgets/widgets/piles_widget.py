@@ -217,7 +217,7 @@ class PilesWidget(Painted, StackWidget):
         if self._launched[0] == path and now - self._launched[1] < 0.8:
             return
         self._launched = path, now
-        self.mgr.launch(path)
+        self.mgr.open_app(path)
         self._close_after(STARTED_MS, away=False)
 
     def _reorder(self, src: int, dst: int) -> None:

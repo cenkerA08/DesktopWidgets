@@ -20,6 +20,7 @@ from desktop_widgets.theme import ICON, R_WIN, TYPE
 from desktop_widgets.ui import glass, motion, previews, scaled as tk
 from desktop_widgets.ui.components import RoundedButton, close_button, open_window
 from desktop_widgets.ui.drawing import rounded_rect
+from desktop_widgets.ui.tiles import _rgb
 
 W, H, SIDE = 880, 634, 28
 COVER_H, PIC_H = 495, 288           # the opening picture (16:9), and the ones of the other pages
@@ -38,6 +39,12 @@ class Page:
 
 
 TOURS = {
+    "1.1.13": [
+        Page("Show and close your apps", "Your dock does more with apps that are open: bring them to the front, or close them.",
+             "open_app", 1.0,
+             (("open:dot", "A dot shows what is open"), ("open:front", "Click it to bring it to the front"),
+              ("open:close", "Right-click it to close it"))),
+    ],
     "1.1.12": [
         Page("Clear glass", "See your wallpaper right through your widgets. The text stays easy to read, whatever is behind it.",
              "clear", 1.0,
@@ -398,6 +405,71 @@ def _clear(s, data):
         s.icons(left, y + 44, w, apps, 3)
 
 
+def _app_window(s, app, x, y, w, h):
+    """An app's window: its icon and name in the bar, and grey lines."""
+    s.card(x, y, w, h, 10)
+    s.app(app, x + 18, y + 16, 16)
+    s.text(x + 32, y + 16, app["name"], 11, semi=True, room=w - 72)
+    s.icon("close", x + w - 18, y + 16, 9)
+    for i, part in enumerate((0.8, 0.6, 0.72, 0.45, 0.66, 0.5)):
+        if 40 + i * 20 + 9 < h:
+            s.rect(x + 16, y + 40 + i * 20, (w - 32) * part, 9, 4.5, s.t.btn_h)
+
+
+def _with_dots(data):
+    """Apps that can have a dot: not games that start from a link."""
+    return sorted(previews.sample_apps(data), key=lambda a: a["path"].lower().endswith(".url"))
+
+
+def _open_bar(s, apps, cx, y, size, is_open, on):
+    """A lying dock with dots. Returns the middle of the app that is pointed at."""
+    step = size * 1.24
+    w, h = step * len(apps) + size * 0.4, size * 1.6
+    x = cx - w / 2
+    s.glass(x, y, w, h, h * 0.28)
+    for i, app in enumerate(apps):
+        at = x + size * 0.2 + step * (i + 0.5)
+        s.app(app, at, y + h * 0.46, size * (1.14 if i == on else 1))
+        if i in is_open:
+            s.rect(at - 2, y + h - 7, 4, 4, 2, s.t.txt)
+    return x + size * 0.2 + step * (on + 0.5)
+
+
+def _close_menu(s, x, y):
+    s.card(x, y, 116, 66, 10)
+    s.rect(x + 5, y + 34, 106, 27, 6, s.t.accent)
+    for i, (icon, name) in enumerate((("open", "Open"), ("close", "Close"))):
+        color = th.on_color(s.t.accent) if i else s.t.txt
+        s.icon(icon, x + 20, y + 19 + i * 28.5, 11, color)
+        s.text(x + 38, y + 19 + i * 28.5, name, 11.5, color)
+    s.cursor(x + 88, y + 50)
+
+
+def _open_app(s, data):
+    """An app in front, above the dock it was clicked in."""
+    apps = _with_dots(data)[:7]
+    y = s.h - 92
+    _app_window(s, apps[3], s.w / 2 - 170, 26, 340, max(40, y - 48))
+    at = _open_bar(s, apps, s.w / 2, y, 46, (0, 3, 4), 3)
+    s.cursor(at + 4, y + 38)
+
+
+def _open(s, data, which):
+    apps, mid = _with_dots(data)[:4], s.w / 2
+    if which == "dot":
+        at = _open_bar(s, apps, mid, 34, 38, (1,), 1)
+        ring = 18
+        s.rect(at - ring / 2, 34 + 60.8 - 5 - ring / 2, ring, ring, ring / 2, _rgb(s.t.accent) + (90,))
+        s.rect(at - 3, 34 + 60.8 - 8, 6, 6, 3, s.t.accent)
+        return
+    if which == "front":
+        _app_window(s, apps[1], mid - 88, 8, 176, 70)
+        s.cursor(_open_bar(s, apps, mid, 84, 26, (1,), 1) + 3, 104)
+        return
+    at = _open_bar(s, apps, mid, 84, 26, (1,), 1)
+    _close_menu(s, at + 4, 14)
+
+
 def _colours(s, _data):
     x, w = 14, s.w - 28
     s.card(x, 26, w, 78, 12)
@@ -699,7 +771,7 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
+_SCENES = {"open_app": _open_app, "open": _open, "clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
            "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
            "kinds": _kinds, "piles_pair": _piles_pair, "pile": _pile, "award": _award, "week": _week, "steam_pair": _steam_pair, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}

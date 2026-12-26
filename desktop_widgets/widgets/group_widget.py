@@ -245,7 +245,7 @@ class GroupWidget(BaseWidget):
         """Start an app; its tile bounces as feedback."""
         if self._motion is not None:
             self._motion.bounce(idx)
-        self.mgr.launch(path)
+        self.mgr.open_app(path)
 
     def _watch_running(self) -> None:
         """Redraw when one of our apps opens or closes (checked off the UI thread)."""

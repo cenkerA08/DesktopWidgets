@@ -436,7 +436,7 @@ class DockWidget(GroupWidget):
     def _launch(self, idx, path) -> None:
         self._hops[idx] = time.perf_counter()
         self._wake()
-        self.mgr.launch(path)
+        self.mgr.open_app(path)
 
     def _reorder(self, src: int, dst: int) -> None:
         apps = self.group["apps"]

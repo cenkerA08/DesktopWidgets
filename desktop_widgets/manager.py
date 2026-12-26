@@ -9,7 +9,7 @@ import tkinter as tk
 
 import desktop_widgets.config as config
 import desktop_widgets.theme as th
-from desktop_widgets.services import arrange
+from desktop_widgets.services import app_windows, arrange, running
 from desktop_widgets.services.screens import area_for, area_scale, clamp, widget_scale, work_areas
 from desktop_widgets.theme import MARGIN
 from desktop_widgets.utils import ask_string, ask_confirm, launch_app
@@ -927,6 +927,15 @@ class Manager:
         config.save(self.data)
         launch_app(path)
 
+    def open_app(self, path: str) -> None:
+        """A click on an app: show it when it is open, start it when it is not."""
+        if app_windows.show(path):
+            from desktop_widgets.services.search import record_launch
+            record_launch(self.data, path)
+            config.save(self.data)
+        else:
+            self.launch(path)
+
     # ── Auto arrange ───────────────────────────────────────
 
     def widgets_by_area(self) -> dict:
@@ -1045,9 +1054,27 @@ class Manager:
         self.popup(self.widget_menu_items(widget))
 
     def app_ctx(self, path: str, name: str, gid: int) -> None:
-        self.popup([("Open", "open", lambda: self.launch(path)),
+        again = app_windows.windows(path) and not running.starts_more(path)
+        self.popup([("Open", "open", lambda: self.open_app(path)),
+                    *([("Open again", "add", lambda: self.launch(path))] if again else []), *self._close_items(path, name),
                     ("Edit name and icon", "edit", lambda: self.edit_app(path, gid)), None,
                     ("Remove", "delete", lambda: self.remove_app(path, gid))])
+
+    def _close_items(self, path: str, name: str) -> list:
+        """Close for an app with windows; Quit when it only runs next to the clock."""
+        if not running.is_running(path):
+            return []
+        count = len(app_windows.windows(path))
+        if count:
+            return [(f"Close {count} windows" if count > 1 else "Close", "close",
+                     lambda: self._end_app(app_windows.close, path, name))]
+        return [("Quit", "power", lambda: self._end_app(app_windows.quit_app, path, name))] if app_windows.can_quit(path) else []
+
+    def _end_app(self, how, path: str, name: str) -> None:
+        if not how(path):
+            from tkinter import messagebox
+            messagebox.showinfo(f"Could not close {name}",
+                                f"{name} runs as administrator, so only you can close it.", parent=self.root)
 
     # ── System tray ────────────────────────────────────────
 

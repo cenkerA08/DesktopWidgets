@@ -32,14 +32,15 @@ def push_desktop(hwnd: int) -> None:
         pass
 
 
-def bring_forward(hwnd: int) -> None:
+def bring_forward(hwnd: int) -> bool:
     """Put a window in front of the other apps, without making it active."""
     try:
         hwnd = ctypes.windll.user32.GetAncestor(hwnd, 2)
         for after in (-1, -2):                      # always on top, and then not anymore: it stays in front
-            ctypes.windll.user32.SetWindowPos(hwnd, ctypes.c_void_p(after), 0, 0, 0, 0, 0x0003 | 0x0010)
+            done = ctypes.windll.user32.SetWindowPos(hwnd, ctypes.c_void_p(after), 0, 0, 0, 0, 0x0003 | 0x0010)
+        return bool(done)
     except Exception:
-        pass
+        return False
 
 
 def allow_dnd_from_explorer(hwnd: int) -> None:

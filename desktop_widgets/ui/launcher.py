@@ -253,4 +253,4 @@ class Launcher:
             app = item["app"]
             if app.get("launch"):
                 config.URL_APPS[app["path"]] = {"launch": app["launch"], "icon_path": app.get("icon_path")}
-            mgr.launch(app["path"])
+            mgr.open_app(app["path"])

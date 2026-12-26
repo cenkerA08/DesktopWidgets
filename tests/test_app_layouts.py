@@ -45,7 +45,7 @@ class AppsWidgetTests(unittest.TestCase):
         data['groups'] = [{'id': 1, 'name': 'Apps', 'apps': apps, 'units': 2, 'layout': 'tiles', 'x': 20, 'y': 20}]
         data['usage'] = {'C:/none/3.exe': {'count': 9, 'last': 1}}
         self.group = data['groups'][0]
-        self.mgr = SimpleNamespace(root=self.root, data=data, launch=Mock(), add_app=Mock(), app_ctx=Mock(),
+        self.mgr = SimpleNamespace(root=self.root, data=data, open_app=Mock(), add_app=Mock(), app_ctx=Mock(),
                                    after_resize=Mock(), make_room=Mock(), all_rects=lambda **k: [], all_widgets=lambda: [])
         for target in ('desktop_widgets.config.save', 'desktop_widgets.services.running.watch',
                        'desktop_widgets.widgets.base_widget.push_desktop'):
@@ -77,7 +77,7 @@ class AppsWidgetTests(unittest.TestCase):
         event = SimpleNamespace(x=round(x), y=round(y - 10), x_root=0, y_root=0)
         for _ in range(2):                                    # a habitual double-click
             dock._on_press(event); dock._on_release(event)
-        self.mgr.launch.assert_called_once_with('C:/none/2.exe')
+        self.mgr.open_app.assert_called_once_with('C:/none/2.exe')
         dock.destroy()
 
     def test_dock_keeps_icons_inside_while_they_grow(self):
@@ -94,7 +94,7 @@ class AppsWidgetTests(unittest.TestCase):
 
     def test_a_standing_dock_opens_the_app_that_was_clicked(self):
         for edge in ('left', 'right'):
-            self.mgr.launch.reset_mock()
+            self.mgr.open_app.reset_mock()
             dock = DockWidget(self.mgr, dict(self.group, edge=edge))
             self.assertGreater(dock.H, dock.W)
             for x1, y1, x2, y2 in dock.icon_boxes():
@@ -102,7 +102,7 @@ class AppsWidgetTests(unittest.TestCase):
             x1, y1, x2, y2 = dock.icon_boxes()[4]
             event = SimpleNamespace(x=round((x1 + x2) / 2), y=round((y1 + y2) / 2), x_root=0, y_root=0)
             dock._on_press(event); dock._on_release(event)
-            self.mgr.launch.assert_called_once_with('C:/none/4.exe')
+            self.mgr.open_app.assert_called_once_with('C:/none/4.exe')
             dock.destroy()
 
     def test_empty_dock_offers_to_add_apps(self):

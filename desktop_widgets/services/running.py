@@ -17,10 +17,13 @@ import threading
 import time
 
 INTERVAL = 2.0
+_look = threading.Event()           # look again now
+_hurry_until = 0.0                  # an app was just closed: look often for a moment
 _lock = threading.Lock()
 _running: set[str] = set()          # normalised exe paths and Store app ids
 _targets: dict[str, str | None] = {}  # app path -> what runs (None: unknown / not a program)
 _wanted: set[str] = set()
+_starts_more: set[str] = set()      # shortcuts that tell a program what to do
 _version = 0
 _thread: threading.Thread | None = None
 
@@ -60,8 +63,34 @@ def is_running(path: str) -> bool:
         return bool(target) and target in _running
 
 
+def target(path: str) -> str | None:
+    """What runs when this app is open, as far as it is known."""
+    with _lock:
+        return _targets.get(path)
+
+
+def hurry() -> None:
+    """An app is closing: let its dot go soon."""
+    global _hurry_until
+    _hurry_until = time.monotonic() + 6
+    _look.set()
+
+
 def version() -> int:
     return _version
+
+
+def _has_orders(path: str, target: str) -> bool:
+    """Whether a shortcut asks for something of its own, like a game in a launcher
+    or a browser profile. An updater that starts the app itself doesn't count."""
+    import win32com.client
+    link = win32com.client.Dispatch("WScript.Shell").CreateShortCut(path)
+    return bool(link.Arguments) and os.path.normcase(link.TargetPath) == os.path.normcase(target)
+
+
+def starts_more(path: str) -> bool:
+    """Starting this always does something, also when its program is open."""
+    return path in _starts_more
 
 
 def _target(path: str) -> str | None:
@@ -74,8 +103,10 @@ def _target(path: str) -> str | None:
         try:
             from desktop_widgets.services.shortcuts import working
             from desktop_widgets.utils import resolve_lnk
-            path = working(path)
+            pinned, path = path, working(path)
             target = path and resolve_lnk(path)
+            if target and _has_orders(path, target):
+                _starts_more.add(pinned)
         except Exception:
             target = None
         if target and target.lower().endswith(".exe"):
@@ -156,4 +187,5 @@ def _loop() -> None:
             if ours != _running:
                 _running = ours
                 _version += 1
-        time.sleep(INTERVAL)
+        _look.wait(0.4 if time.monotonic() < _hurry_until else INTERVAL)
+        _look.clear()
