@@ -10,7 +10,7 @@ import colorsys
 from collections import OrderedDict
 from typing import NamedTuple
 
-from PIL import Image, ImageDraw, ImageFilter, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
 
 from desktop_widgets import theme as th
 from desktop_widgets.theme import is_light
@@ -146,6 +146,7 @@ class Card:
         self.foot = _blend(base, tone, bottom + 0.16)       # colour behind a hover label
         self.rest, self.lit = gradient(top, bottom), gradient(top + 0.10, bottom + 0.20)
         self.mask = _rounded_mask(w, h, RADIUS * k)
+        self.solid = 180 if t.clear else 255                # clear glass shows through its tiles too
         self.ring = _rounded_mask(w, h, RADIUS * k, 0, 2 * k)
         self.accent = _rgb(t.accent)
         self.running = running and kind != "big"            # the big tile says it in words
@@ -167,6 +168,8 @@ class Card:
             h = 1.0
         body = self.rest if h < 0.01 else self.lit if h > 0.99 else Image.blend(self.rest, self.lit, h)
         out = body.convert("RGBA")
+        if self.solid < 255:
+            out.putalpha(self.solid)
         size = self.icon * (1 + (0.02 if self.kind == "small" else 0.07) * lift)
         full = max(8, round(self.sprite.width * size / self.big))
         icon = self.sprite.resize((full, full), Image.Resampling.BICUBIC, reducing_gap=2.0)
@@ -182,7 +185,7 @@ class Card:
             out.paste(self.accent + (255,), (0, 0), self.ring)
         elif state == "drag":
             mask = mask.point(lambda a: a * 2 // 5)
-        out.putalpha(mask)
+        out.putalpha(ImageChops.multiply(out.getchannel("A"), mask))
         return out
 
 

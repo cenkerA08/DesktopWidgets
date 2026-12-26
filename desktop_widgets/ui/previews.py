@@ -28,7 +28,8 @@ class Stage:
             wall = back.convert("RGB").resize(self.im.size, Image.Resampling.BILINEAR)
             self.im.paste(wall)
             soft = wall.reduce(8).filter(ImageFilter.GaussianBlur(5)).resize(wall.size, Image.Resampling.BILINEAR)
-            self.back = glass._tint(soft)["light" if self.light else "dark"]
+            self.back = glass._clear(wall.reduce(4), self.light).resize(wall.size, Image.Resampling.BILINEAR) if t.clear else \
+                glass._tint(soft)["light" if self.light else "dark"]
 
     def rect(self, x, y, w, h, r, fill):
         """A rounded shape; fill may be see-through (RGBA)."""

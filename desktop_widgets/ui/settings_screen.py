@@ -33,7 +33,7 @@ COL_X = SIDE + PIC_W + 28       # the choices next to it
 COL_W = W - SIDE - COL_X
 CARD_Y, ROW_H = TOP + PIC_H + 50, 54
 HINT = "Click a widget to edit it, or a corner to move the small bar there"
-MODES = [("auto", "Auto"), ("light", "Light"), ("dark", "Dark")]
+MODES = [("auto", "Auto"), ("light", "Light"), ("dark", "Dark"), ("clear", "Clear")]
 WIDGET_SIZES = [(0.85, "Small"), (1.0, "Normal"), (1.2, "Large")]
 ICON_SIZES = [(36, "Small"), (48, "Medium"), (64, "Large")]
 

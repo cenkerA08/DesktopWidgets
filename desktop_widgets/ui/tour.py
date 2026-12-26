@@ -38,6 +38,12 @@ class Page:
 
 
 TOURS = {
+    "1.1.12": [
+        Page("Clear glass", "See your wallpaper right through your widgets. The text stays easy to read, whatever is behind it.",
+             "clear", 1.0,
+             (("bar:settings", "Click the gear in the corner bar"), ("colours", "Choose Clear at Colours"),
+              ("see", "Your wallpaper shines through")), ("Open Settings", "settings")),
+    ],
     "1.1.11": [
         Page("The dock on the side", "The dock can stand at the left or the right of your screen now. Drag it there, or "
              "choose its place.", "dock_side", 1.0,
@@ -368,6 +374,49 @@ def _pick(s, _data):
     s.cursor(left + wide * .55, top + tall * .6)
 
 
+def _through(s) -> None:
+    """From here on this picture's widgets are clear glass, over what it shows now."""
+    s.t = th.for_mode("clear")
+    s.light = th.is_light(s.t)
+    size = s.im.size
+    s.back = glass._clear(s.im.convert("RGB").reduce(4), s.light).resize(size, Image.Resampling.BILINEAR)
+
+
+def _clear(s, data):
+    """The same apps in the glass you know and in clear glass."""
+    apps, w, h, gap = previews.sample_apps(data)[:6], 290, 206, 28
+    x, y = (s.w - 2 * w - gap) / 2, (s.h - h) / 2
+    wall = s.im.copy()
+    for i, name in enumerate(("Light" if s.light else "Dark", "Clear")):
+        if i:
+            now, s.im = s.im, wall
+            _through(s)
+            s.im = now
+        left = x + i * (w + gap)
+        s.glass(left, y, w, h, 20)
+        s.text(left + 16, y + 23, name, 13, semi=True)
+        s.icons(left, y + 44, w, apps, 3)
+
+
+def _colours(s, _data):
+    x, w = 14, s.w - 28
+    s.card(x, 26, w, 78, 12)
+    s.text(x + 13, 43, "Colours", 11, s.t.txt2)
+    s.cursor(s.segments(x + 11, 56, w - 22, ("Auto", "Light", "Dark", "Clear"), 3) + 16, 81)
+
+
+def _see(s, data):
+    """Shapes going on behind a widget."""
+    for cx, cy, r, color in ((60, 30, 46, "#4cc2ff"), (s.w - 50, s.h - 26, 58, "#ff8a65"), (s.w - 80, 18, 26, "#a78bfa")):
+        s.rect(cx - r, cy - r, 2 * r, 2 * r, r, color)
+    _through(s)
+    w, h = 176, 70
+    x, y = (s.w - w) / 2, (s.h - h) / 2
+    s.glass(x, y, w, h, 14)
+    for i, app in enumerate(previews.sample_apps(data)[:3]):
+        s.app(app, x + 36 + i * 52, y + h / 2, 38)
+
+
 def _city(s, _data):
     """Typing a city."""
     t, x, w = s.t, 16, s.w - 32
@@ -650,7 +699,7 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"pick": _pick, "dock_side": _dock_side, "corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
+_SCENES = {"clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
            "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
            "kinds": _kinds, "piles_pair": _piles_pair, "pile": _pile, "award": _award, "week": _week, "steam_pair": _steam_pair, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}

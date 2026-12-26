@@ -25,7 +25,7 @@ def _default() -> dict:
     return {
         "version":  3,
         "next_id":  1,
-        "mode":     "auto",       # auto (as Windows), light or dark
+        "mode":     "auto",       # auto (as Windows), light, dark or clear
         "groups": [],         # list of {id, name, apps, x, y, units, layout}
         "stats": {
             "enabled":  False,
@@ -261,5 +261,5 @@ def save(data: dict) -> None:
 
 
 def get_theme(data: dict) -> Theme:
-    """The light or dark colours, as chosen in Settings."""
+    """The colours, as chosen in Settings."""
     return for_mode(data.get("mode", "auto"))

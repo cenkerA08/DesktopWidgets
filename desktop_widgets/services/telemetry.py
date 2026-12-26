@@ -91,7 +91,7 @@ def widget_summary(data: dict) -> dict:
         "media": bool(data.get("media", {}).get("enabled")),
         "steam": any(data.get(key, {}).get("enabled") for key in ("steam", "steam_awards", "steam_time")),
         "today": bool(data.get("today", {}).get("enabled")),
-        "theme": {"light": "Light", "dark": "Dark"}.get(data.get("mode"), "Match Windows"),
+        "theme": {"light": "Light", "dark": "Dark", "clear": "Clear"}.get(data.get("mode"), "Match Windows"),
     }
 
 

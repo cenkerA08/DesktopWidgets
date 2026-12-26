@@ -162,6 +162,7 @@ class Theme:
     danger:   str = "#ff99a4"
     up_col:   str = "#4cc2ff"
     dn_col:   str = "#6ccb5f"
+    clear:    bool = False          # widgets of see-through glass; windows stay solid
 
     def copy(self) -> "Theme":
         return Theme(**asdict(self))
@@ -183,11 +184,16 @@ PRESETS: dict[str, Theme] = {
     "Light": Theme(bg="#f5f6f9", hdr="#f5f6f9", border="#d9dbe1", hov="#eaebef", btn="#ffffff", btn_h="#f0f1f5",
                    txt="#1a1b1f", txt2="#585b64", txt3="#35373e", accent="#0067c0", ok="#0f7b0f",
                    warn="#9d5d00", danger="#c42b1c", up_col="#0067c0", dn_col="#0f7b0f"),
+    # White text on most wallpapers, dark text on bright ones (ui/glass.py picks)
+    "Clear": Theme(bg="#1b1c21", hdr="#1b1c21", txt2="#dcdee5", txt3="#eceef3", clear=True),
+    "Clear light": Theme(bg="#f6f7fa", hdr="#f6f7fa", border="#d9dbe1", hov="#eaebef", btn="#ffffff", btn_h="#f0f1f5",
+                         txt="#101114", txt2="#2e3037", txt3="#22242a", accent="#0058a6", ok="#0b660b",
+                         warn="#7d4a00", danger="#a8210f", up_col="#0058a6", dn_col="#0b660b", clear=True),
 }
 
 # What earlier versions called their light themes; all others were dark.
 OLD_LIGHT = {"Light", "Mist", "Sand", "Winter", "Porcelain", "Silver", "Ice", "Parchment"}
-MODES = ("auto", "light", "dark")
+MODES = ("auto", "light", "dark", "clear")
 _windows = [0.0, False]     # when we last asked Windows, and whether apps are light
 
 
@@ -207,6 +213,9 @@ def windows_is_light() -> bool:
 
 
 def for_mode(mode: str) -> Theme:
+    if mode == "clear":
+        from desktop_widgets.ui import glass
+        return PRESETS["Clear light" if glass.is_bright() else "Clear"]
     light = windows_is_light() if mode == "auto" else mode == "light"
     return PRESETS["Light" if light else "Dark"]
 

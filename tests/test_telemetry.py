@@ -25,7 +25,7 @@ class WidgetSummaryTests(unittest.TestCase):
             self.assertNotIn(private, sent)
 
     def test_colour_mode_is_one_of_three(self):
-        for mode, name in (('auto', 'Match Windows'), ('light', 'Light'), ('dark', 'Dark')):
+        for mode, name in (('auto', 'Match Windows'), ('light', 'Light'), ('dark', 'Dark'), ('clear', 'Clear')):
             self.assertEqual(telemetry.widget_summary({'mode': mode})['theme'], name)
 
 

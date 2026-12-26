@@ -17,11 +17,13 @@ from PIL import Image, ImageColor, ImageDraw, ImageEnhance, ImageFilter, ImageOp
 RADIUS = 20             # corners of every widget, times its scale
 SCALE = 4               # the blurred copy is this much smaller
 BLUR = 10               # in the small copy's pixels
+CLEAR_BLUR = 0.8        # the same for clear glass: shapes stay visible, fine detail doesn't disturb text
 _MOVING = {"wallpaper32.exe", "wallpaper64.exe", "lively.exe", "livelywpf.exe", "lively.ui.winui.exe"}
 
-_screens: list = []     # [((left, top, right, bottom), {"dark": image, "light": image})]
+_screens: list = []     # [((left, top, right, bottom), {"dark": image, "light": image, "clear dark": image, "clear light": image})]
 _plain: list = []        # the same screens, as they are: [(rect, image)]
 _signature = None
+_bright = [-1, False]    # the version it was measured for, and the answer
 version = 0             # goes up whenever the wallpaper changes
 
 
@@ -136,6 +138,21 @@ def _tint(image: Image.Image) -> dict:
             "light": image.point(light(248) + light(249) + light(252))}
 
 
+def _clear(image: Image.Image, light: bool) -> Image.Image:
+    """See-through glass: the wallpaper itself, with bright parts held back so
+    white text stays readable. For dark text it is the other way around."""
+    curve = [round(12 + 0.92 * v * (1 - 0.54 * v / 255)) for v in range(256)]
+    if light:
+        curve = [255 - v for v in reversed(curve)]
+    soft = ImageEnhance.Color(image.filter(ImageFilter.GaussianBlur(CLEAR_BLUR))).enhance(1.2)
+    return soft.point(curve * 3)
+
+
+def _look(t) -> str:
+    from desktop_widgets.theme import is_light
+    return ("clear " if t.clear else "") + ("light" if is_light(t) else "dark")
+
+
 def refresh() -> bool:
     """Look at the wallpaper again; True when the glass changed."""
     global _screens, _plain, _signature, version
@@ -160,7 +177,8 @@ def refresh() -> bool:
             for rect, path in monitors:
                 plain.append((rect, _place(path, rect, position, colour, span)))
                 small = plain[-1][1].filter(ImageFilter.GaussianBlur(BLUR))
-                screens.append((rect, _tint(ImageEnhance.Color(small).enhance(1.35))))
+                screens.append((rect, {**_tint(ImageEnhance.Color(small).enhance(1.35)), "clear dark": _clear(plain[-1][1], False),
+                                       "clear light": _clear(plain[-1][1], True)}))
         _screens, _plain = screens, plain
     except Exception as exc:                            # never let the backdrop stop a widget
         print(f"[glass] {exc}")
@@ -177,6 +195,15 @@ def active() -> bool:
     if _signature is None:
         refresh()
     return bool(_screens)
+
+
+def is_bright() -> bool:
+    """Whether the wallpaper is so bright that clear glass needs dark text."""
+    active()
+    if _bright[0] != version:
+        levels = [image.convert("L").resize((1, 1), Image.Resampling.BOX).getpixel((0, 0)) for _rect, image in _plain]
+        _bright[:] = [version, bool(levels) and sum(levels) / len(levels) > 150]
+    return _bright[1]
 
 
 def monitors() -> list:
@@ -197,7 +224,6 @@ def wallpaper(rect, size, t) -> Image.Image:
 
 def surface(x: int, y: int, w: int, h: int, t) -> Image.Image:
     """The glass for a window at this spot (RGB, square corners)."""
-    from desktop_widgets.theme import is_light
     w, h = max(1, int(w)), max(1, int(h))
     if not active():
         return Image.new("RGB", (w, h), t.bg)
@@ -206,7 +232,7 @@ def surface(x: int, y: int, w: int, h: int, t) -> Image.Image:
         l, top, r, b = screen[0]
         return max(l - cx, 0, cx - r) + max(top - cy, 0, cy - b)
     rect, looks = min(_screens, key=away)
-    image = looks["light" if is_light(t) else "dark"]
+    image = looks[_look(t)]
     bw, bh = min(image.width, w / SCALE), min(image.height, h / SCALE)
     bx = max(0.0, min(image.width - bw, (x - rect[0]) / SCALE))
     by = max(0.0, min(image.height - bh, (y - rect[1]) / SCALE))
@@ -227,16 +253,16 @@ def behind(x: int, y: int, w: int, h: int) -> str | None:
 _frames: dict = {}
 
 
-def _frame(w: int, h: int, r: int, light: bool):
+def _frame(w: int, h: int, r: int, look: str):
     """(shape mask, fine light edge) for a surface of this size."""
-    key = (w, h, r, light)
+    key = (w, h, r, look)
     if key not in _frames:
         k, r = 3, round(r, 2)
         mask = Image.new("L", (w * k, h * k))
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * k - 1, h * k - 1), radius=r * k, fill=255)
         ring = Image.new("L", (w * k, h * k))
         ImageDraw.Draw(ring).rounded_rectangle((0, 0, w * k - 1, h * k - 1), radius=r * k,
-                                               outline=150 if light else 34, width=k)
+                                               outline={"light": 150, "dark": 34, "clear dark": 90, "clear light": 170}[look], width=k)
         edge = Image.new("RGBA", (w, h), (255, 255, 255, 0))
         edge.putalpha(ring.reduce(k))
         if len(_frames) > 40:
@@ -247,17 +273,16 @@ def _frame(w: int, h: int, r: int, light: bool):
 
 def cut(image: Image.Image, t, r: float = RADIUS) -> Image.Image:
     """Clear the corners again after something was drawn over them."""
-    from desktop_widgets.theme import CHROMA, is_light
-    mask, _edge = _frame(image.width, image.height, r, is_light(t))
+    from desktop_widgets.theme import CHROMA
+    mask, _edge = _frame(image.width, image.height, r, _look(t))
     image.paste(ImageColor.getrgb(CHROMA) + (255,), (0, 0), mask.point(lambda a: 0 if a >= 128 else 255))
     return image
 
 
 def finish(image: Image.Image, t, r: float = RADIUS) -> Image.Image:
     """Round the corners, add the light edge and make the outside see-through."""
-    from desktop_widgets.theme import is_light
     from desktop_widgets.ui.drawing import key_out
-    mask, edge = _frame(image.width, image.height, r, is_light(t))
+    mask, edge = _frame(image.width, image.height, r, _look(t))
     out = image.convert("RGBA")
     out.alpha_composite(edge)
     out.putalpha(mask)

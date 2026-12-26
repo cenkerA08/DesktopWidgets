@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -52,6 +53,32 @@ class SoftSolidTests(unittest.TestCase):
         middle = alpha.getpixel((image.width // 2, image.height // 2))
         edge = alpha.getpixel((image.width // 2, image.height - 3))
         self.assertGreater(middle, edge)                                 # soft, not a hard box
+
+
+class ClearGlassTests(unittest.TestCase):
+    @staticmethod
+    def contrast(one, other):
+        def light(color):
+            parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            r, g, b = (v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in parts)
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        a, b = sorted((light(one), light(other)), reverse=True)
+        return (a + 0.05) / (b + 0.05)
+
+    def test_text_is_readable_on_every_wallpaper(self):
+        for wall in ('#ffffff', '#000000', '#ffd23f', '#22c1c3', '#808080', '#ff2020', '#1030ff', '#20ff20'):
+            picture = Image.new('RGB', (40, 40), wall)
+            for name in ('Clear', 'Clear light'):
+                t = theme.PRESETS[name]
+                behind = '#%02x%02x%02x' % glass._clear(picture, theme.is_light(t)).getpixel((20, 20))
+                self.assertGreater(self.contrast(t.txt, behind), 4.0, (name, wall))
+                self.assertGreater(self.contrast(t.txt2, behind), 3.0, (name, wall))
+
+    def test_a_bright_wallpaper_gets_dark_text(self):
+        for wall, name in (('#ffffff', 'Clear light'), ('#203040', 'Clear')):
+            with patch.object(glass, '_plain', [((0, 0, 40, 40), Image.new('RGB', (10, 10), wall))]), \
+                 patch.object(glass, '_bright', [-1, False]), patch.object(glass, 'active', return_value=True):
+                self.assertIs(theme.for_mode('clear'), theme.PRESETS[name])
 
 
 class OneDockTests(unittest.TestCase):
