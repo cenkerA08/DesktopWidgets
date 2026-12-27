@@ -1,11 +1,8 @@
 import json
 import tempfile
 import unittest
-from concurrent.futures import Future
 from pathlib import Path
-from unittest.mock import Mock, patch
 
-from desktop_widgets.services import updater
 from desktop_widgets.services.screens import select_area, clamp, reserve_taskbar, corner_position
 from desktop_widgets.services.release_notes import load_notes
 from desktop_widgets.services.snapping import snap
@@ -67,39 +64,6 @@ class ScreenTests(unittest.TestCase):
 
 
 class UpdateTests(unittest.TestCase):
-    release = {'tag_name': 'v99.0.0', 'assets': [
-        {'name': 'DesktopWidget_v99.0.0.zip', 'browser_download_url': 'https://example.test/update.zip'},
-        {'name': 'DesktopWidget.sha256', 'browser_download_url': 'https://example.test/checksum'}]}
-
-    def test_check_only_reads_metadata(self):
-        with patch.object(updater.sys, 'frozen', True, create=True), \
-             patch.object(updater, '_fetch_latest', return_value=self.release), \
-             patch.object(updater, '_download') as download, \
-             patch.object(updater, '_extract_and_replace') as install:
-            self.assertEqual(updater.check_for_update(), self.release)
-            download.assert_not_called()
-            install.assert_not_called()
-
-    def test_check_opens_offer_without_installing(self):
-        root = Mock()
-        root.grab_current.return_value = None
-        future = Future()
-        future.set_result(self.release)
-        with patch.object(updater, 'ThreadPoolExecutor') as executor, \
-             patch('desktop_widgets.ui.update_screen.UpdateScreen') as screen, \
-             patch.object(updater, 'apply_update') as install:
-            executor.return_value.submit.return_value = future
-            updater.start_update_check(root)
-            root.after.call_args.args[1]()
-            install.assert_not_called()
-            screen.assert_called_once()
-
-    def test_checksum_missing_is_not_offered(self):
-        release = dict(self.release, assets=self.release['assets'][:1])
-        with patch.object(updater.sys, 'frozen', True, create=True), \
-             patch.object(updater, '_fetch_latest', return_value=release):
-            self.assertIsNone(updater.check_for_update())
-
     def test_version_specific_cached_notes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'release_notes.json'

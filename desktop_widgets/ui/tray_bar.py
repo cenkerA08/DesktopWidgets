@@ -208,6 +208,15 @@ class TrayBar:
 
     # ── Drawing ────────────────────────────────────────────
 
+    def mark_update(self) -> None:
+        """A dot at the gear while a new version waits in Settings."""
+        if self._waiting() != self._dot:
+            self._paint()
+
+    def _waiting(self) -> bool:
+        updates = getattr(self.mgr, "updates", None)
+        return updates is not None and updates.state in ("ready", "failed") and updates.card is None
+
     def redraw(self) -> None:
         """Everything again, after a change of place, wallpaper or colours."""
         self.t = config.get_theme(self.mgr.data)
@@ -239,6 +248,7 @@ class TrayBar:
         x, y, w, h = self._shape()
         radius = min(h / 2, LINE_H / 2 + (RADIUS - LINE_H / 2) * _part(h, LINE_H, 2 * RADIUS))
 
+        self._dot = self._waiting()
         image = self._glass.copy()
         ink = ImageColor.getrgb(self.t.txt)
         for i, (key, _icon) in enumerate(self.BUTTONS):
@@ -265,6 +275,12 @@ class TrayBar:
             sx, sy = big.width / 2 - (cx - px) * step, big.height / 2 - (cy - py) * step
             mask = big.resize((side, side), Image.Resampling.LANCZOS, box=(sx, sy, sx + side * step, sy + side * step))
             image.paste(ink, (px, py), mask.point(lambda v, a=shown: round(v * a)))
+            if key == "settings" and self._dot:
+                side, r = round(7 * k), round(ICON_SIZE * k / 2)
+                spot = Image.new("L", (side * many, side * many))
+                ImageDraw.Draw(spot).ellipse((0, 0, spot.width - 1, spot.height - 1), fill=round(255 * shown))
+                image.paste(ImageColor.getrgb(self.t.accent), (round(cx + r - side / 2), round(cy - r - side / 2)),
+                            spot.reduce(many))
 
         rest = 1 - _part(tall, 0, 0.45)
         if rest > 0:

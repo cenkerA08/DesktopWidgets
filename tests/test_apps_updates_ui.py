@@ -11,7 +11,6 @@ from desktop_widgets import config
 from desktop_widgets.services.apps import app_entry, cache_store_icon
 from desktop_widgets.services import updater
 from desktop_widgets.utils import launch_app
-from desktop_widgets.ui.update_screen import UpdateScreen
 from desktop_widgets.ui.tray_bar import TrayBar
 from desktop_widgets.widgets.group_widget import GroupWidget
 import os
@@ -167,12 +166,6 @@ class NewUiTests(unittest.TestCase):
         gc.collect()   # free Tk on the main thread
         self.saver.stop()
 
-    def test_later_never_downloads(self):
-        with patch.object(updater, 'apply_update') as install:
-            screen = UpdateScreen(self.root, {'tag_name': 'v99', 'body': 'Release notes'})
-            screen.close()
-            install.assert_not_called()
-
     def test_post_update_notes_are_scrollable_and_close(self):
         from desktop_widgets.ui.changelog_screen import ChangelogScreen
         screen = ChangelogScreen(self.mgr, '99.0.0', ['## Improvements', '- Change'] * 30)
@@ -180,39 +173,6 @@ class NewUiTests(unittest.TestCase):
         self.assertGreater(screen.win.winfo_width(), 500)
         screen._close()
         self.assertFalse(screen.win.winfo_exists())
-
-    def test_update_stays_responsive_and_restart_runs_on_ui_thread(self):
-        future = Future()
-        restart = Mock()
-        before = Mock()
-        with patch('desktop_widgets.ui.update_screen.ThreadPoolExecutor') as pool:
-            pool.return_value.submit.return_value = future
-            screen = UpdateScreen(self.root, {'tag_name': 'v99'}, before)
-            screen.start()
-            screen.start()
-            self.root.update_idletasks()
-            before.assert_called_once()
-            pool.return_value.submit.assert_called_once()
-            screen.close()
-            self.assertTrue(screen.win.winfo_exists())
-            screen.events.put(('Downloading update', 0.5))
-            screen.poll()
-            self.assertIn('50%', screen.status.cget('text'))
-            future.set_result(restart)
-            screen.poll()
-            restart.assert_called_once()
-
-    def test_update_failure_allows_retry_and_close(self):
-        future = Future()
-        future.set_result(False)
-        with patch('desktop_widgets.ui.update_screen.ThreadPoolExecutor') as pool:
-            pool.return_value.submit.return_value = future
-            screen = UpdateScreen(self.root, {'tag_name': 'v99'})
-            screen.start()
-            screen.poll()
-            self.assertFalse(screen.busy)
-            self.assertIn('could not finish', screen.status.cget('text'))
-            screen.close()
 
     def test_add_apps_dialog_is_centered_with_screen_margin(self):
         from desktop_widgets.ui.app_picker import AppPicker

@@ -26,6 +26,7 @@ from desktop_widgets.widgets.steam_widget import SteamWidget
 from desktop_widgets.widgets.today_widget import TodayWidget
 from desktop_widgets.ui import glass, motion
 from desktop_widgets.ui.context_menu import ContextMenu
+from desktop_widgets.services.updates import Updates
 from desktop_widgets.ui.settings_screen import SettingsScreen
 from desktop_widgets.ui.tray_bar import TrayBar
 
@@ -94,7 +95,9 @@ class Manager:
         self._read_wallpaper()
 
         self._create_all()
+        self.updates = Updates(self)
         self.tray_bar = TrayBar(self)
+        self.updates.watch(self.tray_bar.mark_update)
         self.root.update_idletasks()            # windows exist now, still invisible
         self._tidy_after_update()
 

@@ -390,7 +390,7 @@ def github_release(version: str, zip_path: Path) -> None:
     upload_url = release_response.json()["upload_url"].split("{")[0]
     assets = [zip_path, zip_path.with_name("DesktopWidget.sha256")]
     cover = PROJECT_DIR / "desktop_widgets" / "assets" / "whats_new" / f"{version}.jpg"
-    if cover.exists():                       # the update window shows it before installing
+    if cover.exists():                       # the update window of versions up to 1.1.15 shows it
         assets.append(Path(shutil.copy(cover, BUILD_DIR / "whats-new.jpg")))
     for asset in assets:
         for previous in release_response.json().get("assets", []):

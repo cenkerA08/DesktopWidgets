@@ -26,7 +26,7 @@ from desktop_widgets.version import VERSION
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
-W, H, SIDE = 840, 664, 28
+W, H, SIDE = 840, 718, 28
 TOP = 76                        # upper edge of the picture
 PIC_W, PIC_H = 480, 270
 COL_X = SIDE + PIC_W + 28       # the choices next to it
@@ -72,6 +72,8 @@ class SettingsScreen:
         self.cv.bind("<B1-Motion>", self._drag, add="+")
         self.build()
         self.win.focus_force()
+        mgr.updates.watch(self._updates_changed)
+        mgr.updates.look_if_old()
         self._run(self._task_exists, self._show_autostart)
         self._live()
 
@@ -136,10 +138,11 @@ class SettingsScreen:
 
         # Everything else
         card = t.btn
-        rounded_rect(cv, SIDE, CARD_Y, W - SIDE, CARD_Y + 4 * ROW_H, R_PANEL, fill=card, outline=t.border)
+        rounded_rect(cv, SIDE, CARD_Y, W - SIDE, CARD_Y + 5 * ROW_H, R_PANEL, fill=card, outline=t.border)
         rows = (("Ready-made desktop", "Choose your widgets again and get them in a neat layout", self._ready_made_button),
                 ("Quick launcher", self._launcher_text(), self._launcher_picker),
                 ("Start with Windows", self._autostart_text(), self._autostart_switch),
+                ("Updates", self._updates_text(), self._updates_buttons),
                 ("Your data", "Widgets and settings are saved on this PC", self._data_button))
         for i, (title, detail, control) in enumerate(rows):
             y = CARD_Y + i * ROW_H
@@ -155,7 +158,7 @@ class SettingsScreen:
                 made.pack()
                 cv.create_window(W - SIDE - 16, y + ROW_H // 2, window=holder, anchor="e")
         cv.create_text(SIDE, H - 26, anchor="w", font=TYPE["caption"], fill=t.txt2,
-                       text=f"DesktopWidget {VERSION}  ·  Updates are checked at startup, you choose when to install")
+                       text=f"DesktopWidget {VERSION}")
         news = cv.create_text(W - SIDE, H - 26, anchor="e", font=TYPE["caption"], fill=t.accent, text="What’s new")
         cv.tag_bind(news, "<ButtonRelease-1>", lambda e: self._leave(mgr.open_tour))
         cv.tag_bind(news, "<Enter>", lambda e: (cv.itemconfigure(news, fill=t.txt), cv.config(cursor="hand2")))
@@ -337,6 +340,36 @@ class SettingsScreen:
                           padx=12).pack(side="right", padx=(0, 8))
         self.cv.create_window(W - SIDE - 16, CARD_Y + ROW_H // 2, window=parent, anchor="e")
 
+    def _updates_text(self) -> str:
+        up = self.mgr.updates
+        return {"looking": "Looking for a new version…", "current": "You have the newest version",
+                "ready": f"Version {up.version} is ready", "failed": f"Version {up.version} is ready",
+                "offline": "Could not look for a new version. Is this PC online?",
+                "installing": f"Updating to {up.version}…",
+                "source": "This copy runs from source, so it does not update itself"}.get(up.state, "")
+
+    def _updates_buttons(self, parent):
+        up, t = self.mgr.updates, self._card_theme()
+        self._updates_shown = up.state
+        if up.state in ("ready", "failed"):
+            RoundedButton(parent, "Update", lambda: self._leave(up.install), t, accent=True, height=32,
+                          padx=16).pack(side="right")
+        elif up.state in ("current", "offline"):
+            RoundedButton(parent, "Look again", up.look, t, height=32, padx=12).pack(side="right")
+        if up.state not in ("source", "installing"):
+            names = {True: "Tell me at startup", False: "Only show it here"}
+            def choose(on):
+                up.set_tell(on)
+                self.build()
+            RoundedButton(parent, names[up.tell], lambda: self.mgr.popup(
+                [(name, "check" if on == up.tell else None, lambda on=on: choose(on)) for on, name in names.items()]),
+                t, icon="chevron_down", height=32, padx=12).pack(side="right", padx=(0, 8))
+        self.cv.create_window(W - SIDE - 16, CARD_Y + 3 * ROW_H + ROW_H // 2, window=parent, anchor="e")
+
+    def _updates_changed(self) -> None:
+        if not self.closed and self.mgr.updates.state != self._updates_shown:
+            self.build()
+
     def _data_button(self, parent):
         return RoundedButton(parent, "Open folder", lambda: os.startfile(config.DATA_DIR), self._card_theme(),
                              height=32, padx=12)
@@ -404,5 +437,6 @@ class SettingsScreen:
     def close(self) -> None:
         if not self.closed:
             self.closed = True
+            self.mgr.updates.unwatch(self._updates_changed)
             motion.vanish(self.win)
             self.mgr.settings_screen = None

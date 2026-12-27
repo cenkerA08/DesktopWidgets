@@ -27,7 +27,7 @@ class WidgetUiTests(unittest.TestCase):
         self.mgr = SimpleNamespace(root=self.root, data=self.data, wins={}, focus=None,
                                    all_rects=lambda **kw: [], after_resize=Mock(), make_room=Mock(),
                                    stack_wins={}, docs_wins={}, all_widgets=lambda: [], tray_bar=None,
-                                   apply_theme=Mock(), show_add_picker=Mock(), open_arranger=Mock())
+                                   apply_theme=Mock(), show_add_picker=Mock(), open_arranger=Mock(), updates=Mock(state='source', version=''))
         self.saver = patch('desktop_widgets.config.save')
         self.saver.start()
 

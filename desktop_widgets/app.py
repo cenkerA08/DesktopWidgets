@@ -202,9 +202,7 @@ def main() -> None:
         app.root.after(1500, _celebrate)
 
         app.root.after(10000, startup.renew_task)
-        from desktop_widgets.services.updater import start_update_check
-        start_update_check(app.root, before_install=lambda: config.save(app.data),
-                           theme=config.get_theme(app.data))
+        app.updates.start()
         app.run()
     except Exception:
         import traceback

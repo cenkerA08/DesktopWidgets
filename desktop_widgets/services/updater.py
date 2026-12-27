@@ -1,12 +1,11 @@
 """
-updater.py — Auto-updater for DesktopWidget.
-Checks GitHub for a newer release, downloads and installs it, then restarts.
+updater.py — Finds a newer release on GitHub, downloads and installs it, then
+restarts. When that happens is decided in updates.py.
 Only active inside a PyInstaller frozen build.
 """
 from __future__ import annotations
 import os, sys, json, shutil, tempfile, subprocess
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 
 from desktop_widgets.services.safe_io import parse_sha256_text, safe_extract_zip, verify_sha256
 
@@ -22,20 +21,12 @@ API_URL     = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 TIMEOUT     = 8
 UPDATE_FLAG = "--updated"
 
-PICTURE_LIMIT = 3 * 1024 * 1024
 
-
-def _fetch_latest() -> dict | None:
-    try:
-        req = urllib.request.Request(
-            API_URL,
-            headers={"User-Agent": "DesktopWidget-Updater",
-                     "Accept": "application/vnd.github+json"}
-        )
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return json.loads(r.read().decode())
-    except Exception:
-        return None
+def _fetch_latest() -> dict:
+    req = urllib.request.Request(API_URL, headers={"User-Agent": "DesktopWidget-Updater",
+                                                   "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        return json.loads(r.read().decode())
 
 
 def _find_zip(release: dict):
@@ -69,21 +60,6 @@ def _download(url: str, dest: str, progress=None) -> None:
                 progress('Downloading update', received / total if total else None)
     if not os.path.isfile(dest) or os.path.getsize(dest) <= 0:
         raise RuntimeError("Downloaded update is empty.")
-
-
-def _fetch_picture(release: dict) -> bytes | None:
-    """The opening picture of the new version, for the update window. Optional."""
-    url = next((a.get("browser_download_url") for a in release.get("assets", [])
-                if a.get("name") == "whats-new.jpg"), None)
-    if not url:
-        return None
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "DesktopWidget-Updater"})
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
-            data = response.read(PICTURE_LIMIT + 1)
-        return data if len(data) <= PICTURE_LIMIT else None
-    except Exception:
-        return None
 
 
 def _download_text(url: str) -> str:
@@ -151,69 +127,35 @@ def _write_swap_bat(install_dir: str, pending: list, exe_path: str) -> str:
     return bat
 
 
-def _log_update_error(message: str) -> None:
+def log(message: str) -> None:
     try:
         print(f"[updater] {message}")
     except Exception:
         pass
 
 
-def check_for_update() -> dict | None:
-    """Read release metadata only; never download or install an update."""
-    if not getattr(sys, "frozen", False):
-        return   # source run — skip
-    if UPDATE_FLAG in sys.argv:
-        return   # just updated — skip
-    if not GITHUB_REPO or GITHUB_REPO.startswith("YOUR_"):
-        return   # not configured
+def can_update() -> bool:
+    """Only the installed app updates itself, not a copy that runs from source."""
+    return bool(getattr(sys, "frozen", False) and GITHUB_REPO and not GITHUB_REPO.startswith("YOUR_"))
 
+
+def just_updated() -> bool:
+    return UPDATE_FLAG in sys.argv
+
+
+def find_update() -> dict | None:
+    """The newer release, or None. Reads its details only; raises when GitHub
+    can't be reached."""
     release = _fetch_latest()
-    if not release:
-        return
-
-    tag = release.get("tag_name", "")
-    try:
-        if compare_versions(tag, VERSION) <= 0:
-            return   # already up to date
-    except Exception:
-        return   # already up to date
-
+    if compare_versions(release.get("tag_name", ""), VERSION) <= 0:
+        return None
     url, fname = _find_zip(release)
     if not url:
-        return   # no zip asset
-    checksum_url, checksum_name = _find_checksum(release, fname)
-    if not checksum_url:
-        _log_update_error("Release has no SHA-256 checksum asset; refusing automatic update.")
-        return
-
-    picture = _fetch_picture(release)
-    return dict(release, picture=picture) if picture else release
-
-
-def start_update_check(root, before_install=lambda: None, theme=None) -> None:
-    """Check off-thread; ask on the Tk thread before any download or install."""
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="update-check")
-    future = pool.submit(check_for_update)
-    pool.shutdown(wait=False)
-
-    def poll():
-        if not future.done():
-            root.after(150, poll)
-            return
-        try:
-            release = future.result()
-        except Exception as exc:
-            _log_update_error(str(exc))
-            return
-        if not release:
-            return
-        # Avoid stealing an active welcome/settings dialog's grab.
-        if root.grab_current():
-            root.after(1000, poll)
-            return
-        from desktop_widgets.ui.update_screen import UpdateScreen
-        UpdateScreen(root, release, before_install, theme=theme)
-    root.after(150, poll)
+        return None      # still being uploaded
+    if not _find_checksum(release, fname)[0]:
+        log("Release has no SHA-256 checksum asset; refusing automatic update.")
+        return None
+    return release
 
 
 def apply_update(release: dict, progress=None, restart=True):
@@ -238,20 +180,20 @@ def apply_update(release: dict, progress=None, restart=True):
             else:
                 _download(url, tmp_zip)
             actual_sha = verify_sha256(tmp_zip, expected_sha)
-            _log_update_error(f"Verified update SHA-256: {actual_sha}")
+            log(f"Verified update SHA-256: {actual_sha}")
         except Exception as e:
             try:
                 os.remove(tmp_zip)
             except Exception:
                 pass
-            _log_update_error(f"Update verification failed: {e}")
+            log(f"Update verification failed: {e}")
             return False
 
         try:
             if progress: progress('Installing update', None)
             pending = _extract_and_replace(tmp_zip, install_dir)
         except Exception as e:
-            _log_update_error(f"Update extraction failed: {e}")
+            log(f"Update extraction failed: {e}")
             return False
 
     try:
@@ -261,7 +203,7 @@ def apply_update(release: dict, progress=None, restart=True):
                           {"version": release["tag_name"].lstrip("v"),
                            "body": release.get("body") or ""})
     except Exception as exc:
-        _log_update_error(f"Could not save release notes: {exc}")
+        log(f"Could not save release notes: {exc}")
 
     if progress: progress('Ready to restart', 1.0)
     if not restart:
