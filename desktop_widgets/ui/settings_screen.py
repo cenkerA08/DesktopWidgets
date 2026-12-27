@@ -26,12 +26,12 @@ from desktop_widgets.version import VERSION
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
-W, H, SIDE = 840, 718, 28
+W, H, SIDE = 840, 724, 28
 TOP = 76                        # upper edge of the picture
 PIC_W, PIC_H = 480, 270
 COL_X = SIDE + PIC_W + 28       # the choices next to it
 COL_W = W - SIDE - COL_X
-CARD_Y, ROW_H = TOP + PIC_H + 50, 54
+CARD_Y, ROW_H = TOP + PIC_H + 50, 46
 HINT = "Click a widget to edit it, or a corner to move the search bar there"
 MODES = [("auto", "Auto"), ("light", "Light"), ("dark", "Dark"), ("clear", "Clear")]
 WIDGET_SIZES = [(0.85, "Small"), (1.0, "Normal"), (1.2, "Large")]
@@ -138,18 +138,19 @@ class SettingsScreen:
 
         # Everything else
         card = t.btn
-        rounded_rect(cv, SIDE, CARD_Y, W - SIDE, CARD_Y + 5 * ROW_H, R_PANEL, fill=card, outline=t.border)
         rows = (("Ready-made desktop", "Choose your widgets again and get them in a neat layout", self._ready_made_button),
                 ("Quick launcher", self._launcher_text(), self._launcher_picker),
                 ("Start with Windows", self._autostart_text(), self._autostart_switch),
                 ("Updates", self._updates_text(), self._updates_buttons),
-                ("Your data", "Widgets and settings are saved on this PC", self._data_button))
+                ("Your data", "Widgets and settings are saved on this PC", self._data_button),
+                ("Feedback", "Tell us about a problem or an idea", self._feedback_button))
+        rounded_rect(cv, SIDE, CARD_Y, W - SIDE, CARD_Y + len(rows) * ROW_H, R_PANEL, fill=card, outline=t.border)
         for i, (title, detail, control) in enumerate(rows):
             y = CARD_Y + i * ROW_H
             if i:
                 cv.create_line(SIDE + 1, y, W - SIDE - 1, y, fill=t.border)
-            cv.create_text(SIDE + 18, y + 18, text=title, anchor="w", font=TYPE["body"], fill=t.txt)
-            line = cv.create_text(SIDE + 18, y + 37, text=detail, anchor="w", font=TYPE["caption"], fill=t.txt2)
+            cv.create_text(SIDE + 18, y + 15, text=title, anchor="w", font=TYPE["body"], fill=t.txt)
+            line = cv.create_text(SIDE + 18, y + 32, text=detail, anchor="w", font=TYPE["caption"], fill=t.txt2)
             if control == self._autostart_switch:
                 self._autostart_line = line
             holder = tk.Frame(cv, bg=card)
@@ -369,6 +370,10 @@ class SettingsScreen:
 
     def _data_button(self, parent):
         return RoundedButton(parent, "Open folder", lambda: os.startfile(config.DATA_DIR), self._card_theme(),
+                             height=32, padx=12)
+
+    def _feedback_button(self, parent):
+        return RoundedButton(parent, "Send feedback", lambda: self._leave(self.mgr.open_feedback), self._card_theme(),
                              height=32, padx=12)
 
     def _card_theme(self):

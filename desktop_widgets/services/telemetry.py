@@ -4,12 +4,14 @@ What leaves the machine:
   /ping      install_id (random UUID), app version, Windows version and widget
              counts (no names) — at startup and every 10 minutes while running
   /feedback  install_id, app version, rating 1–5, optional text — only when sent
+  /message   install_id, app version, Windows version, kind and text — feedback
+             written in Settings, only when sent
 
 The server derives the country from the connection (Cloudflare does this) and
 never stores the IP address. data["telemetry"]["enabled"] = False turns pings off.
 """
 from __future__ import annotations
-import json, os, platform, threading, urllib.request, uuid
+import json, os, platform, threading, urllib.error, urllib.request, uuid
 from datetime import date, datetime
 
 # Set this to your deployed Worker URL (see backend/README.md); empty disables
@@ -123,18 +125,33 @@ def send_feedback(data: dict, version: str, rating: int, text: str, on_done=None
     threading.Thread(target=run, daemon=True, name="telemetry-feedback").start()
 
 
+def send_message(data: dict, version: str, kind: str, text: str) -> str:
+    """Feedback from Settings: "sent", "limit" (enough for today), "offline" or
+    "failed". Waits for the answer, so not for the main thread."""
+    status = _send("/message", {"install_id": state(data)["install_id"], "version": version,
+                                "os": f"Windows {platform.release()}", "kind": kind, "text": text.strip()[:4000]})
+    return "sent" if 200 <= status < 300 else {0: "offline", 429: "limit"}.get(status, "failed")
+
+
 def _post(path: str, payload: dict) -> bool:
+    return 200 <= _send(path, payload) < 300
+
+
+def _send(path: str, payload: dict) -> int:
+    """The HTTP status of the answer; 0 without one."""
     url = _url()
     if not url:
-        return False
+        return 0
     try:
         # Not the requests library: that takes 12 MB of memory for this one message.
         request = urllib.request.Request(url + path, json.dumps(payload).encode(), method="POST",
                                          headers={"User-Agent": "DesktopWidgets", "Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=6) as response:
-            return 200 <= response.status < 300
+            return response.status
+    except urllib.error.HTTPError as err:
+        return err.code
     except Exception:
-        return False
+        return 0
 
 
 def _parse(value: str) -> date | None:

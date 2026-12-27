@@ -4,6 +4,7 @@ A small Cloudflare Worker with a D1 (SQLite) database. It stores:
 
 - **installs**: one row per installation (random ID, country, version, last seen)
 - **feedback**: ratings and comments from the in-app feedback card
+- **messages**: problems and ideas people send from Settings
 
 Cloudflare tells the Worker which country each request comes from, so the app
 never has to send location and the IP address is never stored. The free plan
@@ -79,6 +80,18 @@ Cloudflare's free plan allows 100,000 Worker requests and D1 writes a day, which
 at one heartbeat per 10 minutes is roughly 700 people with the app open all
 day. Past that, raise `HEARTBEAT_MINUTES` in `desktop_widgets/services/telemetry.py`
 (and `ONLINE_MINUTES` in `src/index.js`) or move to the $5/month Workers plan.
+
+## Feedback from Settings (one-time database update)
+
+Settings → Feedback sends a problem, an idea or something else. Add its table to
+the existing database once, then deploy:
+
+```bat
+npx wrangler d1 execute desktopwidgets --remote --file=migrations/0003_messages.sql
+npx wrangler deploy
+```
+
+It shows up under **Feedback** on the dashboard. One install can send 10 a day.
 
 ## When the app asks for feedback
 

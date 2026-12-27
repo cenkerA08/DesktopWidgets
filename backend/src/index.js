@@ -5,6 +5,7 @@ import { MAP_PATHS, MAP_VIEWBOX } from "./worldmap.js";
 //
 //   POST /ping      {install_id, version, os}              -> 204
 //   POST /feedback  {install_id, version, rating, text}    -> 204
+//   POST /message   {install_id, version, os, kind, text}   -> 204
 //   GET  /stats     Authorization: Bearer <ADMIN_TOKEN>    -> JSON summary
 //   GET  /dashboard the stats page (asks for the admin token in the browser)
 //   GET  /map.json  country outlines for the dashboard map
@@ -14,6 +15,8 @@ import { MAP_PATHS, MAP_VIEWBOX } from "./worldmap.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_FEEDBACK_PER_DAY = 3;
+const MAX_MESSAGES_PER_DAY = 10;
+const MESSAGE_KINDS = ["problem", "idea", "other"];
 
 export default {
   async fetch(request, env) {
@@ -21,6 +24,7 @@ export default {
     try {
       if (request.method === "POST" && url.pathname === "/ping") return await ping(request, env);
       if (request.method === "POST" && url.pathname === "/feedback") return await feedback(request, env);
+      if (request.method === "POST" && url.pathname === "/message") return await message(request, env);
       if (request.method === "GET" && url.pathname === "/stats") return await stats(request, env);
       if (request.method === "GET" && url.pathname === "/map.json") {
         // Country outlines for the dashboard map (public shape data, no user data).
@@ -124,6 +128,24 @@ async function feedback(request, env) {
   return new Response(null, { status: 204 });
 }
 
+// Feedback written in Settings. Unlike a review it has no rating, and keeps its line breaks.
+async function message(request, env) {
+  const body = await readBody(request);
+  const text = String(body.text ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f]/g, " ").trim().slice(0, 4000);
+  if (!MESSAGE_KINDS.includes(body.kind) || !text) throw new Error("message");
+  const now = new Date().toISOString();
+  const { n } = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM messages WHERE install_id = ?1 AND created_at >= ?2"
+  ).bind(body.install_id, now.slice(0, 10)).first();
+  if (n >= MAX_MESSAGES_PER_DAY) return new Response(null, { status: 429 });
+  await env.DB.prepare(
+    `INSERT INTO messages (install_id, version, os, country, kind, text, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+  ).bind(body.install_id, clean(body.version, 20), clean(body.os, 40), request.cf?.country || "XX",
+         body.kind, text, now).run();
+  return new Response(null, { status: 204 });
+}
+
 async function stats(request, env) {
   const auth = request.headers.get("Authorization") || "";
   if (!env.ADMIN_TOKEN || auth !== `Bearer ${env.ADMIN_TOKEN}`) {
@@ -132,7 +154,7 @@ async function stats(request, env) {
   const since = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r.results);
   const onlineSince = new Date(Date.now() - ONLINE_MINUTES * 6e4).toISOString();
-  const [countries, versions, totals, ratings, recent, online, widgetRows, daily, people, reviewers] =
+  const [countries, versions, totals, ratings, recent, online, widgetRows, daily, people, reviewers, messages] =
     await Promise.all([
     all(`SELECT country, COUNT(*) AS installs,
                 SUM(last_seen >= ?1) AS active_30d, SUM(last_online >= ?2) AS online
@@ -161,6 +183,9 @@ async function stats(request, env) {
                                           ORDER BY created_at DESC LIMIT 1)
          ORDER BY COALESCE(i.last_online, i.last_seen) DESC LIMIT 1000`),
     all(`SELECT COUNT(DISTINCT install_id) AS n FROM feedback`),
+    // Still works before migrations/0003_messages.sql was run.
+    all(`SELECT created_at, version, os, country, kind, text, substr(install_id, 1, 8) AS who FROM messages
+         ORDER BY created_at DESC LIMIT 200`).catch(() => []),
   ]);
   const onlineNow = online.reduce((sum, row) => sum + row.n, 0);
   for (const p of people) {
@@ -169,6 +194,6 @@ async function stats(request, env) {
   }
   return Response.json({ now: new Date().toISOString(),
                          totals: { ...totals[0], online_now: onlineNow, reviewers: reviewers[0]?.n || 0 },
-                         online_countries: online, countries, versions, ratings, recent_feedback: recent,
+                         online_countries: online, countries, versions, ratings, recent_feedback: recent, messages,
                          daily, people, widgets: widgetStats(widgetRows) });
 }

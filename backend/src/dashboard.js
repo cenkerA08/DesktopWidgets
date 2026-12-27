@@ -171,6 +171,10 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
   .big-rating { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
   .big-rating b { font-size: 36px; letter-spacing: -.02em; }
 
+  .kind { border-radius: 99px; padding: 2px 9px; font-weight: 600; color: var(--txt); background: var(--line); }
+  .kind.problem { background: #eb626333; }
+  .kind.idea { background: #3d8bfd33; }
+
   /* Login */
   #login { max-width: 440px; margin: 10vh auto 0; }
   #login form { display: flex; gap: 8px; margin-top: 14px; }
@@ -276,6 +280,17 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
       <div class="more"><button class="btn" id="more" hidden>Show more</button></div>
     </div>
 
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h2>Feedback</h2><span class="sub" id="messages-sub"></span>
+        <div class="tools"><div class="seg" role="group" aria-label="Feedback shown">
+          <button data-msg="all" aria-pressed="true">All</button>
+          <button data-msg="problem" aria-pressed="false">Problems</button>
+          <button data-msg="idea" aria-pressed="false">Ideas</button>
+          <button data-msg="other" aria-pressed="false">Other</button>
+        </div></div></div>
+      <div class="reviews" id="messages"></div>
+    </div>
+
     <div class="grid split">
       <div class="card">
         <div class="card-head"><h2>Reviews</h2><span class="sub" id="reviews-sub"></span>
@@ -309,7 +324,7 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
 <script>
 (function () {
   var KEY = 'dw-admin-token';
-  var data = null, metric = 'active_30d', zoom = 'world', who = 'all', rev = 'all', shown = 50;
+  var data = null, metric = 'active_30d', zoom = 'world', who = 'all', rev = 'all', msg = 'all', shown = 50;
   var regionNames = null;
   try { regionNames = new Intl.DisplayNames(undefined, { type: 'region' }); } catch (e) {}
   var SVGNS = 'http://www.w3.org/2000/svg';
@@ -574,6 +589,25 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     el('more').textContent = 'Show more (' + fmt(list.length - shown) + ')';
   }
 
+  // ── Feedback from Settings ──────────────────────────
+  function drawMessages() {
+    var box = el('messages'); box.textContent = '';
+    var all = data.messages || [], kinds = { problem: 'Problem', idea: 'Idea', other: 'Other' };
+    var items = all.filter(function (m) { return msg === 'all' || m.kind === msg; });
+    el('messages-sub').textContent = fmt(all.length) + ' latest';
+    if (!items.length) { box.appendChild(make('div', 'empty', 'No feedback here yet.')); return; }
+    items.forEach(function (m) {
+      var item = make('div', 'review'); var meta = make('div', 'meta');
+      meta.appendChild(make('span', 'kind ' + m.kind, kinds[m.kind] || m.kind));
+      [ago(m.created_at), countryName(m.country), 'v' + (m.version || '?'), m.os].forEach(function (part) {
+        if (part) meta.appendChild(make('span', null, part)); });
+      meta.appendChild(make('span', 'id', m.who || ''));
+      item.appendChild(meta);
+      item.appendChild(make('p', null, m.text));
+      box.appendChild(item);
+    });
+  }
+
   // ── Reviews ─────────────────────────────────────────
   function drawReviews() {
     var box = el('reviews'); box.textContent = '';
@@ -643,6 +677,7 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     if (map) drawMap();
     drawInstalls();
     drawPeople();
+    drawMessages();
     drawReviews();
     el('updated').textContent = 'Live \u00b7 updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
@@ -678,6 +713,7 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
   segment('data-metric', function (v) { metric = v; if (data && map) drawMap(); });
   segment('data-zoom', function (v) { zoom = v; if (data && map) drawMap(); });
   segment('data-who', function (v) { who = v; shown = 50; if (data) drawPeople(); });
+  segment('data-msg', function (v) { msg = v; if (data) drawMessages(); });
   segment('data-rev', function (v) { rev = v; if (data) drawReviews(); });
   el('search').addEventListener('input', function () { shown = 50; if (data) drawPeople(); });
   el('more').addEventListener('click', function () { shown += 100; drawPeople(); });

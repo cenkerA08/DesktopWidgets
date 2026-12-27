@@ -23,3 +23,16 @@ CREATE TABLE IF NOT EXISTS feedback (
   created_at  TEXT NOT NULL              -- ISO timestamp
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
+
+-- Feedback written in Settings: a problem, an idea or something else.
+CREATE TABLE IF NOT EXISTS messages (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  install_id  TEXT NOT NULL,
+  version     TEXT NOT NULL DEFAULT '',
+  os          TEXT NOT NULL DEFAULT '',
+  country     TEXT NOT NULL DEFAULT 'XX',
+  kind        TEXT NOT NULL CHECK (kind IN ('problem', 'idea', 'other')),
+  text        TEXT NOT NULL,
+  created_at  TEXT NOT NULL              -- ISO timestamp
+);
+CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);

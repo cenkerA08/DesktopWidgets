@@ -80,6 +80,7 @@ class Manager:
         self.tray_bar: TrayBar | None = None
         self._add_picker: tk.Toplevel | None = None
         self._editor = None
+        self.write_screen = None                # Send feedback, while it is open
         self.practice = None                    # the card of the first start
 
         # Root window (invisible)
@@ -1023,6 +1024,13 @@ class Manager:
             return
         from desktop_widgets.ui.add_widget_screen import AddWidgetScreen
         self._add_picker = AddWidgetScreen(self, kind, look).win
+
+    def open_feedback(self) -> None:
+        from desktop_widgets.ui.write_screen import WriteScreen
+        if self.write_screen is None:
+            self.write_screen = WriteScreen(self)
+        else:
+            self.write_screen.win.lift()
 
     def open_tour(self) -> None:
         """What's new, with the releases before it."""

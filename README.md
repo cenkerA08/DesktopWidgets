@@ -22,6 +22,9 @@ of the widgets in use (for example "3 folders, 40 apps, media widget on"). No
 names, folder titles, files, notes or browsing data are collected, and the IP
 address is not stored. Now and then the app asks for optional feedback.
 
+Feedback you write in **Settings → Feedback** is sent only when you press Send,
+with the same random install ID, the app version and the Windows version.
+
 The Today widget can show the weather. Only when you type a city, that city is
 sent to [Open-Meteo](https://open-meteo.com) (weather data under CC BY 4.0).
 
