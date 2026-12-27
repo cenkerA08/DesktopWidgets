@@ -314,13 +314,13 @@ def _album(s, x, y, track):
     s.paste(image, x, y)
 
 
-def _media(look):
+def _media(look, dx=0):
     def paint(s, _data):
         from desktop_widgets.widgets import media_widget as mw
         from desktop_widgets.ui import media_looks as looks
         geo = mw.geometry(look)
         w = geo.width
-        x, y = s.panel(w, geo.height)
+        x, y = s.panel(w, geo.height, dx)
         track = mw._Track()
         track.title, track.artist, track.art_img = "Midnight Coastline", "Harbour Lights", _sunset()
         accent = mw._song_accent(track.art_img, s.t)

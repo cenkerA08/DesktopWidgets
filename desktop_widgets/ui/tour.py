@@ -41,6 +41,20 @@ class Page:
 
 
 TOURS = {
+    "1.1.16": [
+        Page("Three new music players", "A record that spins, a small square cover, or bars that move while your music plays.",
+             "new_players", 0.85,
+             (("bar:add", "Click + in the search bar"), ("nav:media", "Choose Media"),
+              ("looks", "Pick the one you like")), ("Choose a player", "media/record")),
+        Page("Search in the corner", "The line in the corner is a search bar now. It is always there, in the look of your widgets.",
+             "search", 1.6,
+             (("bar:search", "Click to find apps and games"), ("bar:add", "Add a widget with +"),
+              ("bar:settings", "The gear opens Settings"))),
+        Page("Tell us what you think", "Something not working, or an idea for a new widget? You can send it from the app now.",
+             "feedback", 1.1,
+             (("bar:settings", "Click the gear in the search bar"), ("send", "Click Send feedback"),
+              ("write", "Write it down and press Send")), ("Open Settings", "settings")),
+    ],
     "1.1.14": [
         Page("See what you are using", "The app you are using has a strip under it in the dock. Other open apps keep their dot.",
              "used", 1.0,
@@ -206,6 +220,9 @@ def _bar(s, _data, which):
     t, w, h = s.t, min(260, s.w - 24), 42
     x, y = (s.w - w) / 2, (s.h - h) / 2 - 4
     s.card(x, y, w, h, 15)
+    if which == "search":
+        s.rect(x + 5, y + 4, w - 102, 34, 11, th.mix(t.bg, t.txt, 0.14))
+        at = x + 104, y + h / 2 + 4
     s.icon("search", x + 24, y + h / 2, 15)
     s.text(x + 42, y + h / 2, "Search", 12, t.txt2)
     s.rect(x + w - 92, y + 11, 1, h - 22, 0, th.mix(t.bg, t.txt, 0.2))
@@ -216,6 +233,72 @@ def _bar(s, _data, which):
             at = cx + 6, y + h / 2 + 7
         s.icon(name, cx, y + h / 2, 16, th.on_color(t.accent) if name == which else t.txt)
     s.cursor(*at)
+
+
+def _search(s, data):
+    """The search bar below a widget, as wide as it is."""
+    t, x, top = s.t, (s.w - 360) / 2, (s.h - 156) / 2
+    s.glass(x, top, 360, 100, 20)
+    s.icons(x, top + 14, 360, previews.sample_apps(data)[:5], 5)
+    y = top + 112
+    s.glass(x, y, 360, 44, 16)
+    s.icon("search", x + 26, y + 22, 16)
+    s.text(x + 46, y + 22, "Search apps, games and files", 13, t.txt2)
+    s.rect(x + 263, y + 12, 1, 20, 0, _rgb(t.txt) + (40,))
+    s.icon("add", x + 290, y + 22, 16)
+    s.icon("settings", x + 334, y + 22, 16)
+    s.cursor(x + 214, y + 26)
+
+
+def _feedback(s, _data):
+    """The window to write in."""
+    t, w, h = s.t, 440, 226
+    x, y = (s.w - w) / 2, (s.h - h) / 2
+    s.card(x, y, w, h, 14)
+    s.text(x + 20, y + 25, "Send feedback", 14, semi=True)
+    s.segments(x + 20, y + 44, w - 40, ("Problem", "Idea", "Something else"), 1)
+    s.rect(x + 20, y + 88, w - 40, 78, 10, t.border)
+    s.rect(x + 21, y + 89, w - 42, 76, 9, t.btn)
+    s.text(x + 34, y + 107, "A widget that shows my calendar, next to Today.", 12.5)
+    s.rect(x + w - 104, y + h - 48, 84, 32, 9, t.accent)
+    s.text(x + w - 62, y + h - 32, "Send", 12.5, th.on_color(t.accent), semi=True, anchor="mm")
+    s.cursor(x + w - 46, y + h - 28)
+
+
+def _send(s, _data):
+    """The Feedback row of Settings."""
+    t, x, w = s.t, 14, s.w - 28
+    s.card(x, 32, w, 58, 12)
+    s.text(x + 14, 52, "Feedback", 12.5)
+    s.text(x + 14, 70, "A problem or an idea", 10, t.txt2)
+    s.rect(x + w - 112, 46, 100, 30, 8, t.border)
+    s.rect(x + w - 111, 47, 98, 28, 7, t.btn)
+    s.text(x + w - 62, 61, "Send feedback", 11.5, anchor="mm")
+    s.cursor(x + w - 44, 66)
+
+
+def _write(s, _data):
+    t, x, w = s.t, 14, s.w - 28
+    s.card(x, 14, w, 100, 12)
+    s.rect(x + 11, 25, w - 22, 44, 8, t.border)
+    s.rect(x + 12, 26, w - 24, 42, 7, t.btn)
+    s.text(x + 22, 39, "What would you like to see?", 11.5, t.txt2)
+    s.rect(x + w - 79, 77, 68, 28, 8, t.accent)
+    s.text(x + w - 45, 91, "Send", 12, th.on_color(t.accent), semi=True, anchor="mm")
+    s.cursor(x + w - 32, 95)
+
+
+def _new_players(s, data):
+    """The three new types next to each other."""
+    for look, dx in (("record", -283), ("album", 0), ("wave", 283)):
+        previews._media(look, dx)(s, data)
+
+
+def _looks(s, _data):
+    x, w = 14, s.w - 28
+    s.card(x, 26, w, 78, 12)
+    s.text(x + 13, 43, "Type", 11, s.t.txt2)
+    s.cursor(s.segments(x + 11, 56, w - 22, ("Record", "Album", "Wave"), 0) + 26, 81)
 
 
 def _cards(s, data, on):
@@ -785,7 +868,8 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"used": _used, "strip": _strip, "open_app": _open_app, "open": _open, "clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
+_SCENES = {"new_players": _new_players, "looks": _looks, "search": _search, "feedback": _feedback, "send": _send, "write": _write,
+           "used": _used, "strip": _strip, "open_app": _open_app, "open": _open, "clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
            "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
            "kinds": _kinds, "piles_pair": _piles_pair, "pile": _pile, "award": _award, "week": _week, "steam_pair": _steam_pair, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}
