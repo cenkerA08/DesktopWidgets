@@ -7,6 +7,7 @@ from unittest.mock import patch
 from PIL import Image
 from desktop_widgets import config
 from desktop_widgets.theme import for_mode
+from desktop_widgets.widgets import media_widget as mw
 from desktop_widgets.widgets.media_widget import MediaWidget, _MediaPoller, _Track, PLAYER, COMPACT, W_FIXED
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
@@ -146,7 +147,82 @@ class MediaDesignTests(unittest.TestCase):
                 self.assertGreater(mw._contrast(mw._hex(theme.txt), behind), 4.5, (theme.bg, colour))
                 self.assertEqual(wash.getpixel((W_FIXED//2, 0))[3], 0)       # starts clear at the top
 
-    def test_controls_and_seek_work_in_both_types_and_reset_when_empty(self):
+    def test_every_type_shows_songs_videos_and_nothing(self):
+        """Also halfway a new song, with and without a cover, and with the mouse on it."""
+        root = tk.Tk()
+        root.withdraw()
+        mgr = SimpleNamespace(root=root, data=config._default(), after_resize=lambda w, old: None, make_room=lambda w, r: None)
+        def track(title, size=None, video=False, playing=True):
+            tr = _Track()
+            tr.title, tr.artist, tr.duration, tr.playing, tr.video = title, 'Someone', 200, playing, video
+            tr.art_img = Image.new('RGBA', size, '#a04060') if size else None
+            return tr
+        try:
+            with patch('desktop_widgets.widgets.media_widget.WINSDK_OK', True), \
+                 patch.object(_MediaPoller, '_poll_loop'), patch('desktop_widgets.config.save'), \
+                 patch.object(mw.motion, 'enabled', return_value=True):
+                widget = MediaWidget(mgr)
+                for look in mw.TYPES:
+                    mgr.data['media']['layout'] = look
+                    for tr in (track('One', (90, 90)), track('Two', (60, 60)), track('Three'), track('Four', (160, 90), True),
+                               track('Four', (160, 90), True, False), _Track()):
+                        widget._track, widget._video = tr, tr.video
+                        widget._refresh_size()
+                        widget.redraw()
+                        widget._pointer_inside(tr.playing)
+                        for age in (0.1, 0.4, 2):               # a new song halfway, and done
+                            if widget._flip:
+                                widget._flip['t0'] = mw.time.perf_counter() - age
+                            widget._spin += 7
+                            for spring in widget._springs():
+                                spring.step(0.05)
+                            widget._paint_fx()
+                        self.assertIsNone(widget._flip)
+                        self.assertEqual(widget._spinning(), tr.playing and look != 'album' and look != 'compact'
+                                         and (look == 'wave' or not tr.video))
+                end = mw.time.time() + 10
+                while mw.motion._running and mw.time.time() < end:
+                    root.update()
+                self.assertEqual(mw.motion._running, 0)         # calm again: the 1 ms timer is released
+                widget.destroy()
+                while root.tk.call('winfo', 'children', '.') and mw.time.time() < end:
+                    root.update()                               # it fades out
+        finally:
+            for job in root.tk.call('after', 'info'):
+                root.tk.call('after', 'cancel', job)
+            root.destroy()
+            gc.collect()   # free Tk on the main thread
+
+    def test_the_turning_record_is_the_same_picture_as_the_rolling_one(self):
+        from PIL import ImageChops, ImageStat
+        from desktop_widgets.ui import glass, media_looks as looks
+        tr = _Track()
+        tr.title, tr.art_img = 'One', Image.linear_gradient('L').convert('RGBA')
+        size = mw.RECORD.width, mw.RECORD.height
+        body = Image.new('RGBA', size, '#303540')
+        area = looks.RECORD_AREA[0], 0, *size
+        t, piece = THEMES[0], looks.disc(tr, True, 1)
+        edge = looks.edge_at(area, size, t, 1)
+        for spin in (0, 40, 200):
+            still = body.crop(area)
+            looks.record_frame(still, piece, None, 1, spin, 1)
+            quick = looks.Turning(body.crop(area), piece, edge, 1).frame(spin)
+            middle = (30, 20, 150, 150)                         # away from the light edge
+            off = ImageChops.difference(still.convert('RGB').crop(middle), quick.crop(middle))
+            self.assertLess(max(ImageStat.Stat(off).mean), 2.5, spin)
+
+    def test_the_bars_belong_to_the_song_and_rest_when_paused(self):
+        from desktop_widgets.ui import media_looks as looks
+        self.assertEqual(looks.wave_shape('One', 55), looks.wave_shape('One', 55))
+        self.assertNotEqual(looks.wave_shape('One', 55), looks.wave_shape('Two', 55))
+        def bars(live, clock):
+            frame = Image.new('RGBA', (328, 28), '#000000')
+            looks.wave(frame, 'One', 0.4, live, clock, '#ff0000', '#777777', 1)
+            return frame.tobytes()
+        self.assertEqual(bars(0, 1), bars(0, 2))
+        self.assertNotEqual(bars(1, 1), bars(1, 2))
+
+    def test_controls_and_seek_work_in_every_type_and_reset_when_empty(self):
         root = tk.Tk()
         root.withdraw()
         mgr = SimpleNamespace(root=root, data=config._default(), after_resize=lambda w, old: None, make_room=lambda w, r: None)
@@ -158,10 +234,10 @@ class MediaDesignTests(unittest.TestCase):
                 tr.title, tr.artist, tr.duration = 'Night Drive', 'Sample artist', 240
                 widget._track = tr
                 widget.redraw()
-                for look, geo in (('compact', COMPACT), ('player', PLAYER)):
+                for look, (geo, _video) in mw.TYPES.items():
                     mgr.data['media']['layout'] = look
                     widget._refresh_size(); widget.redraw()
-                    self.assertEqual(widget.H, geo.height)
+                    self.assertEqual((widget.W, widget.H), (geo.width, geo.height))
                     for cmd, (cx, _) in geo.controls.items():
                         widget._mode = ''
                         widget._on_press_extra(SimpleNamespace(x=cx, y=geo.controls_y))

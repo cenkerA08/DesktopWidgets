@@ -302,28 +302,56 @@ def _sunset() -> Image.Image:
     return art
 
 
+def _album(s, x, y, track):
+    from desktop_widgets.ui import media_looks as looks
+    from desktop_widgets.widgets import media_widget as mw
+    side, piece = looks.SIDE, looks.album(track, True, True, s.t, K)
+    controls = mw._render_controls(mw.ALBUM, piece.t, True, 1.0, {}, {}, K, piece.accent)
+    image = looks.album_frame(s.surface(x, y, side, side), piece, None, 1, 1, 1, 0.42, controls, K)
+    mask = Image.new("L", image.size)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, image.width - 1, image.height - 1), radius=20 * K, fill=255)
+    image.putalpha(mask)
+    s.paste(image, x, y)
+
+
 def _media(look):
     def paint(s, _data):
         from desktop_widgets.widgets import media_widget as mw
-        geo, w = mw.geometry(look), mw.W_FIXED
+        from desktop_widgets.ui import media_looks as looks
+        geo = mw.geometry(look)
+        w = geo.width
         x, y = s.panel(w, geo.height)
         track = mw._Track()
         track.title, track.artist, track.art_img = "Midnight Coastline", "Harbour Lights", _sunset()
         accent = mw._song_accent(track.art_img, s.t)
+        if look == "album":
+            _album(s, x, y, track)
+            return
         body = mw._body(s.surface(x, y, w, geo.height), geo, track, s.t, mw._text_layer(geo, track, s.t, k=K))
+        if look == "record":
+            left, frame = looks.RECORD_AREA[0] * K, body.crop((looks.RECORD_AREA[0] * K, 0, body.width, body.height))
+            looks.record_frame(frame, looks.disc(track, True, K), None, 1, 20, K)
+            body.paste(frame, (left, 0))
+        elif look == "wave":
+            box = [v * K for v in geo.progress]
+            frame = body.crop(box)
+            looks.wave(frame, track.title, 0.42, 1, 0.4, accent, th.mix(s.t.bg, s.t.txt, 0.35), K)
+            body.paste(frame, box[:2])
         mask = Image.new("L", body.size)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, body.width - 1, body.height - 1), radius=20 * K, fill=255)
         body.putalpha(mask)
         s.paste(body, x, y)
         ax, ay, size, _h = geo.art
-        if geo.vinyl_out:
+        if geo.vinyl_out and look != "record":
             for part in mw._vinyl_sprite(track, True, size - 6, k=K):
                 s.paste(part.convert("RGBA"),
                         x + ax + geo.vinyl_out, y + ay + 3)
-        s.paste(mw._art_sprite(track, s.t, True, K, geo), x + ax - mw.ART_PAD, y + ay - mw.ART_PAD)
+        if size:
+            s.paste(mw._art_sprite(track, s.t, True, K, geo), x + ax - mw.ART_PAD, y + ay - mw.ART_PAD)
         x1, y1, x2, y2 = geo.progress
-        s.rect(x + x1, y + y1, x2 - x1, y2 - y1, 2, _rgb(s.t.txt) + (55,))
-        s.rect(x + x1, y + y1, (x2 - x1) * 0.42, y2 - y1, 2, accent)
+        if look != "wave":
+            s.rect(x + x1, y + y1, x2 - x1, y2 - y1, 2, _rgb(s.t.txt) + (55,))
+            s.rect(x + x1, y + y1, (x2 - x1) * 0.42, y2 - y1, 2, accent)
         buttons = mw._render_controls(geo, s.t, True, 1.0, {}, {}, K, accent)
         s.paste(buttons, x + geo.strip[0], y + geo.strip[1])
     return paint
@@ -477,6 +505,8 @@ _PAINTERS = {
     ("apps", "piles"): (_piles, .6),
     ("today", "clock"): (_today("clock"), .72), ("today", "days"): (_today("days"), .7),
     ("media", "player"): (_media("player"), .6), ("media", "compact"): (_media("compact"), .72),
+    ("media", "record"): (_media("record"), .72), ("media", "album"): (_media("album"), .8),
+    ("media", "wave"): (_media("wave"), .72),
     ("steam", "games"): (_steam, .5), ("steam", "achievements"): (_awards, .66), ("steam", "playtime"): (_playtime, .66),
     ("system", "rings"): (_rings, .72), ("system", "graphs"): (_graphs, .56),
     ("notes", "small"): (_note(174, 210, ("Finish the dock", "Call the garage", "Game night", "Friday, 8 pm")), .72),

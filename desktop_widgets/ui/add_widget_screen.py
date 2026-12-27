@@ -25,6 +25,9 @@ KINDS = {
         ("days", "Forecast", "With the weather of the coming days")]),
     "media": ("Media", "music", "Choose a media player", [
         ("player", "Player", "Large cover with a spinning record"),
+        ("record", "Record", "One large record that keeps turning"),
+        ("album", "Album", "A small square with the cover"),
+        ("wave", "Wave", "Moving bars as the timeline"),
         ("compact", "Compact", "One slim row")]),
     "steam": ("Steam", "game", "Choose what to see from Steam", [
         ("games", "Games", "Your last game, and the others below"),

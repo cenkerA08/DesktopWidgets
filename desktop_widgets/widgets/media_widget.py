@@ -1,7 +1,8 @@
 """
 media_widget.py — Now Playing widget.
 The cover, title, timeline and buttons on glass that takes on the cover's own
-colours. Two types: Player (with the spinning record) and Compact (one slim row).
+colours. Types: Player (cover with a spinning record), Record (one large record),
+Album (a square cover), Wave (sound bars as the timeline) and Compact (a slim row).
 Videos get a wide picture that stays still: no record, no flipping cover.
 Uses Windows WinRT GlobalSystemMediaTransportControls API (pip install winsdk).
 """
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING
 from desktop_widgets.ui import scaled as tk
 import desktop_widgets.theme as _th
 from desktop_widgets.widgets.base_widget import BaseWidget
-from desktop_widgets.ui import motion
+from desktop_widgets.ui import media_looks as looks, motion
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
@@ -55,6 +56,8 @@ class Geo:
     controls: dict              # command -> (centre x, radius)
     controls_y: int
     strip: tuple                # the area the buttons animate in
+    width: int = W_FIXED
+    look: str = ""              # "record", "album" or "wave": drawn by ui/media_looks.py
 
 
 _W = W_FIXED
@@ -66,16 +69,31 @@ COMPACT = Geo(height=92, art=(16, 16, 60, 60), radius=9, vinyl_out=0, text=(92, 
               title=(14, 19, 1), progress=(92, 70, _W - 20, 74), times=False,
               controls={"prev": (_W - 114, 15), "play_pause": (_W - 74, 18), "next": (_W - 34, 15)},
               controls_y=37, strip=(_W - 134, 12, _W - 14, 62))
+def _buttons(middle: int, apart: int) -> dict:
+    return {"prev": (middle - apart, 17), "play_pause": (middle, 21), "next": (middle + apart, 17)}
+
+
+RECORD = Geo(height=174, art=(0, 0, 0, 0), radius=0, vinyl_out=1, text=(20, 20, 178, 50), title=(16, 21, 2),
+             progress=(20, 96, 170, 100), times=False, controls=_buttons(95, 52), controls_y=137,
+             strip=(16, 112, 172, 162), look="record")
+ALBUM = Geo(height=174, art=(0, 0, 0, 0), radius=0, vinyl_out=0, text=(14, 14, 160, 0), title=(14, 19, 1),
+            progress=(14, 113, 160, 117), times=False, controls=_buttons(87, 46), controls_y=145,
+            strip=(12, 121, 162, 169), width=_th.units_w(1), look="album")
+WAVE = Geo(height=124, art=(16, 16, 52, 52), radius=9, vinyl_out=0, text=(82, 82, _W - 140, 42), title=(15, 20, 1),
+           progress=(16, 82, _W - 16, 110), times=False, controls=_buttons(_W - 76, 42), controls_y=42,
+           strip=(_W - 138, 16, _W - 14, 68), look="wave")
 # A video: its picture is wide, and nothing spins.
 PLAYER_VIDEO = replace(PLAYER, art=(18, 41, 160, 90), vinyl_out=0, text=(196, 196, _W - 18, 86))
 COMPACT_VIDEO = replace(COMPACT, art=(16, 24, 78, 44), text=(108, 108, _W - 138, 37), progress=(108, 70, _W - 20, 74))
+RECORD_VIDEO = replace(RECORD, art=(196, 46, 146, 82), radius=11, vinyl_out=0, look="")
+WAVE_VIDEO = replace(WAVE, art=(16, 19, 82, 46), text=(112, 112, _W - 140, 42))
+TYPES = {"player": (PLAYER, PLAYER_VIDEO), "record": (RECORD, RECORD_VIDEO), "album": (ALBUM, ALBUM),
+         "wave": (WAVE, WAVE_VIDEO), "compact": (COMPACT, COMPACT_VIDEO)}
 ART_PAD = 14                    # room around the cover for its shadow and the bounce
 
 
 def geometry(layout, video=False) -> Geo:
-    if layout == "compact":
-        return COMPACT_VIDEO if video else COMPACT
-    return PLAYER_VIDEO if video else PLAYER
+    return TYPES.get(layout, TYPES["player"])[bool(video)]
 
 
 _BROWSERS = ("chrome", "msedge", "firefox", "308046b0af4a39cb", "opera", "brave", "vivaldi", "arc", "chromium", "zen")
@@ -561,7 +579,7 @@ def _render_controls(geo, t, active, morph, hover, press, S=SCALE, accent=None):
 def _text_layer(geo, tr: "_Track", t, available=True, k=1.0) -> "Image.Image":
     """Title, artist, album and player as one antialiased RGBA layer, at scale k."""
     from desktop_widgets.theme import PIL_FONT, PIL_SEMI
-    S, w = SCALE if k <= 1.5 else 2*math.ceil(k), W_FIXED
+    S, w = SCALE if k <= 1.5 else 2*math.ceil(k), geo.width
     active = bool(tr.title) and available
     img = Image.new("RGBA", (w*S, geo.height*S), _hex_rgba(t.txt, 0))
     d = ImageDraw.Draw(img)
@@ -817,13 +835,20 @@ class MediaWidget(BaseWidget):
         self._flip = None            # {'t0': start time, 'old': previous cover sprite}
         self._sheen_t0 = None
         self._cover_mask = None
-        self._body_song = self._body_shown = self._body_base = None
+        self._body_song = self._body_shown = self._body_base = self._body_raw = None
         # While a song plays, a record slides out from behind the cover and spins.
         self._vinyl_out = motion.Spring(0.0, stiffness=120, damping=0.85)
         self._spin = 0.0
         self._vinyl = None
         self._fx_playing = False
         self._fx_fine = False
+        # Record, Album and Wave (ui/media_looks.py)
+        self._piece = None           # the Disc or Album shown
+        self._turning = None         # (the body it is on, the record in its place)
+        self._live = motion.Spring(0.0, stiffness=60, damping=1.0)      # the bars wake up and calm down
+        self._lift = motion.Spring(0.0, stiffness=260, damping=0.9)     # Album's buttons slide up
+        self._way, self._way_at = 1, 0.0                                # new covers come from the right, or left
+        self._part = 0.0             # how far the song is, 0 to 1
 
         super().__init__(mgr)
 
@@ -842,6 +867,10 @@ class MediaWidget(BaseWidget):
     @property
     def geo(self) -> Geo:
         return geometry(self._home_block().get("layout"), self._video)
+
+    @property
+    def units(self) -> int:
+        return 1 if self.geo.look == "album" else 2
 
     @property
     def _natural_h(self) -> int:
@@ -907,6 +936,11 @@ class MediaWidget(BaseWidget):
         from desktop_widgets.theme import TYPE, mix
         if self._body_base is None:
             return
+        self._part = position
+        if self.geo.look in ("album", "wave"):      # part of their picture
+            if self._fx_after is None:
+                self._paint_fx()
+            return
         t = self._theme()
         x1, y1, x2, y2 = self.geo.progress
         with self._lock:
@@ -918,7 +952,8 @@ class MediaWidget(BaseWidget):
         if not items or not self.cv.type(items['track']):
             self.cv.delete('prog_tick')
             # the empty part is a step away from the wash behind it, whatever its colour
-            under = '#%02x%02x%02x' % self._body_base.getpixel((round(self.W*self.k/2), round((y1 - 4)*self.k)))[:3]
+            body = self._body_shown or self._body_base      # not the last song's, while that still fades
+            under = '#%02x%02x%02x' % body.getpixel((round((x1 + x2)*self.k/2), round((y1 - 4)*self.k)))[:3]
             items = self._prog_items = {
                 'track': rounded_rect(self.cv, x1, y1, x2, y2, 2, fill=mix(under, t.txt, 0.2)),
                 'fill': None, 'fill_w': -1,
@@ -997,6 +1032,9 @@ class MediaWidget(BaseWidget):
 
     def _tone(self, image, t):
         """The cover's colours and the text are worked into the glass."""
+        if self.geo.look == "album":                # all of it is in its picture (_paint_album)
+            self._body_raw = image.convert('RGBA')
+            return image
         with self._lock:
             tr = self._track
         key = (tr.title, tr.artist, tr.album, tr.source, self.geo, t.bg, self.k)
@@ -1029,11 +1067,13 @@ class MediaWidget(BaseWidget):
         k = self.k
         sprite_key = (id(tr.art_img), active, t.bg, t.btn, t.txt, t.txt2, k, geo)
         song = (tr.title, tr.artist, id(tr.art_img))
-        if (motion.enabled() and self._sprite is not None and self._body_song is not None
+        if geo.look in ("record", "album"):
+            self._take_piece(tr, t, active, song, sprite_key)
+        elif (motion.enabled() and self._sprite is not None and self._body_song is not None
                 and song != self._body_song and tr.title and sprite_key[-1] == self._sprite_key[-1]):
             self._flip = {'t0': time.perf_counter(), 'old': self._sprite, 'fade': self._video}
             self._sheen_t0 = None
-        if sprite_key != self._sprite_key:
+        if sprite_key != self._sprite_key and geo.look not in ("record", "album"):
             self._sprite_key = sprite_key
             full = _art_sprite(tr, t, active, 2*k, geo)
             pad, w, h = round(ART_PAD*2*k), round(geo.art[2]*2*k), round(geo.art[3]*2*k)
@@ -1047,6 +1087,7 @@ class MediaWidget(BaseWidget):
             if self._flip and self._flip['old'].size != full.size:     # another shape halfway: just show it
                 self._flip = None
         first = self._body_song is None
+        self._live.target = 1.0 if active and tr.playing else 0.0
         self._morph.target = 1.0 if tr.playing and active else 0.0
         self._art_scale.target = 0.92 if active and not tr.playing and not self._video else 1.0
         self._fx_playing = bool(active and tr.playing)
@@ -1055,9 +1096,14 @@ class MediaWidget(BaseWidget):
             self._morph.snap(self._morph.target)
             self._art_scale.snap(self._art_scale.target)
             self._vinyl_out.snap(self._vinyl_out.target)
+            self._live.snap(self._live.target)
+        at = {"record": looks.RECORD_AREA[:2], "album": (0, 0)}.get(
+            geo.look, (geo.art[0]-ART_PAD, geo.art[1]-ART_PAD))
         self._fx_items = {
-            'art': self.cv.create_image(geo.art[0]-ART_PAD, geo.art[1]-ART_PAD, anchor='nw'),
+            'art': self.cv.create_image(*at, anchor='nw'),
             'strip': self.cv.create_image(geo.strip[0], geo.strip[1], anchor='nw')}
+        if geo.look == "wave":
+            self._fx_items['wave'] = self.cv.create_image(geo.progress[0], geo.progress[1], anchor='nw')
         self._fx_painted = {}
         self._fade_body(self.cv.find_withtag('glass')[0], self._body_base, song)
         self._paint_fx()
@@ -1076,6 +1122,22 @@ class MediaWidget(BaseWidget):
         self._prog_items = None                   # the full draw cleared the canvas
         self._draw_progress_only(self._smooth_position())
 
+    def _take_piece(self, tr, t, active, song, key) -> None:
+        """The record or album of this song; the one before it makes way."""
+        if key == self._sprite_key and self.geo.look != "album" and self._piece is not None:
+            return                                  # only paused, or another title with the same cover
+        old, old_key, self._sprite_key = self._piece, self._sprite_key, key
+        self._piece = looks.disc(tr, active, self.k) if self.geo.look == "record" else \
+            looks.album(tr, active, WINSDK_OK, t, self.k)
+        self._sprite = self._sheen_t0 = None
+        same = old_key is not None and old_key[-1] == key[-1] and old_key[-2] == key[-2]
+        if same and motion.enabled() and old is not None and tr.title and self._body_song not in (None, song):
+            if time.perf_counter() - self._way_at > 4:
+                self._way = 1
+            self._flip = {'t0': time.perf_counter(), 'old': old}
+        elif not same or song != self._body_song:
+            self._flip = None
+
     # ── Motion ─────────────────────────────────────────────
 
     def _fade_body(self, item, image, song) -> None:
@@ -1083,6 +1145,8 @@ class MediaWidget(BaseWidget):
         (see _paint_fx); any other redraw swaps instantly."""
         previous, previous_song = self._body_shown, self._body_song
         self._body_shown, self._body_song = image, song
+        if self.geo.look == "album":                 # its picture covers everything
+            return
         if not (motion.enabled() and previous is not None and previous_song != song
                 and previous.size == image.size and song[0]):
             return
@@ -1197,13 +1261,108 @@ class MediaWidget(BaseWidget):
 
     def _springs(self):
         return [self._art_scale, self._morph, self._tilt_x, self._tilt_y, self._glare, self._vinyl_out,
-                *self._hover.values(), *self._press.values()]
+                self._live, self._lift, *self._hover.values(), *self._press.values()]
+
+    def _show_item(self, name, frame) -> None:
+        photo = ImageTk.PhotoImage(frame.convert('RGB'), master=self.cv)
+        setattr(self, f'_{name}_photo', photo)
+        self.cv.itemconfigure(self._fx_items[name], image=photo)
+
+    def _changing(self, seconds):
+        """(what makes way for the new song or None, how far that is 0 to 1)"""
+        if self._flip is None:
+            return None, 1.0
+        p = (time.perf_counter() - self._flip['t0']) / seconds
+        if p >= 1:
+            self._flip = None
+            return None, 1.0
+        return self._flip['old'], p
+
+    def _paint_record(self) -> None:
+        old, roll = self._changing(looks.ROLL_S)
+        key = (round(self._spin, 1), round(roll, 3), id(self._piece))
+        if self._fx_painted.get('art') == key:
+            return
+        self._fx_painted['art'] = key
+        base, k = self._body_base, self.k
+        area = tk.px(looks.RECORD_AREA[0]*k), 0, *base.size
+        if old is None and self._turning and self._turning[0] is base and self._turning[1].now is self._piece:
+            self._show_item('art', self._turning[1].frame(self._spin))
+            return
+        frame, edge = base.crop(area), looks.edge_at(area, base.size, self._theme(), k)
+        if old is None:
+            self._turning = base, looks.Turning(frame, self._piece, edge, k)
+            self._show_item('art', self._turning[1].frame(self._spin))
+            return
+        record = Image.new('RGBA', frame.size)
+        looks.record_frame(record, self._piece, old, roll, self._spin, k)
+        frame.alpha_composite(record)
+        self._show_item('art', looks.trimmed(frame, record.getchannel('A'), edge))
+
+    def _paint_wave(self) -> None:
+        with self._lock:
+            tr = self._track
+        t, k = self._theme(), self.k
+        moving = self._live.value > 0.01 and motion.enabled()
+        key = (round(self._part * self.W * k), round(self._live.value, 2), tr.title, t.bg,
+               time.perf_counter() if moving else 0)
+        if self._fx_painted.get('wave') == key:
+            return
+        self._fx_painted['wave'] = key
+        x1, y1, x2, y2 = (tk.px(v*k) for v in self.geo.progress)
+        frame = self._body_base.crop((x1, y1, x2, y2))
+        under = '#%02x%02x%02x' % self._body_base.getpixel((self._body_base.width // 2, max(0, y1 - 2)))[:3]
+        looks.wave(frame, tr.title if self._fx_active else '', self._part, max(0.0, self._live.value),
+                   time.perf_counter() if moving else 0.0, self._accent(t), _th.mix(under, t.txt, 0.3), k)
+        self._show_item('wave', frame)
+
+    def _paint_album(self, hover, press) -> None:
+        old, push = self._changing(looks.PUSH_S)
+        lift = max(0.0, min(1.05, self._lift.value)) if self._fx_active else 0.0
+        with self._lock:
+            known = self._track.duration > 0
+        buttons = (round(self._morph.value, 3), tuple(hover.values()), tuple(press.values()))
+        key = (round(push, 3), round(lift, 3), id(self._piece),
+               lift > 0.02 and (buttons, known and round(self._part * self.W * self.k)))
+        if self._fx_painted.get('art') == key:
+            return
+        self._fx_painted['art'] = key
+        k, piece, controls = self.k, self._piece, None
+        if lift > 0.02:
+            x0, y0, x1, y1 = self.geo.strip
+            controls = _render_controls(self.geo, piece.t, True, max(0.0, min(1.0, self._morph.value)), hover, press,
+                                        SCALE if k <= 1.5 else 2*math.ceil(k), piece.accent
+                                        ).resize((tk.px((x1-x0)*k), tk.px((y1-y0)*k)), Image.Resampling.LANCZOS)
+        frame = looks.album_frame(self._body_raw, piece, old, push, self._way, lift, self._part if known else None,
+                                  controls, k)
+        self._show_item('art', looks.trimmed(frame, None, looks.edge_at((0, 0, *frame.size), frame.size, self._theme(), k)))
+
+    def _pointer_inside(self, inside: bool) -> None:
+        super()._pointer_inside(inside)
+        self._lift.target = 1.0 if inside else 0.0
+        if self.geo.look == "album":
+            self._fx_kick()
 
     def _paint_fx(self) -> None:
         """Draw the animated overlays at the springs' current values."""
         items = self._fx_items
         if not items or not self.cv.type(items['art']):
             return
+        hover = {c: round(sp.value, 3) for c, sp in self._hover.items()}
+        press = {c: round(sp.value, 3) for c, sp in self._press.items()}
+        look = self.geo.look
+        if look == "album":
+            self._paint_album(hover, press)
+            return
+        if look == "record":
+            self._paint_record()
+        else:
+            self._paint_cover(items)
+        if look == "wave":
+            self._paint_wave()
+        self._paint_controls(items, hover, press)
+
+    def _paint_cover(self, items) -> None:
         sprite, flip_yaw, sheen = self._cover_state(time.perf_counter())
         scale = round(self._art_scale.value, 3)
         yaw = round(self._tilt_x.value * 9 + flip_yaw, 1)
@@ -1216,8 +1375,8 @@ class MediaWidget(BaseWidget):
             frame = self._art_frame(scale, yaw, pitch, glare, sheen, sprite)
             self._art_photo = ImageTk.PhotoImage(frame, master=self.cv)
             self.cv.itemconfigure(items['art'], image=self._art_photo)
-        hover = {c: round(sp.value, 3) for c, sp in self._hover.items()}
-        press = {c: round(sp.value, 3) for c, sp in self._press.items()}
+
+    def _paint_controls(self, items, hover, press) -> None:
         state = (round(self._morph.value, 3), tuple(hover.values()), tuple(press.values()))
         if self._fx_painted.get('strip') != state:
             self._fx_painted['strip'] = state
@@ -1239,6 +1398,9 @@ class MediaWidget(BaseWidget):
             self.cv.itemconfigure(items['strip'], image=self._strip_photo)
 
     def _spinning(self) -> bool:
+        """Something keeps moving for as long as the song plays."""
+        if self.geo.look == "wave":
+            return bool(self._fx_playing and motion.enabled())
         return bool(self._fx_playing and self.geo.vinyl_out and self._vinyl_out.value > 0.01
                     and motion.enabled())
 
@@ -1272,7 +1434,7 @@ class MediaWidget(BaseWidget):
                 return
             dt, self._fx_last = min(0.05, now - self._fx_last), now
             moving = any([sp.step(dt) for sp in self._springs()]) or self._cover_busy()
-            if self._fx_playing:                   # 33 rpm, spinning up as it slides out
+            if self._fx_playing or self.geo.look == "record":      # 33 rpm, spinning up as it slides out
                 self._spin = (self._spin + dt * 198 * max(0.0, self._vinyl_out.value)) % 360
             self._paint_fx()
             if self.win.winfo_exists() and (moving or self._spinning()):
@@ -1351,13 +1513,16 @@ class MediaWidget(BaseWidget):
                 self._art_scale.target = 1.0 if playing or self._video else 0.92
                 self._vinyl_out.target = 1.0 if playing else 0.0
                 self._fx_playing = playing
+                self._live.target = 1.0 if playing else 0.0
+            elif cmd in ("prev", "next"):
+                self._way, self._way_at = (1 if cmd == "next" else -1), time.perf_counter()
             self._send_command(cmd)
         self._fx_kick()
 
     def _tilt_to(self, e) -> None:
         """Lean the cover toward the pointer, with the glare under it."""
         x0, y0, w, h = self.geo.art
-        inside = (self._fx_active and e is not None
+        inside = (self._fx_active and e is not None and w > 0
                   and x0 <= e.x <= x0 + w and y0 <= e.y <= y0 + h)
         if inside:
             gx, gy = (e.x - x0) / w, (e.y - y0) / h
