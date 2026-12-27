@@ -65,7 +65,7 @@ class WidgetUiTests(unittest.TestCase):
             screen._over(to or at)
             screen._release(to or at)
         bar = (right - 200, bottom - 80, 140, 44)
-        self.mgr.tray_bar = Mock(rect=lambda: bar, image=Image.new('RGBA', (140, 44)))
+        self.mgr.tray_bar = Mock(rect=lambda: bar, rect_in=lambda corner: bar, image=Image.new('RGBA', (140, 44)))
         click(spot(.02, .02))
         self.assertEqual(self.data['tray_corner'], 'top_left')
         click(spot(.5, .02))

@@ -32,7 +32,7 @@ PIC_W, PIC_H = 480, 270
 COL_X = SIDE + PIC_W + 28       # the choices next to it
 COL_W = W - SIDE - COL_X
 CARD_Y, ROW_H = TOP + PIC_H + 50, 54
-HINT = "Click a widget to edit it, or a corner to move the small bar there"
+HINT = "Click a widget to edit it, or a corner to move the search bar there"
 MODES = [("auto", "Auto"), ("light", "Light"), ("dark", "Dark"), ("clear", "Clear")]
 WIDGET_SIZES = [(0.85, "Small"), (1.0, "Normal"), (1.2, "Large")]
 ICON_SIZES = [(36, "Small"), (48, "Medium"), (64, "Large")]
@@ -62,7 +62,7 @@ class SettingsScreen:
         self.autostart = None           # None: still asking Windows
         self.note = ""
         self._hover = None              # pointed at: ("widget", it), ("bar", ) or ("corner", which)
-        self._moving_bar = False        # the small bar is being dragged in the picture
+        self._moving_bar = False        # the search bar is being dragged in the picture
         self.t = config.get_theme(mgr.data)
         self.win, self.cv = open_window(mgr, W, H, self.t)
         self.k = tk.scale_of(self.win)
@@ -191,11 +191,8 @@ class SettingsScreen:
             self.win.after(2000, self._live)
 
     def _corner_box(self, corner) -> tuple:
-        """Where the small bar would be in the picture, in picture units."""
-        w, h, gap = 52, 18, 8
-        x = gap if corner.endswith("left") else self.pw - gap - w
-        y = gap if corner.startswith("top") else self.ph - gap - h
-        return x, y, x + w, y + h
+        """Where the search bar would be in the picture, in picture units."""
+        return self._small(self.mgr.tray_bar.rect_in(corner))
 
     def _show_picture(self) -> None:
         image, k = self._shot.convert("RGBA"), self.k
@@ -240,7 +237,7 @@ class SettingsScreen:
         return ("top" if y < self.ph / 2 else "bottom") + ("_left" if x < self.pw / 2 else "_right")
 
     def _at(self, e) -> tuple | None:
-        """What is pointed at. The small bar and widgets come before the corner they are in."""
+        """What is pointed at. The search bar and widgets come before the corner they are in."""
         x, y = e.x - self.px, e.y - self.py
         if self._moving_bar:
             return "corner", self._quarter(x, y)

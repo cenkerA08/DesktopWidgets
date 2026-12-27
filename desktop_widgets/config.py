@@ -70,7 +70,6 @@ def _default() -> dict:
         },
         "design_revision": 10,
         "tray_corner": "bottom_right",
-        "bar_used": 0,        # clicks on the corner bar; after a few it rests as a line
     }
 
 
@@ -117,6 +116,7 @@ def _to_design_5(d: dict) -> None:
 
 def _migrate(d: dict) -> dict:
     """Bring old data format up to current version."""
+    d.pop("bar_used", None)                     # the corner bar was a thin line for a while
     if d.get("design_revision", 0) < 5:
         _to_design_5(d)
     if d["design_revision"] < 7:                # widgets now grow with the screen: 1440p, 4K
@@ -135,12 +135,6 @@ def _migrate(d: dict) -> dict:
         if docks:
             d["dock_once"] = [g["id"] for g in docks]
         d["design_revision"] = 8
-    if d["design_revision"] < 9:                # the corner bar rests as a line for who knows it already
-        singles = ("statsplus", "notes", "media", "steam", "today")
-        has = any(d.get(key) for key in ("groups", "stacks", "docs_widgets")) or \
-            any(d[key].get("enabled") for key in singles if isinstance(d.get(key), dict))
-        d["bar_used"] = 3 if has else 0
-        d["design_revision"] = 9
     if d["design_revision"] < 10:               # Recent, Library and Banner are now one type: Games
         for blk in (d.get("steam"), (d.get("desktop_before") or {}).get("singles", {}).get("steam")):
             if isinstance(blk, dict):

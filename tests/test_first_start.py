@@ -68,7 +68,7 @@ class LayoutTests(unittest.TestCase):
                     sizes = {p: s for p, s in self.SIZES.items() if p != leave}
                     spots = first_start.layout(sizes, width, height, free)
                     self.assertEqual(set(spots), set(sizes))
-                    boxes = [(*spots[p], *sizes[p]) for p in sizes] + [(width - 172, height - 68, 148, 44)]
+                    boxes = [(*spots[p], *sizes[p]) for p in sizes] + [(width - 384, height - 68, 360, 44)]
                     for i, (x, y, w, h) in enumerate(boxes):
                         self.assertTrue(x >= 0 and y >= 0 and x + w <= width and y + h <= height, (width, free, leave))
                         for ox, oy, ow, oh in boxes[i + 1:]:
@@ -126,7 +126,7 @@ class OldDesktopTests(unittest.TestCase):
     def test_many_widgets_find_a_place_and_too_many_are_noticed(self):
         sizes = {"today": (360, 124), "media": (360, 258), "notes": (174, 210)}
         sizes.update({f"apps{i}": (174 if i % 2 else 360, 210) for i in range(6)})
-        spots = first_start.layout(sizes, 1920, 1032, True, [(546, 934, 828, 74), (24, 24, 148, 44)])
+        spots = first_start.layout(sizes, 1920, 1032, True, [(546, 934, 828, 74), (24, 24, 360, 44)])
         self.assertEqual(set(spots), set(sizes))
         self.assertFalse(first_start.crowded(sizes, spots))
         sizes.update({f"more{i}": (360, 400) for i in range(12)})

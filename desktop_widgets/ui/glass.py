@@ -280,6 +280,11 @@ def _frame(w: int, h: int, r: int, look: str):
     return _frames[key]
 
 
+def outline(w: int, h: int, r: float, t):
+    """(shape mask, fine light edge) of glass in these colours."""
+    return _frame(w, h, r, _look(t))
+
+
 def cut(image: Image.Image, t, r: float = RADIUS) -> Image.Image:
     """Clear the corners again after something was drawn over them."""
     from desktop_widgets.theme import CHROMA

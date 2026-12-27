@@ -56,7 +56,7 @@ TOURS = {
     "1.1.12": [
         Page("Clear glass", "See your wallpaper right through your widgets. The text stays easy to read, whatever is behind it.",
              "clear", 1.0,
-             (("bar:settings", "Click the gear in the corner bar"), ("colours", "Choose Clear at Colours"),
+             (("bar:settings", "Click the gear in the search bar"), ("colours", "Choose Clear at Colours"),
               ("see", "Your wallpaper shines through")), ("Open Settings", "settings"), big=True),
     ],
     "1.1.11": [
@@ -66,7 +66,7 @@ TOURS = {
               ("place", "Choose its place")), changed="1.1.5"),
         Page("Edit from Settings", "The picture of your desktop in Settings does more now. Click a widget there to change it.",
              "edit", 1.04,
-             (("bar:settings", "Click the gear in the corner bar"), ("pick", "Click a widget in the picture"),
+             (("bar:settings", "Click the gear in the search bar"), ("pick", "Click a widget in the picture"),
               ("width", "Changes show right away")), ("Open Settings", "settings")),
     ],
     "1.1.10": [
@@ -79,12 +79,6 @@ TOURS = {
              (("nav:steam", "Click +, then choose Steam"), ("award", "Click a game for what is next"),
               ("week", "Look back at earlier weeks")), ("Choose from Steam", "steam/achievements")),
     ],
-    "1.1.8": [
-        Page("A calmer corner", "The corner bar is a thin line now. It opens when your mouse comes near.",
-             "corner:open", 1.9,
-             (("corner:line", "Look for the line in the corner"), ("corner:open", "Go near it and it opens"),
-              ("bar:settings", "Change its corner in Settings"))),
-    ],
     "1.1.7": [
         Page("A fresh desktop", "Choose your widgets again and get them in a neat layout. You can always go back.",
              "desktop", 1.0,
@@ -92,7 +86,7 @@ TOURS = {
               ("back", "Not better? Put it back")), ("Choose my widgets", "ready")),
         Page("Today", "The time, the date and the weather in one widget. The weather shows after you type your city.",
              "today/days", 1.05,
-             (("bar:add", "Click + in the corner bar"), ("nav:today", "Choose Today"),
+             (("bar:add", "Click + in the search bar"), ("nav:today", "Choose Today"),
               ("city", "Type your city")), ("Add Today", "today/days"), big=True),
         Page("Tick it off", "Notes can be a to-do list now. Click a box when something is done.",
              "notes/large", 1.1,
@@ -115,7 +109,7 @@ TOURS = {
         Page("The dock", "Your favourite apps in one slim bar, at any edge of your screen. "
              "Click to open or show one, right-click to close it.",
              "apps/dock", 1.85,
-             (("bar:add", "Click + in the corner bar"), ("cards:0", "Choose Apps, then Dock"),
+             (("bar:add", "Click + in the search bar"), ("cards:0", "Choose Apps, then Dock"),
               ("picker", "Pick your apps")), ("Add a dock", "apps/dock"), big=True),
         Page("Tiles", "The app you use most gets the biggest tile, and every tile has its app's colour.",
              "apps/tiles", 0.94,
@@ -123,7 +117,7 @@ TOURS = {
               ("types", "Choose Tiles")), ("Add tiles", "apps/tiles")),
         Page("Music in colour", "The player takes on the colours of the album cover. There is a slim one too.",
              "media/player", 1.0,
-             (("bar:add", "Click + in the corner bar"), ("nav:media", "Choose Media"),
+             (("bar:add", "Click + in the search bar"), ("nav:media", "Choose Media"),
               ("players", "Player or Compact")), ("Choose a player", "media/player")),
         Page("Make it yours", "Type, name, width: everything about a widget is in one small panel next to it.",
              "edit", 1.04,
@@ -131,7 +125,7 @@ TOURS = {
               ("width", "Changes show right away"))),
         Page("The right size", "Widgets grow with your screen now. Too small or too large? Change them all at once.",
              "sizes", 1.06,
-             (("bar:settings", "Click the gear in the corner bar"), ("size", "Pick a widget size"),
+             (("bar:settings", "Click the gear in the search bar"), ("size", "Pick a widget size"),
               ("layout", "Your layout moves along")), ("Open Settings", "settings")),
     ],
 }
@@ -208,34 +202,20 @@ class Scene(previews.Stage):
 
 
 def _bar(s, _data, which):
-    """The corner bar with one of its buttons lit."""
-    t, w, h = s.t, 150, 46
+    """The search bar in the corner, with one of its buttons lit."""
+    t, w, h = s.t, min(260, s.w - 24), 42
     x, y = (s.w - w) / 2, (s.h - h) / 2 - 4
-    s.card(x, y, w, h, 16)
-    for i, name in enumerate(("search", "add", "settings")):
-        cx = x + 27 + i * 48
+    s.card(x, y, w, h, 15)
+    s.icon("search", x + 24, y + h / 2, 15)
+    s.text(x + 42, y + h / 2, "Search", 12, t.txt2)
+    s.rect(x + w - 92, y + 11, 1, h - 22, 0, th.mix(t.bg, t.txt, 0.2))
+    for i, name in enumerate(("add", "settings")):
+        cx = x + w - 68 + i * 42
         if name == which:
-            s.rect(cx - 18, y + 5, 36, 36, 11, t.accent)
-            s.icon(name, cx, y + h / 2, 17, th.on_color(t.accent))
+            s.rect(cx - 17, y + 4, 34, 34, 11, t.accent)
             at = cx + 6, y + h / 2 + 7
-        else:
-            s.icon(name, cx, y + h / 2, 17)
+        s.icon(name, cx, y + h / 2, 16, th.on_color(t.accent) if name == which else t.txt)
     s.cursor(*at)
-
-
-def _corner(s, _data, state):
-    """A corner of the desktop, with the bar as a line or open."""
-    t = s.t
-    s.rect(0, s.h - 14, s.w, 14, 0, th.mix(t.bg, t.txt, 0.05))
-    right, bottom = s.w - 16, s.h - 24
-    if state == "line":
-        s.rect(right - 36, bottom - 5, 36, 5, 2.5, th.mix(t.bg, t.txt, 0.5) if s.light else "#ffffff")
-        s.cursor(right - 96, bottom - 52)
-        return
-    s.card(right - 118, bottom - 38, 118, 38, 14)
-    for i, name in enumerate(("search", "add", "settings")):
-        s.icon(name, right - 97 + i * 38, bottom - 19, 14)
-    s.cursor(right - 54, bottom - 14)
 
 
 def _cards(s, data, on):
@@ -805,7 +785,7 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"used": _used, "strip": _strip, "open_app": _open_app, "open": _open, "clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "corner": _corner, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
+_SCENES = {"used": _used, "strip": _strip, "open_app": _open_app, "open": _open, "clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
            "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
            "kinds": _kinds, "piles_pair": _piles_pair, "pile": _pile, "award": _award, "week": _week, "steam_pair": _steam_pair, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}

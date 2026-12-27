@@ -376,7 +376,7 @@ class Manager:
         config.save(self.data)
 
     def standing(self, area) -> list[tuple]:
-        """What does not move on this screen, the dock and the corner bar, in
+        """What does not move on this screen, the dock and the search bar, in
         design units from its corner."""
         k = self.widget_scale(area)
         boxes = [b for b in self._bar() + self._dock_box(area)
@@ -630,7 +630,7 @@ class Manager:
         return x, y, w, h
 
     def _bar(self) -> list[dict]:
-        """The corner bar, which new and arranged widgets keep clear of."""
+        """The search bar, which new and arranged widgets keep clear of."""
         if self.tray_bar is None:
             return []
         x, y, w, h = self.tray_bar.rect()

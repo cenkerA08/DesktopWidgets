@@ -135,7 +135,7 @@ class DockWidget(GroupWidget):
             return (self._icon + HEAD + FOOT, self._icon + HEAD + FOOT) if upright else (174, self._icon + HEAD + FOOT)
         x, y = self.group.get("x", 60), self.group.get("y", 60)
         left, top, right, bottom = area_for(self.win, x, y, 40, 40)
-        room = (bottom - top) / self.k - 160 if upright else (right - left) / self.k - 40   # clear of the corner bar
+        room = (bottom - top) / self.k - 160 if upright else (right - left) / self.k - 40   # clear of the search bar
         per = self._per_row(int(room))
         return 2 * SIDE + per * self._pitch, self._icon + HEAD + FOOT + (self._rows(per) - 1) * self._row_h
 

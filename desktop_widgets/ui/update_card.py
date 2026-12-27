@@ -1,4 +1,4 @@
-"""update_card.py — A small card next to the corner bar when a new version is
+"""update_card.py — A small card next to the search bar when a new version is
 there. It never takes the keyboard or covers the middle of the screen, and the
 download runs in it too.
 """
@@ -14,7 +14,7 @@ from desktop_widgets.ui import motion, scaled as tk
 from desktop_widgets.ui.components import RoundedButton, close_button, open_window
 from desktop_widgets.ui.drawing import rounded_rect
 
-W, H, SIDE = 380, 132, 16
+W, H, SIDE = 360, 132, 16      # as wide as the search bar
 ICON = 44
 TEXT_X = SIDE + ICON + 14
 GAP = 12                        # between the card and the bar
@@ -40,7 +40,7 @@ class UpdateCard:
         self.show()
 
     def _place(self) -> tuple[int, int]:
-        """Above or below the corner bar, level with its outer edge."""
+        """Above or below the search bar, level with its outer edge."""
         from desktop_widgets.services.screens import area_for, area_scale
         bar = self.mgr.tray_bar
         x, y, w, h = bar.rect()
