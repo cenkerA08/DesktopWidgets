@@ -194,11 +194,11 @@ class NewUiTests(unittest.TestCase):
         with patch('desktop_widgets.ui.tray_bar.area_for', return_value=(0, 0, 1900, 1000)):
             bar = TrayBar(self.mgr)
             self.root.update_idletasks()
-            self.assertEqual(bar.win.geometry(), '360x44+1516+932')
+            self.assertEqual(bar.win.geometry(), '360x154+1516+822')
             self.mgr.data['tray_corner'] = 'top_left'
             bar.reposition()
             self.root.update_idletasks()
-            self.assertEqual(bar.win.geometry(), '360x44+24+24')
+            self.assertEqual(bar.win.geometry(), '360x154+24+24')
             bar.destroy()
 
     def test_large_folder_stays_in_work_area_and_scrolls_to_last_app(self):

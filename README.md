@@ -75,8 +75,9 @@ build.py, release.bat      # Build and release tooling
 Widgets are frosted glass that picks up the wallpaper, in dark or light
 (Settings → Look, or matching Windows). Add widget shows every widget with a
 live preview of each type; right-click a widget and choose Edit widget to change
-its type, name or width. The corner bar can sit in any of
-the four corners; it is a thin line until the mouse comes near. Widgets reserve space for the Windows taskbar even with
+its type, name or width. Move the mouse
+into the corner of the desktop for search, Add widget and Settings; Settings lets
+you pick another corner. Widgets reserve space for the Windows taskbar even with
 auto-hide enabled. Large widgets scroll with the mouse wheel.
 Settings pages are reused when switching tabs, and the Windows auto-start check
 runs in the background.

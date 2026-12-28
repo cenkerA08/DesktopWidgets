@@ -114,7 +114,7 @@ class CardTests(unittest.TestCase):
             again.start()
         self.assertEqual(again.state, '')
 
-    def test_the_card_stands_next_to_the_bar_in_every_corner(self):
+    def test_the_card_stands_in_the_corner_of_the_buttons(self):
         right, bottom = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         for corner in ('top_left', 'top_right', 'bottom_left', 'bottom_right'):
             x = 24 if corner.endswith('left') else right - 164
@@ -126,7 +126,7 @@ class CardTests(unittest.TestCase):
             win = self.up.card.win
             left, top = win.winfo_x(), win.winfo_y()
             self.assertEqual(left if corner.endswith('left') else left + W, x if corner.endswith('left') else x + 140)
-            self.assertTrue(top >= y + 44 or top + H <= y)
+            self.assertEqual(top if corner.startswith('top') else top + H, y if corner.startswith('top') else y + 44)
             self.up.card.close()
 
     def install(self, future):

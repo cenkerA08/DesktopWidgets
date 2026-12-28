@@ -41,18 +41,20 @@ class Page:
 
 
 TOURS = {
+    "1.1.17": [
+        Page("Buttons in the corner", "Move your mouse into the corner and three buttons come out. The rest of the time nothing is there.",
+             "corner", 1.3,
+             (("bar:none", "Go into the corner"), ("bar:add", "Add a widget, or open Settings"),
+              ("line", "Search opens right there"))),
+    ],
     "1.1.16": [
         Page("Three new music players", "A record that spins, a small square cover, or bars that move while your music plays.",
              "new_players", 0.85,
-             (("bar:add", "Click + in the search bar"), ("nav:media", "Choose Media"),
+             (("bar:add", "Click + in the corner"), ("nav:media", "Choose Media"),
               ("looks", "Pick the one you like")), ("Choose a player", "media/record")),
-        Page("Search in the corner", "The line in the corner is a search bar now. It is always there, in the look of your widgets.",
-             "search", 1.6,
-             (("bar:search", "Click to find apps and games"), ("bar:add", "Add a widget with +"),
-              ("bar:settings", "The gear opens Settings"))),
         Page("Tell us what you think", "Something not working, or an idea for a new widget? You can send it from the app now.",
              "feedback", 1.1,
-             (("bar:settings", "Click the gear in the search bar"), ("send", "Click Send feedback"),
+             (("bar:settings", "Click the gear in the corner"), ("send", "Click Send feedback"),
               ("write", "Write it down and press Send")), ("Open Settings", "settings")),
     ],
     "1.1.14": [
@@ -70,7 +72,7 @@ TOURS = {
     "1.1.12": [
         Page("Clear glass", "See your wallpaper right through your widgets. The text stays easy to read, whatever is behind it.",
              "clear", 1.0,
-             (("bar:settings", "Click the gear in the search bar"), ("colours", "Choose Clear at Colours"),
+             (("bar:settings", "Click the gear in the corner"), ("colours", "Choose Clear at Colours"),
               ("see", "Your wallpaper shines through")), ("Open Settings", "settings"), big=True),
     ],
     "1.1.11": [
@@ -80,7 +82,7 @@ TOURS = {
               ("place", "Choose its place")), changed="1.1.5"),
         Page("Edit from Settings", "The picture of your desktop in Settings does more now. Click a widget there to change it.",
              "edit", 1.04,
-             (("bar:settings", "Click the gear in the search bar"), ("pick", "Click a widget in the picture"),
+             (("bar:settings", "Click the gear in the corner"), ("pick", "Click a widget in the picture"),
               ("width", "Changes show right away")), ("Open Settings", "settings")),
     ],
     "1.1.10": [
@@ -100,7 +102,7 @@ TOURS = {
               ("back", "Not better? Put it back")), ("Choose my widgets", "ready")),
         Page("Today", "The time, the date and the weather in one widget. The weather shows after you type your city.",
              "today/days", 1.05,
-             (("bar:add", "Click + in the search bar"), ("nav:today", "Choose Today"),
+             (("bar:add", "Click + in the corner"), ("nav:today", "Choose Today"),
               ("city", "Type your city")), ("Add Today", "today/days"), big=True),
         Page("Tick it off", "Notes can be a to-do list now. Click a box when something is done.",
              "notes/large", 1.1,
@@ -123,7 +125,7 @@ TOURS = {
         Page("The dock", "Your favourite apps in one slim bar, at any edge of your screen. "
              "Click to open or show one, right-click to close it.",
              "apps/dock", 1.85,
-             (("bar:add", "Click + in the search bar"), ("cards:0", "Choose Apps, then Dock"),
+             (("bar:add", "Click + in the corner"), ("cards:0", "Choose Apps, then Dock"),
               ("picker", "Pick your apps")), ("Add a dock", "apps/dock"), big=True),
         Page("Tiles", "The app you use most gets the biggest tile, and every tile has its app's colour.",
              "apps/tiles", 0.94,
@@ -131,7 +133,7 @@ TOURS = {
               ("types", "Choose Tiles")), ("Add tiles", "apps/tiles")),
         Page("Music in colour", "The player takes on the colours of the album cover. There is a slim one too.",
              "media/player", 1.0,
-             (("bar:add", "Click + in the search bar"), ("nav:media", "Choose Media"),
+             (("bar:add", "Click + in the corner"), ("nav:media", "Choose Media"),
               ("players", "Player or Compact")), ("Choose a player", "media/player")),
         Page("Make it yours", "Type, name, width: everything about a widget is in one small panel next to it.",
              "edit", 1.04,
@@ -139,7 +141,7 @@ TOURS = {
               ("width", "Changes show right away"))),
         Page("The right size", "Widgets grow with your screen now. Too small or too large? Change them all at once.",
              "sizes", 1.06,
-             (("bar:settings", "Click the gear in the search bar"), ("size", "Pick a widget size"),
+             (("bar:settings", "Click the gear in the corner"), ("size", "Pick a widget size"),
               ("layout", "Your layout moves along")), ("Open Settings", "settings")),
     ],
 }
@@ -215,39 +217,53 @@ class Scene(previews.Stage):
         return x + 3 + (on + 0.5) * step
 
 
+def _corner_buttons(s, right, bottom, size, gap, on=None):
+    """The three buttons in the corner, one of them lit. Returns the middle of that one."""
+    t, at = s.t, None
+    for i, name in enumerate(("settings", "add", "search")):
+        x, y = right - size, bottom - size - i * (size + gap)
+        s.card(x, y, size, size, size / 2, t.accent if name == on else None)
+        s.icon(name, x + size / 2, y + size / 2, size * 0.36, th.on_color(t.accent) if name == on else t.txt)
+        if name == on:
+            at = x + size / 2, y + size / 2
+    return at
+
+
 def _bar(s, _data, which):
-    """The search bar in the corner, with one of its buttons lit."""
-    t, w, h = s.t, min(260, s.w - 24), 42
-    x, y = (s.w - w) / 2, (s.h - h) / 2 - 4
-    s.card(x, y, w, h, 15)
-    if which == "search":
-        s.rect(x + 5, y + 4, w - 102, 34, 11, th.mix(t.bg, t.txt, 0.14))
-        at = x + 104, y + h / 2 + 4
-    s.icon("search", x + 24, y + h / 2, 15)
-    s.text(x + 42, y + h / 2, "Search", 12, t.txt2)
-    s.rect(x + w - 92, y + 11, 1, h - 22, 0, th.mix(t.bg, t.txt, 0.2))
-    for i, name in enumerate(("add", "settings")):
-        cx = x + w - 68 + i * 42
-        if name == which:
-            s.rect(cx - 17, y + 4, 34, 34, 11, t.accent)
-            at = cx + 6, y + h / 2 + 7
-        s.icon(name, cx, y + h / 2, 16, th.on_color(t.accent) if name == which else t.txt)
-    s.cursor(*at)
+    """The corner of the screen, with one of its buttons lit."""
+    right, bottom, t = s.w - 62, s.h - 24, s.t
+    s.rect(-30, -30, right + 42, bottom + 40, 14, th.mix(t.bg, t.txt, 0.3))     # the edge of the screen
+    s.rect(-30, -30, right + 40, bottom + 38, 12, th.mix(t.btn, "#3a6ea5", 0.35))
+    if which == "none":
+        return s.cursor(right - 5, bottom - 11)
+    x, y = _corner_buttons(s, right, bottom, 28, 5, which)
+    s.cursor(x + 5, y + 4)
 
 
-def _search(s, data):
-    """The search bar below a widget, as wide as it is."""
-    t, x, top = s.t, (s.w - 360) / 2, (s.h - 156) / 2
-    s.glass(x, top, 360, 100, 20)
-    s.icons(x, top + 14, 360, previews.sample_apps(data)[:5], 5)
-    y = top + 112
-    s.glass(x, y, 360, 44, 16)
-    s.icon("search", x + 26, y + 22, 16)
-    s.text(x + 46, y + 22, "Search apps, games and files", 13, t.txt2)
-    s.rect(x + 263, y + 12, 1, 20, 0, _rgb(t.txt) + (40,))
-    s.icon("add", x + 290, y + 22, 16)
-    s.icon("settings", x + 334, y + 22, 16)
-    s.cursor(x + 214, y + 26)
+def _line(s, data, size=32, wide=184, count=3):
+    """Search in the corner: one line with what it finds."""
+    t, x, y = s.t, (s.w - wide) / 2, (s.h - size) / 2 + size * 0.35
+    s.card(x, y, wide, size, size / 2)
+    s.icon("search", x + size / 2, y + size / 2, size * 0.36, t.txt2)
+    apps, cell = previews.sample_apps(data)[:count], size * 0.94
+    s.text(x + size, y + size / 2, apps[0]["name"][:2].lower(), size * 0.34)
+    for i, app in enumerate(apps):
+        cx = x + wide - size / 2 - 2 - (count - 1 - i) * cell
+        if i == 0:
+            s.rect(cx - size * 0.42, y + size * 0.08, size * 0.84, size * 0.84, size * 0.28, th.mix(t.bg, t.txt, 0.18))
+        s.app(app, cx, y + size / 2, size * 0.62)
+    first = x + wide - size / 2 - 2 - (count - 1) * cell
+    s.card(first - 38, y - size * 0.86, 76, size * 0.64, 7)
+    s.text(first, y - size * 0.54, apps[0]["name"], size * 0.32, semi=True, anchor="mm", room=66)
+
+
+def _corner(s, data):
+    """The buttons next to a widget."""
+    t, right, bottom = s.t, s.w / 2 + 214, s.h / 2 + 78
+    s.glass(right - 428, bottom - 100, 360, 100, 20)
+    s.icons(right - 428, bottom - 86, 360, previews.sample_apps(data)[:5], 5)
+    x, y = _corner_buttons(s, right, bottom, 46, 8, "add")
+    s.cursor(x + 7, y + 6)
 
 
 def _feedback(s, _data):
@@ -868,9 +884,9 @@ def _sizes(s, data):
         y += h + 18
 
 
-_SCENES = {"new_players": _new_players, "looks": _looks, "search": _search, "feedback": _feedback, "send": _send, "write": _write,
+_SCENES = {"new_players": _new_players, "looks": _looks, "feedback": _feedback, "send": _send, "write": _write,
            "used": _used, "strip": _strip, "open_app": _open_app, "open": _open, "clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
-           "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
+           "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "line": _line, "corner": _corner, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
            "kinds": _kinds, "piles_pair": _piles_pair, "pile": _pile, "award": _award, "week": _week, "steam_pair": _steam_pair, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}
 

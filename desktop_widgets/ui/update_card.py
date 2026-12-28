@@ -17,7 +17,6 @@ from desktop_widgets.ui.drawing import rounded_rect
 W, H, SIDE = 360, 132, 16      # as wide as the search bar
 ICON = 44
 TEXT_X = SIDE + ICON + 14
-GAP = 12                        # between the card and the bar
 GOODBYE = 5000                  # how long "you find it in Settings" stays
 
 
@@ -40,14 +39,13 @@ class UpdateCard:
         self.show()
 
     def _place(self) -> tuple[int, int]:
-        """Above or below the search bar, level with its outer edge."""
+        """In the corner of the buttons."""
         from desktop_widgets.services.screens import area_for, area_scale
         bar = self.mgr.tray_bar
         x, y, w, h = bar.rect()
         k = area_scale(area_for(self.mgr.root, x + w // 2, y + h // 2))
-        gap = tk.px(GAP * k)
         return (x if bar.corner.endswith("left") else x + w - tk.px(W * k),
-                y + h + gap if bar.corner.startswith("top") else y - gap - tk.px(H * k))
+                y if bar.corner.startswith("top") else y + h - tk.px(H * k))
 
     def _icon(self):
         from desktop_widgets.ui.tray import icon_path

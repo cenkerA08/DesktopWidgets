@@ -65,13 +65,13 @@ def _hit(x, y, w, h, boxes):
                  y < b[1] + b[3] + GAP and b[1] < y + h + GAP), None)
 
 
-def layout(sizes: dict, width: float, height: float, left_free: bool = True, solid=None) -> dict:
+def layout(sizes: dict, width: float, height: float, left_free: bool = True, solid=()) -> dict:
     """{part: (x, y)} on a screen of this size, in design units. sizes: {part:
     (width, height)}, in the order they get a place. Notes, music and this PC go
     at the bottom left when no icons are there, the rest in columns from the
-    right. solid: what stands still, (x, y, w, h); the search bar if not given."""
+    right. solid: what stands still, (x, y, w, h)."""
     spots = {}
-    placed = list([(width - MARGIN - 360, height - MARGIN - 44, 360, 44)] if solid is None else solid)
+    placed = list(solid)
 
     def put(part, x, y):
         spots[part] = x, y

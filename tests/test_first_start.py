@@ -68,7 +68,7 @@ class LayoutTests(unittest.TestCase):
                     sizes = {p: s for p, s in self.SIZES.items() if p != leave}
                     spots = first_start.layout(sizes, width, height, free)
                     self.assertEqual(set(spots), set(sizes))
-                    boxes = [(*spots[p], *sizes[p]) for p in sizes] + [(width - 384, height - 68, 360, 44)]
+                    boxes = [(*spots[p], *sizes[p]) for p in sizes]
                     for i, (x, y, w, h) in enumerate(boxes):
                         self.assertTrue(x >= 0 and y >= 0 and x + w <= width and y + h <= height, (width, free, leave))
                         for ox, oy, ow, oh in boxes[i + 1:]:

@@ -377,10 +377,10 @@ class Manager:
         config.save(self.data)
 
     def standing(self, area) -> list[tuple]:
-        """What does not move on this screen, the dock and the search bar, in
-        design units from its corner."""
+        """What does not move on this screen, the dock, in design units from
+        its corner."""
         k = self.widget_scale(area)
-        boxes = [b for b in self._bar() + self._dock_box(area)
+        boxes = [b for b in self._dock_box(area)
                  if area[0] <= b["x"] < area[2] and area[1] <= b["y"] < area[3]]
         return [((b["x"] - area[0]) / k, (b["y"] - area[1]) / k, b["w"] / k, b["h"] / k) for b in boxes]
 
@@ -490,7 +490,7 @@ class Manager:
             return
         k = self.widget_scale(area)
         w, h = round(widget.W * k), round(widget.H * k)
-        x, y = arrange.free_spot(w, h, self._boxes(area, widget) + self._bar(), area, k)
+        x, y = arrange.free_spot(w, h, self._boxes(area, widget), area, k)
         blk = widget._home_block()
         blk["x"], blk["y"] = x, y
         widget.restore_home()
@@ -629,13 +629,6 @@ class Manager:
             blk = widget._home_block()
             x, y = blk["x"], blk["y"]
         return x, y, w, h
-
-    def _bar(self) -> list[dict]:
-        """The search bar, which new and arranged widgets keep clear of."""
-        if self.tray_bar is None:
-            return []
-        x, y, w, h = self.tray_bar.rect()
-        return [{"x": x, "y": y, "w": w, "h": h}]
 
     def _move(self, spots: dict) -> None:
         """Slide widgets to {widget: (x, y)} and remember it. The dock stays."""
@@ -786,7 +779,7 @@ class Manager:
         area = area_for(self.root, x, y, w, h)
         k = self.widget_scale(area)
         spot = arrange.nearest_free({"x": x + w + round(MARGIN * k), "y": y, "w": round(widget.W * k),
-                                     "h": round(widget.H * k)}, self._boxes(area, widget) + self._bar(), area, k=k)
+                                     "h": round(widget.H * k)}, self._boxes(area, widget), area, k=k)
         group["x"], group["y"] = spot
         widget.restore_home()
         config.save(self.data)
@@ -967,7 +960,7 @@ class Manager:
                     "right": (left, top, d["x"] + spare, bottom)}[self.dock.edge]
         plan = arrange.plan_style(style, room, [b for b in self._boxes(area) if b["key"] is not self.dock], k)
         boxes = {w: {"x": s["x"], "y": s["y"], "w": s["rw"], "h": s["rh"]} for w, s in plan.items()}
-        fixed = self._bar() + dock
+        fixed = dock
         for w, box in boxes.items():
             if any(arrange._overlap(box, f) for f in fixed):
                 others = [b for b in boxes.values() if b is not box]

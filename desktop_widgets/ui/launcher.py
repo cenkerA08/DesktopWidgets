@@ -2,255 +2,137 @@
 
 Type part of a name, initials ("rdr") or a few letters in order, then press
 Enter. Searches the apps in your folders and stacks, files in Files widgets,
-every installed app and a couple of commands. With nothing
-typed it shows what you opened most recently.
+every installed app and a couple of commands. With nothing typed it shows what
+you opened most recently. It is glass, like the search in the corner.
 """
 from __future__ import annotations
 
-import os
-import threading
-import time
-from desktop_widgets.ui import scaled as tk
-
-from PIL import ImageTk
+from PIL import Image, ImageColor, ImageDraw
 
 from desktop_widgets import config
 from desktop_widgets import theme as th
-from desktop_widgets.theme import CHROMA, TYPE, mix, on_color
-from desktop_widgets.services import search
 from desktop_widgets.services.screens import area_for, area_scale
-from desktop_widgets.ui.drawing import rounded_rect
-from desktop_widgets.ui import motion
+from desktop_widgets.ui import glass, motion, scaled as tk
+from desktop_widgets.ui.finder import Finder
+from desktop_widgets.ui.layered import LayeredWindow
 
-W = 640
-SEARCH_H = 60
-ROW_H = 52
-_installed: dict = {"apps": None, "loaded": 0.0, "loading": False}
-
-
-def _load_installed() -> None:
-    """Installed apps are slow to list (COM), so load them once in the background."""
-    if _installed["loading"] or (_installed["apps"] is not None and time.time() - _installed["loaded"] < 600):
-        return
-    _installed["loading"] = True
-    def run():
-        try:
-            from desktop_widgets.services.catalog import find_all
-            _installed["apps"] = find_all()
-            _installed["loaded"] = time.time()
-        except Exception as exc:
-            print(f"[launcher] installed apps: {exc}")
-            _installed["apps"] = _installed["apps"] or []
-        finally:
-            _installed["loading"] = False
-    threading.Thread(target=run, name="installed-apps", daemon=True).start()
+W, FIELD_H, ROW_H, PAD = 560, 56, 48, 8
+RADIUS = 24
 
 
 class Launcher:
     def __init__(self, mgr):
-        self.mgr = mgr
-        self.t = t = config.get_theme(mgr.data)
-        self.results: list[dict] = []
-        self.selected = 0
-        self._icons: dict = {}
-        self._closing = False
-        _load_installed()
-        self.items = search.collect(mgr.data, _installed["apps"])
+        self.mgr, self.t = mgr, config.get_theme(mgr.data)
+        left, top, right, bottom = area = area_for(mgr.root, mgr.root.winfo_pointerx(), mgr.root.winfo_pointery())
+        self.k = k = area_scale(area)
+        w = tk.px(W * k)
+        self.x, self.y = left + (right - left - w) // 2, top + int((bottom - top) * 0.2)
+        self._closing, self._seen = False, 0.0
+        self.finder = None
+        self.window = LayeredWindow(mgr.root, self.x, self.y, w, tk.px(FIELD_H * k))
+        self.win = self.window.win
+        self.finder = Finder(mgr, self.win, self.draw, self.close)
+        self.query = self.finder.query
+        self.win.bind("<Motion>", self._hover)
+        self.win.bind("<ButtonRelease-1>", self._click)
+        self.win.bind("<MouseWheel>", lambda e: self.finder.move(-1 if e.delta > 0 else 1))
+        if motion.enabled():
+            motion.animate(self.win, 130, self._fade)
+        else:
+            self._fade(1, 1)
+        self.finder.take_focus()
 
-        x, y = mgr.root.winfo_pointerx(), mgr.root.winfo_pointery()
-        left, top, right, bottom = area = area_for(mgr.root, x, y)
-        k = area_scale(area)
-        self.x = left + (right - left - tk.px(W * k)) // 2
-        self.y = top + int((bottom - top) * 0.2)
+    @property
+    def results(self) -> list[dict]:
+        return self.finder.results
 
-        self.win = tk.Toplevel(mgr.root, scale=k)
-        self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True)
-        self.win.configure(bg=CHROMA)
-        self.win.attributes("-transparentcolor", CHROMA)
-        self.cv = tk.Canvas(self.win, bg=CHROMA, highlightthickness=0, width=W)
-        self.cv.pack(fill="both", expand=True)
+    def open(self) -> None:
+        self.finder.open()
 
-        self.query = tk.StringVar()
-        self.entry = tk.Entry(self.cv, textvariable=self.query, bg=t.bg, fg=t.txt,
-                              insertbackground=t.txt, selectbackground=t.accent,
-                              selectforeground=on_color(t.accent), relief="flat",
-                              highlightthickness=0, borderwidth=0, font=(th.FONT, 15))
-        self.placeholder = tk.Label(self.cv, text="Search apps, games and files",
-                                    bg=t.bg, fg=t.txt2, font=(th.FONT, 15), cursor="xterm")
-        self.placeholder.bind("<Button-1>", lambda e: self.entry.focus_set())
-        self.query.trace_add("write", lambda *_: self.update())
-        for key, handler in (("<Escape>", lambda e: self.close()), ("<Return>", lambda e: self.open()),
-                             ("<Down>", lambda e: self.move(1)), ("<Up>", lambda e: self.move(-1)),
-                             ("<Tab>", lambda e: self.move(1)), ("<Shift-Tab>", lambda e: self.move(-1))):
-            self.entry.bind(key, lambda e, h=handler: (h(e), "break")[1])
-        self.win.bind("<FocusOut>", self._focus_out)
-        self.cv.bind("<Motion>", self._hover)
-        self.cv.bind("<ButtonRelease-1>", self._click)
-        self.cv.bind("<MouseWheel>", lambda e: (self.move(-1 if e.delta > 0 else 1), "break")[1])
-
-        self.update()
-        self._bring_to_front()
-        self._refresh_installed()
-
-    # ── Window ─────────────────────────────────────────────
-
-    def _bring_to_front(self) -> None:
-        self.win.update_idletasks()
-        self.win.lift()
-        try:
-            import ctypes
-            hwnd = ctypes.windll.user32.GetParent(self.win.winfo_id()) or self.win.winfo_id()
-            ctypes.windll.user32.SetForegroundWindow(hwnd)
-        except Exception:
-            pass
-        self.win.focus_force()
-        self.entry.focus_set()
-
-    def _refresh_installed(self) -> None:
-        """Add installed apps to the results once they finish loading."""
-        if self._closing:
-            return
-        if _installed["loading"] or _installed["apps"] is None:
-            self.win.after(200, self._refresh_installed)
-            return
-        if not any(i["kind"] == "installed" for i in self.items):
-            self.items = search.collect(self.mgr.data, _installed["apps"])
-            self.update()
-
-    def _focus_out(self, e) -> None:
-        # Focus moves between the window and its entry; only close when it
-        # really left the launcher.
-        self.win.after(120, lambda: None if self._closing or self.win.focus_get() else self.close())
+    def _fade(self, _t, seen) -> None:
+        if not self._closing:
+            self._seen = seen
+            self.draw()
 
     def close(self) -> None:
         if self._closing:
             return
         self._closing = True
-        motion.vanish(self.win)
+        self.finder.done()
         if getattr(self.mgr, "launcher", None) is self:
             self.mgr.launcher = None
+        if not motion.enabled():
+            return self.window.destroy()
+        last = self._picture()
+        motion.animate(self.win, 110, lambda _t, gone: self.window.show(last, opacity=round(255 * (1 - gone))),
+                       self.window.destroy)
 
-    # ── Results ────────────────────────────────────────────
-
-    def update(self) -> None:
-        q = self.query.get()
-        self.results = search.search(self.items, q, self.mgr.data.get("usage"))
-        self.selected = 0
-        self.draw()
-
-    def move(self, step: int) -> None:
-        if self.results:
-            self.selected = (self.selected + step) % len(self.results)
-            self.draw()
-
-    def _row_at(self, y: int) -> int | None:
-        i = (y - SEARCH_H - 8) // ROW_H
-        return i if y > SEARCH_H and 0 <= i < len(self.results) else None
+    def _row_at(self, y: int):
+        i = int((y / self.k - FIELD_H - PAD) // ROW_H)
+        return i if 0 <= i < len(self.results) else None
 
     def _hover(self, e) -> None:
         i = self._row_at(e.y)
-        self.cv.config(cursor="hand2" if i is not None else "")
-        if i is not None and i != self.selected:
-            self.selected = i
-            self.draw()
+        self.win.config(cursor="hand2" if i is not None else "")
+        self.finder.point(i)
 
     def _click(self, e) -> None:
         i = self._row_at(e.y)
         if i is not None:
-            self.selected = i
+            self.finder.selected = i
             self.open()
 
-    def _icon(self, item):
-        key = (item["kind"], item["path"], item.get("command"))
-        if key not in self._icons:
-            photo = None
-            if item["kind"] in ("app", "file", "installed"):
-                try:
-                    from desktop_widgets.ui.tiles import icon_image
-                    image = icon_image(item["app"], 96, self.t.accent).resize(
-                        (tk.px(32 * tk.scale_of(self.cv)),) * 2)
-                    photo = ImageTk.PhotoImage(image, master=self.cv)
-                except Exception:
-                    photo = None
-            self._icons[key] = photo
-        return self._icons[key]
+    # ── Drawing ────────────────────────────────────────────
 
     def draw(self) -> None:
-        t, cv = self.t, self.cv
-        cv.delete("all")
-        rows = len(self.results)
-        empty_hint = not rows
-        height = SEARCH_H + (rows * ROW_H + 16 if rows else 44 if empty_hint else 0)
-        self.win.geometry(f"{W}x{height}+{self.x}+{self.y}")
-        cv.configure(height=height)
-        rounded_rect(cv, 0, 0, W, height, th.R_WIN, fill=t.bg, outline=t.border, hard=True)
-        # Search row
-        cv.create_text(26, SEARCH_H // 2, text=th.ICON["search"], fill=t.txt2,
-                       font=(th.ICON_FONT, -18))
-        cv.create_window(52, SEARCH_H // 2, window=self.entry, anchor="w", width=W - 190, height=30)
-        if self.query.get():
-            cv.delete("placeholder")
-        else:
-            cv.create_window(52, SEARCH_H // 2, window=self.placeholder, anchor="w", tags="placeholder")
-        hotkey = self.mgr.data.get("launcher_hotkey") or ""
-        if hotkey and hotkey != "Off":
-            cv.create_text(W - 18, SEARCH_H // 2, text=hotkey, anchor="e", fill=t.txt2,
-                           font=TYPE["caption"])
-        cv.create_line(1, SEARCH_H, W - 1, SEARCH_H, fill=t.border)
-
-        if empty_hint:
-            text = ("No matches. Try fewer letters or the first letters of each word."
-                    if self.query.get().strip() else
-                    "Type to search your apps, files and everything installed.")
-            cv.create_text(W // 2, SEARCH_H + 22, text=text, fill=t.txt2, font=TYPE["caption"])
+        if self.finder is None or self._closing:
             return
-        for i, item in enumerate(self.results):
-            y = SEARCH_H + 8 + i * ROW_H
-            if i == self.selected:
-                rounded_rect(cv, 6, y + 2, W - 6, y + ROW_H - 2, 5, fill=t.btn_h)
-                rounded_rect(cv, 6, y + ROW_H // 2 - 9, 9, y + ROW_H // 2 + 9, 1, fill=t.accent)
-            cx, cy = 38, y + ROW_H // 2
-            photo = self._icon(item)
-            if photo:
-                cv.create_image(cx, cy, image=photo)
-            else:
-                rounded_rect(cv, cx - 16, cy - 16, cx + 16, cy + 16, 6, fill=mix(t.bg, t.accent, 0.16))
-                glyph = ({"settings": "settings", "arrange": "sparkle"}.get(item["command"], "add")
-                         if item["kind"] == "command" else "apps")
-                cv.create_text(cx, cy, text=th.ICON[glyph], fill=t.accent, font=(th.ICON_FONT, -16))
-            cv.create_text(66, cy - 9, text=item["name"], anchor="w", fill=t.txt, font=TYPE["strong"])
-            cv.create_text(66, cy + 10, text=item["sub"], anchor="w", fill=t.txt2, font=TYPE["caption"])
-            if i == self.selected:
-                action = {"command": "Open", "file": "Open"}.get(item["kind"], "Launch")
-                cv.create_text(W - 18, cy, text=f"{action}  ↵", anchor="e", fill=t.txt2,
-                               font=TYPE["caption"])
+        picture = self._picture()
+        size = f"{picture.width}x{picture.height}+{self.x}+{self.y}"
+        if self.win.geometry() != size:
+            self.win.geometry(size)
+        self.window.show(picture, self.x, self.y, opacity=round(255 * self._seen))
 
-    # ── Opening ────────────────────────────────────────────
+    def _picture(self) -> Image.Image:
+        from desktop_widgets.ui.drawing import icon_glyph_image
+        from desktop_widgets.widgets.media_widget import _best_font, _truncate
+        k, t, find = self.k, self.t, self.finder
+        px = lambda v: round(v * k)
+        rows, ink = find.results, ImageColor.getrgb(t.txt)
+        w, h = tk.px(W * k), tk.px((FIELD_H + (2 * PAD + len(rows) * ROW_H if rows else 44)) * k)
+        # The glass of the largest size, so it does not shift while results come and go
+        image = glass.surface(self.x, self.y, w, tk.px((FIELD_H + 2 * PAD + find.most * ROW_H) * k), t).crop((0, 0, w, h))
+        d = ImageDraw.Draw(image)
 
-    def open(self) -> None:
-        if not self.results:
-            return
-        item = self.results[self.selected]
-        self.close()
-        mgr = self.mgr
-        if item["kind"] == "command":
-            if item["command"] == "settings":
-                mgr.open_settings()
-            elif item["command"] == "arrange":
-                mgr.open_arranger()
-            else:
-                mgr.show_add_picker()
-        elif item["kind"] == "file":
-            search.record_launch(mgr.data, item["path"])
-            config.save(mgr.data)
-            try:
-                os.startfile(item["path"])
-            except OSError as exc:
-                from tkinter import messagebox
-                messagebox.showerror("Could not open file", str(exc))
-        else:
-            app = item["app"]
-            if app.get("launch"):
-                config.URL_APPS[app["path"]] = {"launch": app["launch"], "icon_path": app.get("icon_path")}
-            mgr.open_app(app["path"])
+        def words(x, y, text, size, color, semi=False, anchor="lm", room=None):
+            font = _best_font(text, th.PIL_SEMI if semi else th.PIL_FONT, px(size))
+            d.text((px(x), px(y)), _truncate(text, font, px(room)) if room else text, font=font, fill=color, anchor=anchor)
+
+        glyph = icon_glyph_image("search", t.txt2, px(18))
+        image.paste(glyph, (px(28) - glyph.width // 2, px(FIELD_H / 2) - glyph.height // 2), glyph)
+        field = find.text((px(W - 52 - 110), px(36)), t, px(16), k, "Search apps, games and files")
+        image.paste(field, (px(52), px(FIELD_H / 2 - 18)), field)
+        shortcut = self.mgr.data.get("launcher_hotkey") or ""
+        if shortcut != "Off":
+            words(W - 22, FIELD_H / 2, shortcut, 11.5, t.txt2, anchor="rm")
+        image.paste(ink, (px(18), px(FIELD_H)), Image.new("L", (w - 2 * px(18), max(1, round(k))), 36))
+        if not rows:
+            words(W / 2, FIELD_H + 21, "No matches. Try fewer letters or the first letters of each word."
+                  if find.query.get().strip() else "Type to search your apps, files and everything installed.",
+                  12, t.txt2, anchor="mm")
+        for i, item in enumerate(rows):
+            y = FIELD_H + PAD + i * ROW_H
+            chosen = i == find.selected
+            if chosen:
+                veil = Image.new("L", (px(W - 2 * PAD) * 3, px(ROW_H - 2) * 3))
+                ImageDraw.Draw(veil).rounded_rectangle((0, 0, veil.width - 1, veil.height - 1), px(14) * 3, fill=34)
+                image.paste(ink, (px(PAD), px(y + 1)), veil.reduce(3))
+            icon = find.icon(item, px(32), t)
+            image.paste(icon, (px(36) - icon.width // 2, px(y + ROW_H / 2) - icon.height // 2), icon)
+            words(64, y + ROW_H / 2, item["name"], 14, t.txt, chosen, room=270)
+            words(W - 24, y + ROW_H / 2, item["sub"], 12, t.txt2, anchor="rm", room=170)
+        shape, edge = glass.outline(w, h, RADIUS * k, t)
+        out = image.convert("RGBA")
+        out.alpha_composite(edge)
+        out.putalpha(shape)
+        return out

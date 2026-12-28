@@ -70,6 +70,7 @@ def _default() -> dict:
         },
         "design_revision": 10,
         "tray_corner": "bottom_right",
+        "corner_found": False,                  # the mouse has been in it, so the buttons need not show themselves
     }
 
 
