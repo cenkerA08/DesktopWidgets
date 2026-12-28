@@ -32,6 +32,7 @@ PIC_W, PIC_H = 480, 270
 COL_X = SIDE + PIC_W + 28       # the choices next to it
 COL_W = W - SIDE - COL_X
 CARD_Y, ROW_H = TOP + PIC_H + 50, 46
+LIVE_MS = 250                   # the picture of the desktop: the next widget is looked at again
 HINT = "Click a widget to edit it, or a corner to have the buttons there"
 MODES = [("auto", "Auto"), ("light", "Light"), ("dark", "Dark"), ("clear", "Clear")]
 WIDGET_SIZES = [(0.85, "Small"), (1.0, "Normal"), (1.2, "Large")]
@@ -70,12 +71,13 @@ class SettingsScreen:
         self.win.bind("<Escape>", lambda e: self.close())
         self.cv.bind("<ButtonPress-1>", self._grab, add="+")
         self.cv.bind("<B1-Motion>", self._drag, add="+")
+        self._shot, self._seen, self._turn = None, {}, 0
+        mgr.updates.look_if_old()       # first: what it changes is then drawn once
         self.build()
         self.win.focus_force()
         mgr.updates.watch(self._updates_changed)
-        mgr.updates.look_if_old()
         self._run(self._task_exists, self._show_autostart)
-        self._live()
+        self.win.after(LIVE_MS, self._live)
 
     def _screen(self) -> tuple:
         """The monitor this window is on, taskbar included."""
@@ -113,8 +115,10 @@ class SettingsScreen:
         cv.tag_bind("picture", "<ButtonRelease-1>", self._release)
         self._note = cv.create_text(SIDE, TOP + PIC_H + 22, anchor="w", font=TYPE["caption"], fill=t.txt2,
                                     text=self.note or HINT)
-        self._shot = None
-        self.refresh()
+        if self._shot is None:
+            self.refresh()
+        else:                           # only a row changed
+            self._show_picture()
 
         # The look, next to it
         data, y = mgr.data, TOP
@@ -175,7 +179,7 @@ class SettingsScreen:
 
     # ── Live picture ───────────────────────────────────────
 
-    def refresh(self, again=()) -> None:
+    def refresh(self, again=(), only=None) -> None:
         """Take the picture again; and once more after `again` milliseconds,
         while widgets are still sliding to their place."""
         if self.closed:
@@ -183,13 +187,17 @@ class SettingsScreen:
         for ms in again:
             self.win.after(ms, self.refresh)
         size = tk.px(self.pw * self.k), tk.px(self.ph * self.k)
-        self._shot = snapshot.desktop(self.mgr, self.screen, *size, self.t)
+        self._shot = snapshot.desktop(self.mgr, self.screen, *size, self.t, self._seen, only)
         self._show_picture()
 
     def _live(self) -> None:
+        """One widget at a time: all at once is long enough to feel."""
         if not self.closed:
-            self.refresh()
-            self.win.after(2000, self._live)
+            widgets = self.mgr.all_widgets()
+            if widgets:
+                self._turn = (self._turn + 1) % len(widgets)
+                self.refresh(only=widgets[self._turn].win)
+            self.win.after(LIVE_MS, self._live)
 
     def _corner_box(self, corner) -> tuple:
         """Where the buttons would be in the picture, in picture units."""
@@ -279,7 +287,7 @@ class SettingsScreen:
     # ── Look ───────────────────────────────────────────────
 
     def _changed(self, note="") -> None:
-        self.note = note
+        self.note, self._shot = note, None
         self.t = config.get_theme(self.mgr.data)
         self.build()
         self.refresh((60, 300, 700))

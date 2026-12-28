@@ -8,10 +8,9 @@ from __future__ import annotations
 
 import time
 
-from PIL import ImageTk
-
 from desktop_widgets.ui import glass, motion
 from desktop_widgets.ui import scaled as tk
+from desktop_widgets.ui.drawing import show_photo
 from desktop_widgets.widgets.base_widget import BaseWidget
 
 
@@ -53,10 +52,7 @@ class Painted:
         if self._item is None or not self.cv.type(self._item):
             return
         out = glass.cut(self._picture(self._base.copy()), self._theme(), glass.RADIUS * self.k)
-        if self._photo is None or (self._photo.width(), self._photo.height()) != out.size:
-            self._photo = ImageTk.PhotoImage(out, master=self.cv)
-        else:
-            self._photo.paste(out)              # much quicker than a new one
+        self._photo = show_photo(self._photo, out, self.cv)
         self.cv.itemconfigure(self._item, image=self._photo)
 
     # ── Motion ─────────────────────────────────────────────
@@ -70,7 +66,7 @@ class Painted:
         elif self._frame_job is None:
             self._frame_last = time.perf_counter()
             motion._fine_timer(True)
-            self._frame_job = self.win.after(motion.FRAME_MS, self._frame)
+            self._frame_job = motion.next_frame(self.win, self._frame)
 
     def _frame(self) -> None:
         self._frame_job = None
@@ -82,8 +78,7 @@ class Painted:
             if self.win.winfo_exists():
                 self._paint()
                 if moving:
-                    spent = round((time.perf_counter() - now) * 1000)
-                    self._frame_job = self.win.after(max(1, motion.FRAME_MS - spent), self._frame)
+                    self._frame_job = motion.next_frame(self.win, self._frame, now)
                     return
         except tk.TclError:
             pass
@@ -92,7 +87,7 @@ class Painted:
     def _light(self, key) -> None:
         """Lift what is pointed at, and let go of the rest."""
         if key is not None and key not in self._lifts:
-            self._lifts[key] = motion.Spring(0.0, stiffness=300, damping=0.9)
+            self._lifts[key] = motion.Spring(0.0, stiffness=600, damping=0.95)
         for other, spring in self._lifts.items():
             spring.target = 1.0 if other == key else 0.0
         self._wake()

@@ -3,7 +3,9 @@
 Everything is skipped when Windows' "Animation effects" setting is off (or
 DESKTOPWIDGETS_REDUCED_MOTION is set), so windows then simply appear and close.
 
-Two things keep motion smooth:
+Three things keep motion smooth:
+- A new frame comes as often as the screen can show it, up to about 140 a second,
+  and the time it took to draw one is part of that (next_frame).
 - Progress comes from the real clock, not from counting frames, so a slow frame
   never stretches or stalls an animation; it just skips ahead.
 - While something animates, Windows' timer runs at 1 ms. With the default ~15.6 ms
@@ -15,7 +17,8 @@ import os
 import time
 import tkinter as tk
 
-FRAME_MS = 15
+FRAME_MS = 15                    # on a 60 Hz screen; _fine_timer() makes it fit the real one
+_measured = False
 _enabled: bool | None = None
 dragging = False                 # a widget is being moved: what plays on its own can wait
 _running = 0                     # animations in progress (for the timer resolution)
@@ -39,9 +42,45 @@ def enabled() -> bool:
     return _enabled
 
 
+def _fit_screen() -> None:
+    """Screens that show more than 60 pictures a second get more."""
+    global FRAME_MS, _measured
+    _measured = True
+    try:
+        import ctypes
+        user, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+        user.GetDC.restype = ctypes.c_void_p
+        user.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        gdi.GetDeviceCaps.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        screen = user.GetDC(None)
+        rate = gdi.GetDeviceCaps(screen, 116)               # VREFRESH; 0 or 1: Windows does not say
+        user.ReleaseDC(None, screen)
+        if rate > 65:
+            FRAME_MS = max(7, 1000 // rate)
+    except (AttributeError, OSError):
+        pass
+
+
+def next_frame(widget, frame, began: float | None = None):
+    """Plan the next frame. began: when drawing this one started. A frame that
+    takes long leaves some time after it, so clicks never have to wait for many."""
+    if began is None:
+        return widget.after(1, frame)                       # the first one: at once
+    widget.update_idletasks()                               # Tk would only draw when nothing else is going on
+    spent = (time.perf_counter() - began) * 1000
+    return widget.after(max(1, round(max(FRAME_MS - spent, spent / 3))), frame)
+
+
+def busy() -> bool:
+    """Something is moving right now."""
+    return _running > 0
+
+
 def _fine_timer(on: bool) -> None:
     """1 ms timer resolution while at least one animation runs."""
     global _running
+    if not _measured:
+        _fit_screen()
     _running += 1 if on else -1
     if (on and _running == 1) or (not on and _running == 0):
         try:
@@ -86,7 +125,7 @@ def animate(widget, ms: int, step, done=None, ease=ease_out) -> None:
         except tk.TclError:
             return stop()
         if t < 1.0:
-            widget.after(FRAME_MS, tick)
+            next_frame(widget, tick, now)
         else:
             stop()
             if done:
@@ -175,7 +214,7 @@ def _alpha(win, value: float) -> None:
         shadow.set_opacity(value)
 
 
-def appear(win, rise: int = 0, ms: int = 200, alpha: float = 1.0) -> None:
+def appear(win, rise: int = 0, ms: int = 130, alpha: float = 1.0) -> None:
     """Fade a window in. Call before the window is first drawn: it starts fully
     invisible, so there is no flash. (rise is accepted for old callers; moving
     see-through windows while they fade makes them stutter.)"""
@@ -195,10 +234,10 @@ def appear(win, rise: int = 0, ms: int = 200, alpha: float = 1.0) -> None:
             return
         animate(win, ms, lambda t, e: _alpha(win, alpha * e),
                 lambda: _alpha(win, alpha))
-    win.after(FRAME_MS, start)
+    win.after(1, start)
 
 
-def vanish(win, then=None, drop: int = 0, ms: int = 150) -> None:
+def vanish(win, then=None, drop: int = 0, ms: int = 100) -> None:
     """Fade a window out, then destroy it and call then()."""
     def finish():
         try:

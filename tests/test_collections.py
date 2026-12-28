@@ -151,6 +151,14 @@ class CollectionsTests(unittest.TestCase):
                 out = w._scene.draw(Image.new("RGBA", (w.W, w.H), "#203040"), p, which, 30, lambda key: 0.5, 1)
                 self.assertEqual(out.size, (w.W, w.H))
 
+    def test_piles_that_stay_still_look_as_if_drawn_again(self):
+        w, still = self.widget, {}
+        glass = Image.new("RGBA", (w.W, w.H), "#203040")
+        for lit in ({}, {0: 1.0}, {0: 0.4, 1: 0.9}, {}):
+            hover = lambda key: lit.get(key[1], 0.0)
+            self.assertEqual(w._scene.draw(glass.copy(), hover=hover, still=still).tobytes(),
+                             w._scene.draw(glass.copy(), hover=hover).tobytes())
+
     def test_animations_end(self):
         w = self.widget
         with patch.dict(os.environ, {"DESKTOPWIDGETS_REDUCED_MOTION": "0"}):

@@ -38,7 +38,7 @@ TIGHT = 40                  # and this close when a widget is there
 REST = 0.35                 # seconds in the corner before they come over a widget
 AWAY = 0.35                 # seconds out of it before they go
 HELLO = 1500, 5000          # after the start they show themselves, until someone found them
-WATCH_MS = 90               # how often it looks where the mouse is
+WATCH_MS = 50               # how often it looks where the mouse is
 FRAME_MS = 8
 
 _user = ctypes.WinDLL("user32")     # an own handle: argtypes on windll.user32 are shared by every module
@@ -69,9 +69,9 @@ class TrayBar:
     def __init__(self, mgr: "Manager") -> None:
         self.mgr = mgr
         self._hover = self._held = self.finder = None
-        self._shown = Spring(0.0, 210, 1.0)         # the buttons are there
-        self._line = Spring(0.0, 230, 1.0)          # they became the line to search in
-        self._light = {key: Spring(0.0, 420, 1.0) for key in self.BUTTONS}   # under the mouse
+        self._shown = Spring(0.0, 420, 1.0)         # the buttons are there
+        self._line = Spring(0.0, 380, 1.0)          # they became the line to search in
+        self._light = {key: Spring(0.0, 900, 1.0) for key in self.BUTTONS}   # under the mouse
         self._press = {key: Spring(0.0, 600, 0.8) for key in self.BUTTONS}   # held down
         self._job = None
         self._time = 0.0

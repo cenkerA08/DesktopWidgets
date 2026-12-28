@@ -3,6 +3,7 @@ import os
 import time
 import tkinter as tk
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from desktop_widgets.ui import motion
@@ -71,7 +72,6 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(done, [(260, 230)])
 
     def test_growing_moves_the_touching_chain_only(self):
-        from types import SimpleNamespace
         from desktop_widgets.manager import Manager
         def box(key, y, h):
             return {'key': key, 'x': 100, 'y': y, 'w': 200, 'h': h}
@@ -93,6 +93,15 @@ class MotionTests(unittest.TestCase):
         self.assertFalse(moving)
         self.assertEqual(spring.value, 1.0)
         self.assertGreater(peak, 1.0)           # a little bounce on the way
+
+    def test_a_slow_frame_leaves_time_for_clicks(self):
+        waits = []
+        widget = SimpleNamespace(after=lambda ms, call: waits.append(ms), update_idletasks=lambda: None)
+        with patch.object(motion, 'FRAME_MS', 7), patch.object(motion.time, 'perf_counter', return_value=1.0):
+            motion.next_frame(widget, None)             # the first one: at once
+            motion.next_frame(widget, None, 0.998)      # 2 ms of drawing is part of the frame
+            motion.next_frame(widget, None, 0.970)      # 30 ms: some rest after it
+        self.assertEqual(waits, [1, 5, 10])
 
     def test_reduced_motion_closes_instantly(self):
         os.environ['DESKTOPWIDGETS_REDUCED_MOTION'] = '1'

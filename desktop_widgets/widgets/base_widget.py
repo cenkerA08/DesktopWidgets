@@ -14,6 +14,9 @@ in real pixels.
 """
 from __future__ import annotations
 
+import math
+import time
+
 from desktop_widgets.ui import scaled as tk
 from typing import TYPE_CHECKING
 
@@ -54,6 +57,7 @@ class BaseWidget:
         self._glass_photo = None
         self._glass_key = None
         self._glass_job = None
+        self._glass_at = self._glass_cost = 0.0         # when it was drawn last, and how many ms that took
         self._inside = False                    # the pointer is on this widget
 
         self.win = tk.Toplevel(mgr.root)
@@ -222,10 +226,10 @@ class BaseWidget:
 
     def _paint_glass(self) -> None:
         """The widget's surface for the spot it is at right now."""
-        from PIL import ImageTk
+        from desktop_widgets.ui.drawing import show_photo
         key = (*self.rect(), self._theme().bg, glass.version)
         self._glass_key = key
-        self._glass_photo = ImageTk.PhotoImage(self._glass_image(), master=self.cv)
+        self._glass_photo = show_photo(self._glass_photo, self._glass_image(), self.cv)
         if self.cv.find_withtag("glass"):
             self.cv.itemconfigure("glass", image=self._glass_photo)
         else:
@@ -234,14 +238,20 @@ class BaseWidget:
 
     def _moved_or_sized(self, e) -> None:
         if e.widget is self.win and self._glass_job is None:
-            self._glass_job = self.win.after_idle(self._follow_glass)
+            # What is behind the glass is blurred: when drawing it takes long, moving goes first
+            wait = self._glass_cost * 3 - (time.perf_counter() - self._glass_at) * 1000
+            self._glass_job = (self.win.after(math.ceil(wait), self._follow_glass) if wait > 1 and motion.busy() else
+                               self.win.after_idle(self._follow_glass))
 
     def _follow_glass(self) -> None:
         """The window moved: show the piece of wallpaper that is behind it now."""
         self._glass_job = None
+        began = time.perf_counter()
         try:
             if self._glass_key and self._glass_key[:2] != (self._win_x(), self._win_y()) and glass.active():
                 self._paint_glass()
+                self._glass_at = time.perf_counter()
+                self._glass_cost = (self._glass_at - began) * 1000
         except tk.TclError:
             pass
 

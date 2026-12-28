@@ -16,6 +16,7 @@ from desktop_widgets.ui import scaled as tk
 import desktop_widgets.theme as _th
 from desktop_widgets.widgets.base_widget import BaseWidget
 from desktop_widgets.ui import media_looks as looks, motion
+from desktop_widgets.ui.drawing import show_photo
 
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
@@ -815,7 +816,7 @@ class MediaWidget(BaseWidget):
         # play turns into pause, buttons light up on hover and sink when pressed.
         self._art_scale = motion.Spring(1.0, stiffness=220, damping=0.6)
         self._morph = motion.Spring(0.0, stiffness=300, damping=1.0)
-        self._hover = {c: motion.Spring(0.0, stiffness=420, damping=1.0) for c in ('prev', 'play_pause', 'next')}
+        self._hover = {c: motion.Spring(0.0, stiffness=900, damping=1.0) for c in ('prev', 'play_pause', 'next')}
         self._press = {c: motion.Spring(0.0, stiffness=900, damping=0.5) for c in ('prev', 'play_pause', 'next')}
         self._fx_items: dict = {}
         self._fx_painted: dict = {}
@@ -1264,7 +1265,7 @@ class MediaWidget(BaseWidget):
                 self._live, self._lift, *self._hover.values(), *self._press.values()]
 
     def _show_item(self, name, frame) -> None:
-        photo = ImageTk.PhotoImage(frame.convert('RGB'), master=self.cv)
+        photo = show_photo(getattr(self, f'_{name}_photo', None), frame.convert('RGB'), self.cv)
         setattr(self, f'_{name}_photo', photo)
         self.cv.itemconfigure(self._fx_items[name], image=photo)
 
@@ -1373,7 +1374,7 @@ class MediaWidget(BaseWidget):
         if self._fx_painted.get('art') != key:
             self._fx_painted['art'] = key
             frame = self._art_frame(scale, yaw, pitch, glare, sheen, sprite)
-            self._art_photo = ImageTk.PhotoImage(frame, master=self.cv)
+            self._art_photo = show_photo(getattr(self, '_art_photo', None), frame, self.cv)
             self.cv.itemconfigure(items['art'], image=self._art_photo)
 
     def _paint_controls(self, items, hover, press) -> None:
@@ -1394,7 +1395,7 @@ class MediaWidget(BaseWidget):
             strip = self._body_base.crop((x0, y0, x1, y1))
             strip.alpha_composite(self._strip_layer)
             strip = strip.convert('RGB')
-            self._strip_photo = ImageTk.PhotoImage(strip, master=self.cv)
+            self._strip_photo = show_photo(getattr(self, '_strip_photo', None), strip, self.cv)
             self.cv.itemconfigure(items['strip'], image=self._strip_photo)
 
     def _spinning(self) -> bool:
@@ -1417,7 +1418,7 @@ class MediaWidget(BaseWidget):
             return
         if self._fx_after is None:
             self._fx_last = time.perf_counter()
-            self._fx_after = self.win.after(motion.FRAME_MS, self._fx_frame)
+            self._fx_after = motion.next_frame(self.win, self._fx_frame)
 
     def _fine(self, on: bool) -> None:
         if on != self._fx_fine:
@@ -1438,9 +1439,10 @@ class MediaWidget(BaseWidget):
                 self._spin = (self._spin + dt * 198 * max(0.0, self._vinyl_out.value)) % 360
             self._paint_fx()
             if self.win.winfo_exists() and (moving or self._spinning()):
-                # Smooth 1 ms timing while things move; a calm 25 fps for just the record.
+                # As smooth as it gets while things move; a calm 40 a second for just the record.
                 self._fine(moving)
-                self._fx_after = self.win.after(motion.FRAME_MS if moving else 40, self._fx_frame)
+                self._fx_after = (motion.next_frame(self.win, self._fx_frame, now) if moving else
+                                  self.win.after(24, self._fx_frame))
                 return
         except tk.TclError:
             pass

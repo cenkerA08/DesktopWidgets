@@ -111,6 +111,15 @@ def key_out(image):
 _SHAPES_MAX = 600
 
 
+def show_photo(photo, image, master):
+    """The picture as something Tk can show. With the same size as before it goes
+    into the old one, which is several times as quick as making a new one."""
+    if photo is None or (photo.width(), photo.height()) != image.size:
+        return ImageTk.PhotoImage(image, master=master)
+    photo.paste(image)
+    return photo
+
+
 def root_cache(widget, name):
     """A cache stored on the Tk root itself, shared by all its windows. It dies
     with that root, so images never leak into a later Tk instance."""

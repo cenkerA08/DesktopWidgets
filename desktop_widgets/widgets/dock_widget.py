@@ -20,7 +20,7 @@ import time
 from desktop_widgets.ui import scaled as tk
 from typing import TYPE_CHECKING
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 import desktop_widgets.theme as _th
 from desktop_widgets.services import app_windows, running
@@ -28,7 +28,7 @@ from desktop_widgets.services.arrange import MARGIN as EDGE
 from desktop_widgets.services.screens import area_for, clamp
 from desktop_widgets.theme import is_light
 from desktop_widgets.ui import glass, motion
-from desktop_widgets.ui.drawing import glyph
+from desktop_widgets.ui.drawing import glyph, show_photo
 from desktop_widgets.ui.tiles import icon_image, _rgb
 from desktop_widgets.widgets.group_widget import GroupWidget
 
@@ -50,9 +50,10 @@ class DockWidget(GroupWidget):
     MIN_UNITS = MAX_UNITS = 2       # sized by its icons, not in columns
 
     def __init__(self, mgr: "Manager", group: dict) -> None:
-        self._near = motion.Spring(0.0, stiffness=240, damping=0.9)     # pointer over the dock: 0..1
-        self._px_at = motion.Spring(0.0, stiffness=900, damping=1.0)    # follows the pointer
-        self._py_at = motion.Spring(0.0, stiffness=900, damping=1.0)
+        self._photo = None
+        self._near = motion.Spring(0.0, stiffness=480, damping=0.95)     # pointer over the dock: 0..1
+        self._px_at = motion.Spring(0.0, stiffness=2200, damping=1.0)    # follows the pointer
+        self._py_at = motion.Spring(0.0, stiffness=2200, damping=1.0)
         self._hops: dict = {}                                           # app index -> launch hop start
         self._frame_job = None
         self._frame_last = 0.0
@@ -302,7 +303,7 @@ class DockWidget(GroupWidget):
     def _paint(self) -> None:
         if self._item is None or not self.cv.type(self._item):
             return
-        self._photo = ImageTk.PhotoImage(self._compose(), master=self.cv)
+        self._photo = show_photo(self._photo, self._compose(), self.cv)
         self.cv.itemconfigure(self._item, image=self._photo)
         self._show_name()
 
@@ -391,7 +392,7 @@ class DockWidget(GroupWidget):
         elif self._frame_job is None:
             self._frame_last = time.perf_counter()
             motion._fine_timer(True)
-            self._frame_job = self.win.after(motion.FRAME_MS, self._frame)
+            self._frame_job = motion.next_frame(self.win, self._frame)
 
     def _frame(self) -> None:
         self._frame_job = None
@@ -401,7 +402,7 @@ class DockWidget(GroupWidget):
             moving = any([s.step(dt) for s in (self._near, self._px_at, self._py_at, *self._strips.values())])
             self._paint()
             if (moving or self._hops) and self.win.winfo_exists():
-                self._frame_job = self.win.after(motion.FRAME_MS, self._frame)
+                self._frame_job = motion.next_frame(self.win, self._frame, now)
                 return
         except tk.TclError:
             pass

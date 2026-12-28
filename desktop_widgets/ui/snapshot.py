@@ -66,8 +66,11 @@ def grab(win) -> Image.Image | None:
         user.ReleaseDC(None, screen)
 
 
-def desktop(mgr, screen: tuple, width: int, height: int, t) -> Image.Image:
-    """The screen (left, top, right, bottom) with its widgets, at width x height."""
+def desktop(mgr, screen: tuple, width: int, height: int, t, seen: dict | None = None, only=None) -> Image.Image:
+    """The screen (left, top, right, bottom) with its widgets, at width x height.
+    seen: remembers how every widget looked; with `only`, just that one is
+    looked at again and the others are as they were."""
+    seen = {} if seen is None else seen
     left, top, right, bottom = screen
     f = width / (right - left)
     picture = glass.wallpaper(screen, (width, height), t)
@@ -76,6 +79,11 @@ def desktop(mgr, screen: tuple, width: int, height: int, t) -> Image.Image:
         if x + w <= left or x >= right or y + h <= top or y >= bottom:
             continue
         size = max(1, round(w * f)), max(1, round(h * f))
+        at = round((x - left) * f), round((y - top) * f)
+        known = seen.get(win)
+        if only is not None and win is not only and known and known[0].size == size:
+            picture.paste(known[0], at, known[1])
+            continue
         try:
             shown = grab(win)
         except (tk.TclError, OSError):
@@ -88,9 +96,10 @@ def desktop(mgr, screen: tuple, width: int, height: int, t) -> Image.Image:
         if shown:                                       # see-through parts (black here) stay wallpaper
             gone = ImageChops.difference(shown, Image.new("RGB", shown.size, ImageColor.getrgb(CHROMA)))
             r, g, b = (band.point(lambda v: 255 if v > 3 else 0) for band in gone.split())
-            seen = ImageChops.lighter(ImageChops.lighter(r, g), b)
-            mask = ImageChops.multiply(mask, seen.resize(size, Image.Resampling.BOX))
-        picture.paste(small, (round((x - left) * f), round((y - top) * f)), mask)
+            there = ImageChops.lighter(ImageChops.lighter(r, g), b)
+            mask = ImageChops.multiply(mask, there.resize(size, Image.Resampling.BOX))
+        seen[win] = small, mask
+        picture.paste(small, at, mask)
     if mgr.tray_bar:
         (x, y, w, h), bar = mgr.tray_bar.rect(), mgr.tray_bar.image
         if left <= x < right and top <= y < bottom:

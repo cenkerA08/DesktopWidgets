@@ -1,6 +1,8 @@
 """Add widget: pick a kind on the left, then what it should look like."""
 from __future__ import annotations
 
+import time
+
 from desktop_widgets.ui import scaled as tk
 
 from PIL import Image, ImageDraw, ImageTk
@@ -8,7 +10,7 @@ from PIL import Image, ImageDraw, ImageTk
 from desktop_widgets import config
 from desktop_widgets import theme as th
 from desktop_widgets.theme import ICON, TYPE, on_color
-from desktop_widgets.ui import motion, previews
+from desktop_widgets.ui import glass, motion, previews
 from desktop_widgets.ui.components import NavItem, close_button, open_window
 from desktop_widgets.ui.drawing import rounded_rect
 
@@ -66,10 +68,22 @@ def current_look(mgr, kind: str) -> str | None:
     return widget._home_block().get("layout") or KINDS[kind][3][0][0]
 
 
+_made: dict = {}                    # pictures from before, so opening this again is instant
+FADE_MS = 150                       # new ones wait until the window is there
+
+
+def _state(data: dict, t) -> tuple:
+    """While this is the same, so are the pictures."""
+    return (repr(t), glass.version, round(time.time() / 900), len(data.get("usage", {})),
+            tuple((g["id"], g["name"], len(g["apps"])) for g in data.get("groups", [])))
+
+
 class AddWidgetScreen:
     def __init__(self, mgr, kind: str = "apps", look: str | None = None):
         self.mgr = mgr
         self.t = t = config.get_theme(mgr.data)
+        self._state = _state(mgr.data, t)
+        self._fresh = True
         self.win, cv = open_window(mgr, W, H, t)
         self.cv = cv
         rounded_rect(cv, 1, 1, NAV_W, H - 1, th.R_WIN - 1, fill=th.mix(t.bg, t.txt, 0.05), corners="left")
@@ -124,21 +138,36 @@ class AddWidgetScreen:
             cv.create_text(x + 14, y + PIC_H + 45, text=detail, anchor="w", fill=t.txt2, font=TYPE["caption"], tags="page")
         self.chosen = None
         self._point(self.now or next((look for look, *_ in looks if look not in self.there), looks[0][0]))
-        self._draw_next()
+        self._draw_next(first=True)
 
-    def _draw_next(self) -> None:
+    def _draw_next(self, first: bool = False) -> None:
         """Pictures come in one at a time, so the screen itself opens at once."""
+        if self._waiting:
+            self.win.after_cancel(self._waiting)
         self._waiting = None
         for look in self.boxes:
             key = (self.kind, look)
             if key not in self._pictures:
-                self._pictures[key] = self._picture(look)
-                self._waiting = self.win.after(1, self._draw_next)
+                before = (*key, *self._size(), self._state)
+                if first and before not in _made:       # the page itself is shown before that
+                    self._waiting = self.win.after(FADE_MS if self._fresh else 5, self._draw_next)
+                    self._fresh = False
+                    return
+                if before not in _made:
+                    if any(old[-1] != self._state for old in _made) or len(_made) > 16:
+                        _made.clear()
+                    _made[before] = self._picture(look)
+                    self._waiting = self.win.after(5, self._draw_next)
+                self._pictures[key] = ImageTk.PhotoImage(_made[before], master=self.cv)
             self.cv.itemconfigure(f"pic_{look}", image=self._pictures[key])
             if self._waiting:
                 return
 
-    def _picture(self, look: str):
+    def _size(self) -> tuple[int, int]:
+        k = tk.scale_of(self.cv)
+        return tk.px((self.card_w - 16) * k), tk.px(PIC_H * k)
+
+    def _picture(self, look: str) -> Image.Image:
         w, h = self.card_w - 16, PIC_H
         try:
             image = previews.draw(self.kind, look, self.mgr.data, self.t, w, h)
@@ -149,8 +178,7 @@ class AddWidgetScreen:
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, image.width - 1, image.height - 1), radius=20, fill=255)
         back = Image.new("RGB", image.size, self.t.btn)
         back.paste(image, (0, 0), mask)
-        k = tk.scale_of(self.cv)
-        return ImageTk.PhotoImage(back.resize((tk.px(w * k), tk.px(h * k)), Image.Resampling.LANCZOS), master=self.cv)
+        return back.resize(self._size(), Image.Resampling.LANCZOS)
 
     # ── Choosing ───────────────────────────────────────────
 

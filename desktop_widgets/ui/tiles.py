@@ -432,7 +432,7 @@ class TileMotion:
     def _spring(self, idx):
         from desktop_widgets.ui import motion
         if idx not in self.springs:
-            self.springs[idx] = motion.Spring(0.0, stiffness=380, damping=0.8)
+            self.springs[idx] = motion.Spring(0.0, stiffness=700, damping=0.85)
         return self.springs[idx]
 
     def hover(self, idx) -> None:
@@ -461,7 +461,7 @@ class TileMotion:
             import time
             self._last = time.perf_counter()
             motion._fine_timer(True)
-            self._after = self.widget.win.after(motion.FRAME_MS, self._frame)
+            self._after = motion.next_frame(self.widget.win, self._frame)
 
     def _frame(self) -> None:
         import time, tkinter as tk
@@ -473,7 +473,7 @@ class TileMotion:
             moving = [spring.step(dt) for spring in self.springs.values()]
             self._paint()
             if any(moving) and self.widget.win.winfo_exists():
-                self._after = self.widget.win.after(motion.FRAME_MS, self._frame)
+                self._after = motion.next_frame(self.widget.win, self._frame, now)
                 return
         except tk.TclError:
             pass

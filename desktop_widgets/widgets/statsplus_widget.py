@@ -6,11 +6,13 @@ large with its history, and the others you picked in small cards below it.
 Drawn with PIL at 3x and scaled down, so arcs and lines are crisp.
 """
 from __future__ import annotations
-import math, os, subprocess, threading, time
+import functools, math, os, subprocess, threading, time
 from collections import deque
 from typing import TYPE_CHECKING
 
 from desktop_widgets.theme import PAD, is_light, mix
+from desktop_widgets.ui import motion
+from desktop_widgets.ui.drawing import show_photo
 from desktop_widgets.widgets.base_widget import BaseWidget
 
 if TYPE_CHECKING:
@@ -68,6 +70,7 @@ def _hex_rgba(c: str, a: int = 255) -> tuple:
     return (r, g, b, a)
 
 
+@functools.lru_cache(maxsize=32)
 def _font(name: str, size: int):
     try:
         return ImageFont.truetype(name, size)
@@ -374,6 +377,7 @@ class StatsPlusWidget(BaseWidget):
     def __init__(self, mgr: "Manager") -> None:
         self._poller = _StatsPoller()
         self._photo = None
+        self._waited = 0
         super().__init__(mgr)
         blk = self._home_block()
         self.place(blk.get("x", 460), blk.get("y", 60))
@@ -403,6 +407,11 @@ class StatsPlusWidget(BaseWidget):
     def _schedule_redraw(self) -> None:
         if not self._running:
             return
+        if motion.busy() and self._waited < 8:          # new numbers can wait for what is moving
+            self._waited += 1
+            self.win.after(120, self._schedule_redraw)
+            return
+        self._waited = 0
         if not self._mode:
             self.update()
         self.win.after(1500, self._schedule_redraw)
@@ -415,8 +424,7 @@ class StatsPlusWidget(BaseWidget):
             self._refresh_size()                        # a graphics card was found
             self.redraw()
         elif self.cv.find_withtag("stats"):
-            self._photo = ImageTk.PhotoImage(self._picture(), master=self.cv)
-            self.cv.itemconfigure("stats", image=self._photo)
+            self._photo = show_photo(self._photo, self._picture(), self.cv)
 
     def _draw(self) -> None:
         self._photo = ImageTk.PhotoImage(self._picture(), master=self.cv)

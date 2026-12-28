@@ -109,8 +109,8 @@ class AwardsWidget(_SteamCard):
     LOOK, KEY = "achievements", "steam_awards"
 
     def __init__(self, mgr: "Manager") -> None:
-        self._p = motion.Spring(0.0, stiffness=230, damping=1.0)        # closed 0 … 1 open
-        self._offset = motion.Spring(0.0, stiffness=300, damping=1.0)   # rows scrolled
+        self._p = motion.Spring(0.0, stiffness=340, damping=1.0)        # closed 0 … 1 open
+        self._offset = motion.Spring(0.0, stiffness=450, damping=1.0)   # rows scrolled
         self._which = 0
         self._seen = -1                         # the pictures that were there while drawing
         super().__init__(mgr)

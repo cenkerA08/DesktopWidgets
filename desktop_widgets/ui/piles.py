@@ -306,17 +306,33 @@ class Scene:
     # ── Drawing ────────────────────────────────────────────
 
     def draw(self, out: Image.Image, p: float = 0.0, which: int = 0, offset: float = 0.0,
-             hover=lambda key: 0.0, faded: int | None = None) -> Image.Image:
+             hover=lambda key: 0.0, faded: int | None = None, still: dict | None = None) -> Image.Image:
         """Onto glass (RGBA). p: 0 closed … 1 open; which: the open one;
-        faded: an app that is being dragged away."""
+        faded: an app that is being dragged away. still: remembers the closed
+        piles nobody points at, for as long as the glass is the same."""
         p = max(0.0, min(1.0, p))
-        if p < 1:
+        if p == 0 and still is not None:
+            if "all" not in still:
+                still["glass"], still["all"] = out.copy(), self.draw(out.copy(), 0.0)
+            lit = [i for i in range(len(self.boxes)) if abs(hover(("pile", i))) > 0.002]
+            out.paste(still["all"])
+            for i in lit:
+                box = self._around(i, out.size)
+                out.paste(still["glass"].crop(box), box)
+                self._pile(out, i, hover(("pile", i)), 1, cards=1)
+        elif p < 1:
             for i in range(len(self.boxes)):
                 seen = 1 - min(1.0, p * 2.2)
                 self._pile(out, i, hover(("pile", i)), seen, cards=seen if i != which or not p else 0)
         if p > 0 and which < len(self.groups):
             self._opened(out, p, which, offset, hover, faded)
         return out
+
+    def _around(self, i, size) -> tuple:
+        """The pixels a pile can cover, up to halfway its neighbours."""
+        (x, y, w, h), k, room = self.boxes[i], self.k, GAP / 2
+        return (max(0, math.floor((x - room) * k)), max(0, math.floor((y - room) * k)),
+                min(size[0], math.ceil((x + w + room) * k)), min(size[1], math.ceil((y + h + room) * k)))
 
     def _pile(self, out, i, hover, seen, cards) -> None:
         k, t, (x, y, w, h), apps = self.k, self.t, self.boxes[i], self.groups[i]["apps"]

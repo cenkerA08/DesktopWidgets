@@ -40,8 +40,8 @@ def _look_at_steam() -> bool:
 class PilesWidget(Painted, StackWidget):
     def __init__(self, mgr, stack: dict) -> None:
         self.opened = False
-        self._p = motion.Spring(0.0, stiffness=230, damping=1.0)        # closed 0 … 1 open
-        self._shift = motion.Spring(0.0, stiffness=260, damping=1.0)    # the row of covers
+        self._p = motion.Spring(0.0, stiffness=340, damping=1.0)        # closed 0 … 1 open
+        self._shift = motion.Spring(0.0, stiffness=420, damping=1.0)    # the row of covers
         self._lifts: dict = {}                  # what is pointed at -> how much
         self._scene = self._orders = None
         self._name_job = None
@@ -71,6 +71,7 @@ class PilesWidget(Painted, StackWidget):
         paths = [[a["path"] for a in g["apps"]] for g in groups]
         if self._orders is None or self._orders[0] != paths:
             self._orders = paths, [piles.order(g["apps"], self._played) for g in groups]
+        self._still = {}
         self._scene = piles.Scene(groups, self._orders[1], self._played, self._theme(), self.W, self.H, self.k, self.units)
 
     def _prepare(self) -> None:
@@ -94,9 +95,13 @@ class PilesWidget(Painted, StackWidget):
         self._place_spots()
         self._paint()
 
+    def _glass_image(self):
+        self._still = {}
+        return super()._glass_image()
+
     def _picture(self, base):
         return self._scene.draw(base, self._p.value, self.active_index, self._shift.value * self._p.value, self._lift,
-                                self._drag_idx)
+                                self._drag_idx, self._still)
 
     def _springs(self) -> list:
         return [self._p, self._shift]
