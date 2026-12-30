@@ -23,7 +23,7 @@ class NewYearTests(unittest.TestCase):
 
     def test_watch_shows_it_once_while_running_but_not_over_a_game(self):
         mgr = SimpleNamespace(data={}, root=SimpleNamespace(after=lambda ms, fn: None))
-        with patch.object(celebration, 'Fireworks') as show, patch('desktop_widgets.config.save'),              patch.object(celebration, 'new_year_due', return_value=2027):
+        with patch.object(celebration, 'Greeting') as show, patch('desktop_widgets.config.save'),              patch.object(celebration, 'new_year_due', return_value=2027):
             with patch.object(celebration, '_fullscreen_app_in_front', return_value=True):
                 celebration.watch(mgr)
             self.assertEqual(show.call_count, 0)                       # a game is in front: wait
@@ -34,7 +34,7 @@ class NewYearTests(unittest.TestCase):
 
     def test_shown_once_per_year(self):
         mgr = SimpleNamespace(data={}, root=None)
-        with patch.object(celebration, 'Fireworks') as show, patch('desktop_widgets.config.save'):
+        with patch.object(celebration, 'Greeting') as show, patch('desktop_widgets.config.save'):
             self.assertTrue(celebration.maybe_celebrate(mgr, datetime(2027, 1, 1)))
             self.assertFalse(celebration.maybe_celebrate(mgr, datetime(2027, 1, 2)))
             self.assertFalse(celebration.maybe_celebrate(mgr, datetime(2027, 3, 1)))
@@ -44,7 +44,7 @@ class NewYearTests(unittest.TestCase):
 
     def test_a_preview_does_not_count_as_seen(self):
         mgr = SimpleNamespace(data={'celebrations': {'new_year': 2027}}, root=None)
-        with patch.object(celebration, 'Fireworks') as show, patch('desktop_widgets.config.save'):
+        with patch.object(celebration, 'Greeting') as show, patch('desktop_widgets.config.save'):
             self.assertTrue(celebration.maybe_celebrate(mgr, datetime(2026, 12, 26), force=True))
             self.assertFalse(celebration.maybe_celebrate(mgr, datetime(2026, 12, 31, 12)))
             self.assertTrue(celebration.maybe_celebrate(mgr, datetime(2026, 12, 31, 18)))
@@ -59,6 +59,7 @@ class NewYearTests(unittest.TestCase):
         class Window:
             def __init__(self, root, x, y, w, h, **k):
                 self.win = tk.Toplevel(root); self.win.withdraw()
+                self.x, self.y = x, y
                 self.size, self.shown = (w, h), []
                 windows.append(self)
             def show_bytes(self, data, w, h, opacity=255):
@@ -74,40 +75,45 @@ class NewYearTests(unittest.TestCase):
                         patch('desktop_widgets.ui.motion.enabled', return_value=animate)):
             patcher.start()
             self.addCleanup(patcher.stop)
-        return celebration.Fireworks(SimpleNamespace(root=root, data={}), 2027, threaded=False), windows
+        return celebration.Greeting(SimpleNamespace(root=root, data={}), 2027, threaded=False), windows
 
-    def test_fireworks_animate_and_close(self):
-        fireworks, windows = self.play()
-        for _ in range(45):
-            fireworks._tick()
-        self.assertTrue(fireworks.show.sparks or fireworks.show.rockets)
-        size, opacity, amount = windows[0].shown[-1]
-        self.assertEqual((size, opacity), ((1280, 720), 255))       # full screen, no backdrop window
-        self.assertEqual(amount, 1280 * 720 * 4)                    # premultiplied BGRA, ready for Windows
-        self.assertEqual(len(windows), 5)                           # the sky, the year in three layers, the greeting
-        fireworks.close()
+    def test_cats_go_around_and_it_closes(self):
+        greeting, windows = self.play()
+        for _ in range(180):
+            greeting._tick()
+        show = greeting.show
+        self.assertEqual(len(windows), 1 + show.count + 5)          # the clock, cats, the year in three layers, words, thumb
+        cats = windows[1:1 + show.count]
+        self.assertTrue(all(cat.shown[-1][1] == 255 or cat.shown[-1][0] == (1, 1) for cat in cats))
+        self.assertGreater(sum(cat.shown[-1][1] for cat in cats), 255 * 5)
+        (w, h), opacity, amount = windows[-1].shown[-1]             # the thumb is up, and stops at the bottom edge
+        self.assertEqual((w, opacity, amount), (show.thumb_size[0], 255, w * h * 4))
+        self.assertEqual(windows[-1].y + h, 720)
+        greeting.close()
         for _ in range(15):
-            fireworks._tick()
-        self.assertFalse(fireworks.win.winfo_exists())
+            greeting._tick()
+        self.assertFalse(greeting.win.winfo_exists())
         self.assertIn('thank you for using DesktopWidgets', celebration.MESSAGE)
 
-    def test_letters_come_and_go(self):
-        fireworks, windows = self.play()
-        show = fireworks.show
-        for at, year, words in ((1.0, 0, 0), (celebration.FORMED + 1, 1, 1), (celebration.FALLS + 0.6, 0, 0)):
-            show.time = at
-            self.assertEqual(show.shown()[::2], (year, words), at)
-        show.time = celebration.END
-        self.assertTrue(show.finished)
-        fireworks._destroy()
+    def test_it_ends_by_itself_with_nothing_left(self):
+        from desktop_widgets.ui import motion
+        before = motion._running
+        greeting, windows = self.play()
+        for _ in range(round(celebration.END * 30) - 6):
+            greeting._tick()
+        self.assertEqual({window.shown[-1][1] for window in windows[1:]}, {0})      # all gone before the end
+        for _ in range(10):
+            greeting._tick()
+        self.assertFalse(greeting.win.winfo_exists())
+        self.assertEqual(motion._running, before)
 
-    def test_without_animations_only_the_letters(self):
-        fireworks, windows = self.play(animate=False)
+    def test_without_animations_no_cats_run_around(self):
+        greeting, windows = self.play(animate=False)
         for _ in range(30):
-            fireworks._tick()
-        self.assertEqual(windows[0].shown, [])
-        self.assertEqual(windows[-1].shown[-1][1], 255)
-        fireworks._destroy()
+            greeting._tick()
+        self.assertEqual(len(windows), 6)
+        self.assertEqual([w.shown[-1][1] for w in windows[-2:]], [255, 255])        # the greeting and the thumb
+        greeting._destroy()
 
     def test_every_year_and_screen_fits(self):
         for w, h, year in ((1280, 680, 2027), (3840, 2080, 2031), (1080, 1880, 2100), (3440, 1400, 2111)):
@@ -115,22 +121,12 @@ class NewYearTests(unittest.TestCase):
             writing = show.writing
             for image, (x, y) in ((writing.layers[0], writing.at), (writing.words, writing.words_at)):
                 self.assertTrue(-60 <= x and x + image.width <= w + 60 and y >= -60 and y + image.height <= h, (w, h))
-            self.assertEqual(len(writing.starts), 4)
-            for step in range(1, 12):
-                show.advance(step * 0.2)
-            self.assertIsNotNone(show.trails.getbbox())
-            self.assertEqual(len(show.frame()), w * h * 4)
-            show.release()
-
-    def test_colour_instead_of_light_on_a_white_wallpaper(self):
-        def cover(light):
-            show = celebration._Show(1280, 680, 0.7, True, 2027, light)
-            show.advance(1.6)
-            blue, _green, red, cover = show.picture().split()
-            show.release()
-            return red.getextrema()[1], cover.getextrema()[1]
-        self.assertEqual(cover(True)[1], 255)               # hides the white behind it
-        self.assertLess(cover(False)[1], 170)               # shines on what is behind it
+            self.assertEqual({len(p) for p in show.pictures}, {show.size ** 2 * 4})
+            self.assertLessEqual(show.thumb_size[0], w)
+            steps = [show.track.spot(show.track.length * i / 400 - show.track.way_in) for i in range(900)]
+            for (x, y), (x2, y2) in zip(steps, steps[1:]):          # no jumps, and never over the edge
+                self.assertLess(abs(x - x2) + abs(y - y2), show.track.length / 400 * 1.5)
+                self.assertTrue(show.size / 2 <= x <= w - show.size / 2 and y >= show.size / 2)
 
 
 if __name__ == '__main__':

@@ -187,13 +187,13 @@ def main() -> None:
                 FeedbackScreen(app, VERSION)
         app.root.after(3 * 60 * 1000, _maybe_ask_feedback)
 
-        # ── New Year fireworks (once per new year; --fireworks previews) ──
+        # ── New Year greeting (once per new year; --new-year previews) ──
         from desktop_widgets.ui.celebration import maybe_celebrate
         def _celebrate():
             if app.root.grab_current() is not None:      # wait for welcome / what's new
                 app.root.after(2000, _celebrate)
                 return
-            if "--fireworks" in sys.argv:
+            if "--new-year" in sys.argv:
                 maybe_celebrate(app, force=True)
             # Checks now and then every minute: New Year's Eve 6 pm is noticed
             # even when the app was already running.
