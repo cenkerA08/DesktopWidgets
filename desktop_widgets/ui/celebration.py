@@ -1,6 +1,9 @@
-"""New Year greeting: rainbow cats bounce over the desktop on the beat of a tune,
-under fireworks that write the year in sparks, and a cat comes up from below with
-its thumb up.
+"""New Year greeting: rainbow cats bounce over the desktop between
+neon lights that flash on the beat, fireworks write the year in sparks, and a cat
+comes up from below with its thumb up.
+
+The song is not in the app: it is somebody else's. The show opens their own video
+of it on YouTube, in a small window, and starts when that had time to load.
 
 Drawn in windows with real transparency (layered.py), so there is no dark
 backdrop: the light falls straight on the wallpaper. A rocket for every digit
@@ -22,6 +25,7 @@ import colorsys
 import math
 import os
 import random
+import subprocess
 import sys
 import threading
 import time
@@ -33,9 +37,18 @@ from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 from desktop_widgets import config
 
-BEAT = 60 / 128                 # of the tune (tools/make_new_year_tune.py), in seconds
+SONG = "https://www.youtube.com/watch?v=IxX_QHay02M&t=34s"       # W&W - OIIA OIIA (Spinning Cat)
+WAIT = 2.5                      # for the song to load (s)
+BEAT = 60 / 145                 # of the song, in seconds
 FORMED = 3.0                    # the year is there
-THUMB_AT, FALLS, END = 8 * BEAT, 28 * BEAT, 15.6    # the drop; year and cats leave; all is over
+THUMB_AT, FALLS = 8 * BEAT, 48 * BEAT       # the party starts; year and cats leave
+END = FALLS + 2.5               # all is over
+FLASH = 2                       # beats from flash to flash. That is 1.2 a second: never let it get near 3,
+                                # faster flashes can give people a seizure
+# The lights, eight beats each: colours, how many beams, and whether these cross
+SCENES = ((((255, 40, 200), (40, 90, 255)), 7, False), (((255, 30, 60), (255, 120, 30)), 9, False),
+          (((60, 255, 170), (150, 50, 255)), 6, True), (((0, 190, 255), (255, 60, 220)), 8, True),
+          (((255, 210, 40), (255, 30, 120)), 7, False))
 FPS = 30                        # of the sky: its trails hide the steps, and the cats need the time
 STRIPS = max(2, min(8, (os.cpu_count() or 4) // 2))      # parts of the sky that are enlarged at the same time
 TRAIL = 0.16                    # seconds a trail glows after
@@ -382,6 +395,42 @@ class _Sky:
                         rnd.uniform(0, 0.55), rnd.uniform(-26, 26) * u))
         return out
 
+    def lights(self, size: tuple) -> Image.Image | None:
+        """Neon beams that turn around the year, rings that come out of it on the
+        beat, and a flash. Drawn tiny: it is all soft anyway."""
+        t = self.time
+        party = _soft((t - THUMB_AT) / 0.15) * (1 - _soft((t - FALLS) / 0.5))
+        if party <= 0:
+            return None
+        beat = (t - THUMB_AT) / BEAT
+        colours, beams, cross = SCENES[int(max(0.0, beat) // 8) % len(SCENES)]
+        w, h = size
+        cx, cy, far = w / 2, h * 0.36, w + h
+        pulse = party * (0.6 + 0.4 * math.exp(-3 * (beat % 1))) * (0.5 if self.light else 1)
+        out = Image.new("RGB", size)
+        for turn in ((1, -1) if cross else (1,)):
+            layer = Image.new("RGB", size)
+            d = ImageDraw.Draw(layer)
+            for i in range(beams):
+                angle = turn * (t * 0.55 + 2 * math.pi * i / beams)
+                wide = 0.10 + 0.05 * math.sin(t * 1.7 + i * 2)
+                d.polygon([(cx, cy)] + [(cx + far * math.cos(angle + a), cy + far * math.sin(angle + a))
+                                        for a in (-wide, wide)],
+                          fill=tuple(int(v * 0.42 * pulse) for v in colours[i % 2]))
+            out = ImageChops.add(out, layer)
+        d = ImageDraw.Draw(out)
+        for i in range(3):
+            age = beat % 1 + i
+            r, k = w * 0.09 * (1 + age * 1.9), party * max(0.0, 1 - age / 3) * (0.5 if self.light else 1)
+            d.ellipse((cx - r, cy - r * 0.8, cx + r, cy + r * 0.8), width=max(2, w // 90),
+                      outline=tuple(int(v * 0.75 * k) for v in colours[(int(beat) + i) % 2]))
+        out = out.filter(ImageFilter.GaussianBlur(w / 160))
+        flash = party * 0.6 * math.exp(-9 * (beat % FLASH) * BEAT)
+        if flash > 0.02:
+            colour = _mix((255, 255, 255), colours[0], 0.25)
+            out = ImageChops.add(out, Image.new("RGB", size, tuple(int(v * flash) for v in colour)))
+        return out
+
     # ── Drawing ────────────────────────────────────────────
 
     def advance(self, t: float) -> None:
@@ -473,6 +522,9 @@ class _Sky:
             box = int(x / 4) - r, int(y / 4) - r
             box += box[0] + spot.width, box[1] + spot.height
             light.paste(ImageChops.add(light.crop(box), spot), box[:2])
+        party = self.lights(light.size)
+        if party is not None:
+            light = ImageChops.add(light, party)
         whole = ImageChops.add(self.trails, light.resize(self.trails.size, Image.Resampling.BILINEAR))
         r, g, b = whole.split()
         # Partly covering what is behind it, so it is light on a dark wallpaper and colour on a white one
@@ -675,6 +727,27 @@ class _Show:
 
 # ── On the screen ──────────────────────────────────────────
 
+def _open_song() -> bool:
+    """Play the song from its own page. Edge is on every Windows PC and can show
+    a page in a small window; otherwise the usual browser opens it."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe") as key:
+            edge = winreg.QueryValueEx(key, None)[0]
+        subprocess.Popen([edge, f"--app={SONG}", "--window-size=520,420", "--window-position=24,24",
+                          "--autoplay-policy=no-user-gesture-required"])
+        return True
+    except OSError:
+        pass
+    try:
+        os.startfile(SONG)
+        return True
+    except OSError as exc:                          # no browser at all: then without
+        print(f"[celebration] {exc}")
+        return False
+
+
 class Greeting:
     """Puts the show on screen and handles clicks."""
 
@@ -695,7 +768,6 @@ class Greeting:
         self.show: _Show | None = None
         self._slot: dict = {}
         self._lock = threading.Lock()
-        self._sound = False
         self._after = None
         self._start = 0.0
         animate = motion.enabled()
@@ -739,23 +811,10 @@ class Greeting:
         self._letters[-1][0].win.focus_force()      # Esc closes it
         self._start = time.perf_counter()
         if show.sky and self.threaded:
-            self._play()
+            if _open_song():
+                self._start += WAIT
             threading.Thread(target=_render_loop, args=(self._slot, self._lock, show.sky, self._start),
                              name="fireworks", daemon=True).start()
-
-    def _play(self) -> None:
-        try:
-            import winsound
-            winsound.PlaySound(str(_asset("tune.wav")), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-            self._sound = True
-        except (ImportError, RuntimeError) as exc:      # no speakers
-            print(f"[celebration] {exc}")
-
-    def _hush(self) -> None:
-        if self._sound:
-            import winsound
-            self._sound = False
-            winsound.PlaySound(None, 0)
 
     def _put(self, window, data: bytes, size: tuple, y: int, opacity: int) -> None:
         """Only what is above the bottom edge of the screen (a taskbar or another screen is below it)."""
@@ -818,12 +877,10 @@ class Greeting:
     def close(self) -> None:
         if self.show is not None and self.show.closed_at is None:
             self.show.closed_at = self.show.time
-            self._hush()
-
+    
     def _destroy(self) -> None:
         if self._motion is None:
             return
-        self._hush()
         if self.show is not None and self.show.sky:
             self.show.sky.release()
         self._motion._fine_timer(False)

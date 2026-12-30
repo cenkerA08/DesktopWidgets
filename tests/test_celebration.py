@@ -6,6 +6,8 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from PIL import Image
+
 from desktop_widgets.ui import celebration
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
@@ -155,10 +157,33 @@ class NewYearTests(unittest.TestCase):
         self.assertTrue(all(max(data[i:i + 3]) <= data[i + 3] + 1 for i in range(0, len(data), 4)))
         show.sky.release()
 
-    def test_the_tune_is_there_and_as_long_as_the_show(self):
-        import wave
-        with wave.open(str(celebration._asset("tune.wav"))) as tune:
-            self.assertAlmostEqual(tune.getnframes() / tune.getframerate(), celebration.END, delta=0.1)
+    def test_flashes_stay_far_below_what_is_dangerous(self):
+        """Less than three a second, whatever the beat is set to."""
+        sky = celebration._Show(1280, 680, 0.7, True, 2027).sky
+        light = []
+        for step in range(round(celebration.END * 30)):
+            sky.time = step / 30
+            image = sky.lights((160, 85))
+            light.append(sum(image.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))) / 765 if image else 0)
+        self.assertEqual((light[0], light[-1]), (0, 0))
+        starts = [i for i in range(1, len(light)) if light[i] - light[i - 1] > 0.1]
+        self.assertGreater(len(starts), 10)
+        self.assertGreater(min(b - a for a, b in zip(starts, starts[1:]) if b - a > 1), 30 / 3)
+        sky.release()
+
+    def test_the_song_opens_from_its_own_page(self):
+        with patch('subprocess.Popen') as edge, patch('os.startfile', create=True) as browser:
+            self.assertTrue(celebration._open_song())
+            address = str(edge.call_args or browser.call_args)
+        self.assertIn('https://www.youtube.com/watch?v=IxX_QHay02M', address)
+        with patch('winreg.OpenKey', side_effect=OSError), patch('os.startfile', create=True) as browser:
+            self.assertTrue(celebration._open_song())
+        browser.assert_called_once_with(celebration.SONG)
+        greeting, _windows = self.play()                    # never by a test
+        with patch.object(celebration, '_open_song') as song:
+            greeting._tick()
+        song.assert_not_called()
+        greeting._destroy()
 
     def test_colour_instead_of_light_on_a_white_wallpaper(self):
         def cover(light):
