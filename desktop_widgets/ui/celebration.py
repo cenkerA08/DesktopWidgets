@@ -2,8 +2,8 @@
 neon lights that flash on the beat, fireworks write the year in sparks, and a cat
 comes up from below with its thumb up.
 
-The song is not in the app: it is somebody else's. The show opens their own video
-of it on YouTube, in a small window, and starts when that had time to load.
+There is no song in the app. Who has one can put it in the app's data folder, as
+"new year song.mp3" (or .wav): then the show plays it.
 
 Drawn in windows with real transparency (layered.py), so there is no dark
 backdrop: the light falls straight on the wallpaper. A rocket for every digit
@@ -25,7 +25,6 @@ import colorsys
 import math
 import os
 import random
-import subprocess
 import sys
 import threading
 import time
@@ -37,9 +36,8 @@ from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 from desktop_widgets import config
 
-SONG = "https://www.youtube.com/watch?v=IxX_QHay02M&t=34s"       # W&W - OIIA OIIA (Spinning Cat)
-WAIT = 2.5                      # for the song to load (s)
-BEAT = 60 / 145                 # of the song, in seconds
+SONG, SONG_FROM = "new year song", 34        # the file, and where a whole song starts to play (s)
+BEAT = 60 / 145                 # in seconds
 FORMED = 3.0                    # the year is there
 THUMB_AT, FALLS = 8 * BEAT, 48 * BEAT       # the party starts; year and cats leave
 END = FALLS + 2.5               # all is over
@@ -727,25 +725,50 @@ class _Show:
 
 # ── On the screen ──────────────────────────────────────────
 
-def _open_song() -> bool:
-    """Play the song from its own page. Edge is on every Windows PC and can show
-    a page in a small window; otherwise the usual browser opens it."""
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                            r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe") as key:
-            edge = winreg.QueryValueEx(key, None)[0]
-        subprocess.Popen([edge, f"--app={SONG}", "--window-size=520,420", "--window-position=24,24",
-                          "--autoplay-policy=no-user-gesture-required"])
-        return True
-    except OSError:
-        pass
-    try:
-        os.startfile(SONG)
-        return True
-    except OSError as exc:                          # no browser at all: then without
-        print(f"[celebration] {exc}")
-        return False
+class _Song:
+    """Somebody's own song, played by Windows itself (MCI)."""
+
+    def __init__(self, path: Path):
+        import ctypes
+        self._send = ctypes.WinDLL("winmm").mciSendStringW
+        self._say(f'open "{path}" type mpegvideo alias newyear')
+        try:
+            self._say("set newyear time format milliseconds")
+            long = int(self._say("status newyear length"))
+            self.volume(1.0)
+            self._say(f"play newyear from {SONG_FROM * 1000 if long > (SONG_FROM + END) * 1000 else 0}")
+        except (OSError, ValueError):
+            self.stop()
+            raise
+
+    def _say(self, words: str) -> str:
+        import ctypes
+        answer = ctypes.create_unicode_buffer(128)
+        problem = self._send(words, answer, 128, None)
+        if problem:
+            raise OSError(f"MCI {problem}: {words.split()[0]}")
+        return answer.value
+
+    def volume(self, part: float) -> None:
+        """Half of what is possible at most: it comes unasked."""
+        self._say(f"setaudio newyear volume to {round(500 * max(0.0, min(1.0, part)))}")
+
+    def stop(self) -> None:
+        try:
+            self._say("close newyear")
+        except OSError:
+            pass
+
+    @classmethod
+    def find(cls) -> "_Song | None":
+        for kind in (".mp3", ".wav"):
+            path = Path(config.DATA_DIR) / (SONG + kind)
+            if path.is_file():
+                try:
+                    return cls(path)
+                except (OSError, ValueError, AttributeError) as exc:
+                    print(f"[celebration] {exc}")
+        return None
 
 
 class Greeting:
@@ -768,6 +791,8 @@ class Greeting:
         self.show: _Show | None = None
         self._slot: dict = {}
         self._lock = threading.Lock()
+        self._song: _Song | None = None
+        self._loud = 1.0
         self._after = None
         self._start = 0.0
         animate = motion.enabled()
@@ -811,10 +836,17 @@ class Greeting:
         self._letters[-1][0].win.focus_force()      # Esc closes it
         self._start = time.perf_counter()
         if show.sky and self.threaded:
-            if _open_song():
-                self._start += WAIT
+            self._song = _Song.find()
+            self._start = time.perf_counter()       # opening the file took a moment
             threading.Thread(target=_render_loop, args=(self._slot, self._lock, show.sky, self._start),
                              name="fireworks", daemon=True).start()
+
+    def _fade_song(self) -> None:
+        """Softer in the last seconds, or as soon as it is closed."""
+        loud = min(self.show.opacity, _soft((END - self.show.time) / 2.5))
+        if self._song and abs(loud - self._loud) > 0.04:
+            self._loud = loud
+            self._song.volume(loud)
 
     def _put(self, window, data: bytes, size: tuple, y: int, opacity: int) -> None:
         """Only what is above the bottom edge of the screen (a taskbar or another screen is below it)."""
@@ -869,6 +901,7 @@ class Greeting:
                     self.show.sky.advance(self.show.time)
                     self._slot["frame"] = self.show.sky.frame()
                 self._draw()
+                self._fade_song()
             self._after = self._motion.next_frame(self.win, self._tick, began)
         except Exception as exc:
             print(f"[celebration] {exc}")
@@ -881,6 +914,9 @@ class Greeting:
     def _destroy(self) -> None:
         if self._motion is None:
             return
+        if self._song:
+            self._song.stop()
+            self._song = None
         if self.show is not None and self.show.sky:
             self.show.sky.release()
         self._motion._fine_timer(False)

@@ -1,4 +1,5 @@
 import gc
+import tempfile
 import math
 import tkinter as tk
 import unittest
@@ -171,19 +172,24 @@ class NewYearTests(unittest.TestCase):
         self.assertGreater(min(b - a for a, b in zip(starts, starts[1:]) if b - a > 1), 30 / 3)
         sky.release()
 
-    def test_the_song_opens_from_its_own_page(self):
-        with patch('subprocess.Popen') as edge, patch('os.startfile', create=True) as browser:
-            self.assertTrue(celebration._open_song())
-            address = str(edge.call_args or browser.call_args)
-        self.assertIn('https://www.youtube.com/watch?v=IxX_QHay02M', address)
-        with patch('winreg.OpenKey', side_effect=OSError), patch('os.startfile', create=True) as browser:
-            self.assertTrue(celebration._open_song())
-        browser.assert_called_once_with(celebration.SONG)
-        greeting, _windows = self.play()                    # never by a test
-        with patch.object(celebration, '_open_song') as song:
-            greeting._tick()
-        song.assert_not_called()
-        greeting._destroy()
+    def test_a_song_of_your_own_is_played_and_a_broken_one_does_no_harm(self):
+        said = []
+        class Winmm:
+            def mciSendStringW(self, words, answer, _size, _window):
+                said.append(words)
+                answer.value = "180000"
+                return 0
+        with tempfile.TemporaryDirectory() as folder, patch.object(celebration.config, 'DATA_DIR', folder):
+            self.assertIsNone(celebration._Song.find())             # nothing there: a silent show
+            path = os.path.join(folder, 'new year song.mp3')
+            with open(path, 'wb') as file:
+                file.write(b'x')
+            with patch('ctypes.WinDLL', return_value=Winmm()):
+                celebration._Song.find().stop()
+            self.assertIn(path, said[0])
+            self.assertEqual(said[-2:], ['play newyear from 34000', 'close newyear'])
+            with patch.object(Winmm, 'mciSendStringW', return_value=277), patch('ctypes.WinDLL', return_value=Winmm()):
+                self.assertIsNone(celebration._Song.find())
 
     def test_colour_instead_of_light_on_a_white_wallpaper(self):
         def cover(light):
