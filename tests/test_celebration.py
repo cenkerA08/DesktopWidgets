@@ -1,4 +1,5 @@
 import gc
+import math
 import tkinter as tk
 import unittest
 from datetime import datetime
@@ -77,15 +78,17 @@ class NewYearTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         return celebration.Greeting(SimpleNamespace(root=root, data={}), 2027, threaded=False), windows
 
-    def test_cats_go_around_and_it_closes(self):
+    def test_cats_bounce_under_the_fireworks_and_it_closes(self):
         greeting, windows = self.play()
         for _ in range(180):
             greeting._tick()
         show = greeting.show
-        self.assertEqual(len(windows), 1 + show.count + 5)          # the clock, cats, the year in three layers, words, thumb
+        self.assertEqual(len(windows), 1 + show.count + 5)          # the sky, cats, the year in three layers, words, thumb
         cats = windows[1:1 + show.count]
         self.assertTrue(all(cat.shown[-1][1] == 255 or cat.shown[-1][0] == (1, 1) for cat in cats))
         self.assertGreater(sum(cat.shown[-1][1] for cat in cats), 255 * 5)
+        self.assertEqual(windows[0].shown[-1], ((1280, 720), 255, 1280 * 720 * 4))  # full screen, no backdrop
+        self.assertTrue(show.sky.sparks or show.sky.rockets)
         (w, h), opacity, amount = windows[-1].shown[-1]             # the thumb is up, and stops at the bottom edge
         self.assertEqual((w, opacity, amount), (show.thumb_size[0], 255, w * h * 4))
         self.assertEqual(windows[-1].y + h, 720)
@@ -121,12 +124,51 @@ class NewYearTests(unittest.TestCase):
             writing = show.writing
             for image, (x, y) in ((writing.layers[0], writing.at), (writing.words, writing.words_at)):
                 self.assertTrue(-60 <= x and x + image.width <= w + 60 and y >= -60 and y + image.height <= h, (w, h))
-            self.assertEqual({len(p) for p in show.pictures}, {show.size ** 2 * 4})
             self.assertLessEqual(show.thumb_size[0], w)
-            steps = [show.track.spot(show.track.length * i / 400 - show.track.way_in) for i in range(900)]
-            for (x, y), (x2, y2) in zip(steps, steps[1:]):          # no jumps, and never over the edge
-                self.assertLess(abs(x - x2) + abs(y - y2), show.track.length / 400 * 1.5)
-                self.assertTrue(show.size / 2 <= x <= w - show.size / 2 and y >= show.size / 2)
+            self.assertEqual(len(writing.starts), 4)
+            for step in range(1, 12):
+                show.sky.advance(step * 0.2)
+            self.assertIsNotNone(show.sky.trails.getbbox())
+            self.assertEqual(len(show.sky.frame()), w * h * 4)
+            show.sky.release()
+            for i in range(show.count):
+                before = None
+                for step in range(round(celebration.END * 60)):
+                    show.time = step / 60
+                    _picture, _hue, x, y = show.cat(i)
+                    self.assertTrue(0 <= x <= w - show.size and y >= 0)             # never over the edge
+                    if before is not None and max(before, y) < h:
+                        self.assertLess(abs(y - before), h * 0.06)                  # no jumps
+                    before = y
+                self.assertGreaterEqual(y, h)                                       # gone in the end
+
+    def test_cats_land_on_the_beat_in_every_colour(self):
+        show = celebration._Show(1280, 680, 0.7, True, 2027)
+        first, beats, _x, _speed = show.jumps[0]
+        for jump in (1, 2):
+            show.time = (first + jump * beats) * celebration.BEAT
+            self.assertAlmostEqual(show.cat(0)[3], 680 - show.size, delta=1)
+        self.assertGreater(len({show.cat(i)[1] for i in range(show.count)}), show.count // 2)
+        data = show.picture(0, 0)                   # red: premultiplied, blue first
+        self.assertEqual(len(data), math.prod(show.pictures[0][1].size) * 4)
+        self.assertGreater(sum(data[2::4]), sum(data[0::4]) * 1.3)
+        self.assertTrue(all(max(data[i:i + 3]) <= data[i + 3] + 1 for i in range(0, len(data), 4)))
+        show.sky.release()
+
+    def test_the_tune_is_there_and_as_long_as_the_show(self):
+        import wave
+        with wave.open(str(celebration._asset("tune.wav"))) as tune:
+            self.assertAlmostEqual(tune.getnframes() / tune.getframerate(), celebration.END, delta=0.1)
+
+    def test_colour_instead_of_light_on_a_white_wallpaper(self):
+        def cover(light):
+            sky = celebration._Show(1280, 680, 0.7, True, 2027, light).sky
+            sky.advance(1.6)
+            cover = sky.picture().split()[3]
+            sky.release()
+            return cover.getextrema()[1]
+        self.assertEqual(cover(True), 255)                  # hides the white behind it
+        self.assertLess(cover(False), 170)                  # shines on what is behind it
 
 
 if __name__ == '__main__':
