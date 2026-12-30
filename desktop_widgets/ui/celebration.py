@@ -1,6 +1,6 @@
 """New Year greeting: rainbow cats bounce over the desktop between
-neon lights that flash on the beat, fireworks write the year in sparks, and a cat
-comes up from below with its thumb up. It follows the song: a big hit, a moment of
+neon lights that flash on the beat, and fireworks write the year in sparks. A
+joke comes first (prank.py): a hacker "steals" your widgets. It follows the song: a big hit, a moment of
 quiet, a build-up in which rockets climb slowly, and then the drop, where it all
 goes wild: a shockwave, every rocket bursting at once, more cats, fireworks on
 every beat and the year shaking on every kick.
@@ -48,7 +48,7 @@ DROP = 29 * BEAT                # the drop: it goes wild
 AHEAD = 1.0                     # the show is this far ahead of the song: it feels right that way
 SONG, SONG_FROM = "new year song", 33.885 - DROP - AHEAD    # the file, and where a whole song starts (s)
 FORMED = 3.0                    # the year is there
-THUMB_AT = 8 * BEAT             # the party starts
+PARTY_AT = 8 * BEAT             # the lights come on
 HIT = DROP - 16.5 * BEAT        # a big hit in the song,
 HUSH, RISE = DROP - 13 * BEAT, DROP - 9 * BEAT      # then a moment of quiet, then the build-up
 FALLS = DROP + 66 * BEAT        # year and cats leave, as the song quiets down
@@ -129,8 +129,37 @@ def maybe_celebrate(mgr, now: datetime | None = None, force: bool = False) -> bo
     else:                               # a preview before the time doesn't count
         seen.pop("new_year", None)
     config.save(mgr.data)
-    Greeting(mgr, year)
+    start(mgr, year)
     return True
+
+
+def start(mgr, year: int, on_done=None, joke: bool = True) -> "Greeting":
+    """The whole of it: the hacker joke (not without animations), the show, and
+    after a show that ran to its end the cat that thanks you and asks for
+    feedback. on_done: called once all of it is over, however it ended."""
+    from desktop_widgets.ui import motion
+    joke = joke and motion.enabled()
+    greeting = Greeting(mgr, year, hold=joke)
+
+    def ended(whole: bool) -> None:
+        if whole and motion.enabled():
+            try:
+                from desktop_widgets.ui.prank import Thanks
+                Thanks(mgr, greeting, on_done)
+                return
+            except Exception as exc:
+                print(f"[celebration] {exc}")
+        if on_done:
+            on_done()
+    greeting.on_end = ended
+    if joke:
+        try:
+            from desktop_widgets.ui.prank import Prank
+            Prank(mgr, greeting)
+        except Exception as exc:
+            print(f"[celebration] {exc}")
+            greeting.go()
+    return greeting
 
 
 def watch(mgr, busy=lambda: False) -> None:
@@ -196,7 +225,7 @@ def _last_flash(t: float) -> tuple:
         return t - DROP - n * every, 1.0 if n == 0 else 0.7
     if t >= HIT:
         return t - HIT, 0.8
-    at = THUMB_AT + (t - THUMB_AT) // every * every
+    at = PARTY_AT + (t - PARTY_AT) // every * every
     if at > HIT - 0.9:
         at -= every
     return t - at, 0.6
@@ -481,12 +510,12 @@ class _Sky:
         """Neon beams that turn around the year, rings that come out of it on the
         beat, and a flash. Drawn tiny: it is all soft anyway."""
         t = self.time
-        party = _soft((t - THUMB_AT) / 0.15) * (1 - _soft((t - FALLS) / 0.5))
+        party = _soft((t - PARTY_AT) / 0.15) * (1 - _soft((t - FALLS) / 0.5))
         if party <= 0:
             return None
         wild, rise = t >= DROP, _soft((t - RISE) / (DROP - RISE)) if t < DROP else 0.0
         level, dim = party * _energy(t), 0.5 if self.light else 1
-        beat = (t - THUMB_AT) / BEAT
+        beat = (t - PARTY_AT) / BEAT
         if wild:                                    # new colours every 4 beats, more beams, both ways
             colours, beams, cross = SCENES[int((t - DROP) / BEAT // 4) % len(SCENES)]
             beams, cross = beams + 4, True
@@ -791,11 +820,6 @@ class _Show:
         self.jumps = [self._jumps(i, i >= first, rnd) for i in range(self.count)]
         self.ways = [((1 if i % 2 else -1) * rnd.uniform(0.09, 0.2) * w, rnd.random() * (w - self.size))
                      for i in range(self.count)]               # (speed sideways, where it starts)
-        thumb = _photo("thumbs_up_cat.webp")
-        below = self.writing.words_at[1] + self.writing.words.height - 50 * scale      # under the greeting
-        tall = round(max(120, min(400 * scale, (h - below) / 0.92, w * 0.8 * thumb.height / thumb.width)))
-        thumb = thumb.convert("RGBa").resize((round(thumb.width * tall / thumb.height), tall), Image.Resampling.LANCZOS)
-        self.thumb, self.thumb_size = thumb.tobytes("raw", "BGRa"), thumb.size
 
     def _jumps(self, i: int, late: bool, rnd) -> list:
         """(start, how long, how high) of every jump of cat i, in whole beats. Until
@@ -818,7 +842,7 @@ class _Show:
         return out
 
     def shake(self) -> tuple:
-        """(dx, dy): the year and the thumb cat shake on the hit, on the drop and on every beat after it."""
+        """(dx, dy): the year shakes on the hit, on the drop and on every beat after it."""
         t = self.time
         if not self.animate or t >= FALLS:
             return 0, 0
@@ -887,19 +911,6 @@ class _Show:
         grey, shape, _at = self.pictures[i]
         return ImageChops.darker(grey.point(self.colours[hue]), shape).tobytes()
 
-    def thumb_top(self) -> int:
-        """The cat with its thumb up looks over the bottom edge."""
-        t, tall = self.time - THUMB_AT, self.thumb_size[1]
-        if not self.animate:
-            return round(self.h - 0.88 * tall)
-        if t <= 0:
-            return self.h
-        up = 1 - math.exp(-6 * t) * math.cos(9 * t)                     # a bit too far, and back
-        up += (0.13 if self.time >= DROP else 0.05) * abs(math.sin(math.pi * t / BEAT)) * _soft(t - 1)
-        away = max(0.0, self.time - FALLS - 0.5) / 0.4
-        return round(self.h - 0.88 * tall * (up - (1.1 * away * away - 0.25 * away if away else 0)))
-
-
 # ── On the screen ──────────────────────────────────────────
 
 class _Song:
@@ -957,18 +968,20 @@ class _Song:
 class Greeting:
     """Puts the show on screen and handles clicks."""
 
-    def __init__(self, mgr, year: int, threaded: bool = True):
+    def __init__(self, mgr, year: int, threaded: bool = True, hold: bool = False):
+        """hold: get it ready, but start only on go() (after the joke)."""
         from desktop_widgets.ui import glass, layered, motion
         from desktop_widgets.services import screens
-        self.mgr, self.threaded, self._motion = mgr, threaded, motion
+        self.mgr, self.threaded, self._motion, self.held = mgr, threaded, motion, hold
+        self.on_end = None                          # on_end(whole): called once it is gone; whole: it ran to its end
+        self._whole = False
         root = mgr.root
         self.left, self.top, right, bottom = screens.area_for(root, root.winfo_pointerx(), root.winfo_pointery())
         self.w, self.h = right - self.left, bottom - self.top
-        scale = max(0.6, min(2.2, min(self.h / 1080, self.w / 1300)))
+        self.scale = scale = max(0.6, min(2.2, min(self.h / 1080, self.w / 1300)))
         self._window_class = layered.LayeredWindow
         self._cats: list = []
         self._letters: list = []                    # [window, bytes, size, opacity] of the year and the greeting
-        self._thumb = None
         self._windows = [self._window(0, 0, self.w, self.h)]        # the sky
         self.win = self._windows[0].win
         self.show: _Show | None = None
@@ -1014,10 +1027,7 @@ class Greeting:
             window, data = self._window(x, y, *image.size, keys=image is writing.words), _ready(image)
             window.show_bytes(data, *image.size, 0)
             self._letters.append([window, data, image.size, 0, (x, y), (0, 0)])
-        self._thumb_x = round((self.w - show.thumb_size[0]) / 2)
-        self._thumb = self._window(self._thumb_x, 0, *show.thumb_size)
-        self._thumb.show_bytes(show.thumb, *show.thumb_size, 0)
-        self._windows += [*(cat[0] for cat in self._cats), *(letters[0] for letters in self._letters), self._thumb]
+        self._windows += [*(cat[0] for cat in self._cats), *(letters[0] for letters in self._letters)]
         self._letters[-1][0].win.focus_force()      # Esc closes it
         self._start = time.perf_counter()
         if show.sky and self.threaded:
@@ -1079,9 +1089,6 @@ class Greeting:
                 letters[3], letters[5] = opacity, shift
                 window.x, window.y = self.left + x + shift[0], self.top + y + shift[1]
                 window.show_bytes(data, *size, opacity)
-        self._thumb.x = self.left + self._thumb_x + shift[0]
-        self._put(self._thumb, show.thumb, show.thumb_size, show.thumb_top() + shift[1],
-                  round(255 * whole * (1 if show.animate else words)))
 
     def _tick(self) -> None:
         self._after = None
@@ -1092,7 +1099,7 @@ class Greeting:
             if self.show is None:
                 if "failed" in self._slot:
                     return self._destroy()
-                if "show" in self._slot:
+                if "show" in self._slot and not self.held:
                     self._open(self._slot.pop("show"))
             else:
                 self.show.time = began - self._start if self.threaded else self.show.time + 1 / 30
@@ -1100,6 +1107,7 @@ class Greeting:
                 if self._song and self._frames % 15 == 0:
                     self._follow_song(began)
                 if self.show.finished:
+                    self._whole = self.show.closed_at is None
                     return self._destroy()
                 if self.show.sky and not self.threaded:      # tests: draw right here
                     self.show.sky.advance(self.show.time)
@@ -1111,8 +1119,18 @@ class Greeting:
             print(f"[celebration] {exc}")
             self._destroy()
 
+    def go(self) -> None:
+        """Start, after the joke."""
+        self.held = False
+
+    @property
+    def gone(self) -> bool:
+        return self._motion is None
+
     def close(self) -> None:
-        if self.show is not None and self.show.closed_at is None:
+        if self.show is None:
+            return self._destroy()
+        if self.show.closed_at is None:
             self.show.closed_at = self.show.time
     
     def _destroy(self) -> None:
@@ -1133,3 +1151,6 @@ class Greeting:
         self._after = None
         for window in self._windows:
             window.destroy()
+        if self.on_end:
+            then, self.on_end = self.on_end, None
+            then(self._whole)

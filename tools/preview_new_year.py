@@ -1,7 +1,10 @@
-"""Plays the New Year greeting right now, with its song (or your own).
+"""Plays the New Year greeting right now: first the hacker joke, with a few
+pretend widgets for him to steal, then the show with its song (or your own),
+and then the cat that asks for feedback.
 Changes nothing: the app still shows it at its own time. Esc closes it.
 
-    python tools/preview_new_year.py
+    python tools/preview_new_year.py             the joke, then the show
+    python tools/preview_new_year.py --show      only the show
 """
 import sys
 import tkinter as tk
@@ -11,15 +14,42 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from desktop_widgets.services.dpi import enable_dpi_awareness   # noqa: E402
-from desktop_widgets.ui.celebration import Greeting                 # noqa: E402
+from desktop_widgets.ui import celebration                         # noqa: E402
+
+
+def _pretend_widgets(root) -> list:
+    """Coloured cards where widgets would be."""
+    w, h = root.winfo_screenwidth(), root.winfo_screenheight()
+    out = []
+    for x, y, cw, ch, colour, name in ((0.62, 0.08, 0.16, 0.22, "#3d6fd8", "Notes"),
+                                       (0.81, 0.08, 0.15, 0.3, "#d8463d", "Media"),
+                                       (0.62, 0.34, 0.16, 0.18, "#2f9e62", "Today"),
+                                       (0.4, 0.1, 0.18, 0.14, "#8a4fd8", "Apps"),
+                                       (0.81, 0.42, 0.15, 0.2, "#d8973d", "Stats")):
+        win = tk.Toplevel(root)
+        win.overrideredirect(True)
+        win.geometry(f"{round(cw * w)}x{round(ch * h)}+{round(x * w)}+{round(y * h)}")
+        tk.Label(win, text=name, bg=colour, fg="white", font=("Segoe UI Semibold", 20)).pack(fill="both", expand=True)
+        out.append(SimpleNamespace(win=win))
+    root.update()
+    return out
 
 
 def main():
     enable_dpi_awareness()
     root = tk.Tk()
     root.withdraw()
-    greeting = Greeting(SimpleNamespace(root=root, data={}), 2027)
-    greeting.win.bind("<Destroy>", lambda e: root.after(50, root.destroy), add="+")
+    joke = "--show" not in sys.argv
+    widgets = _pretend_widgets(root) if joke else []
+    mgr = SimpleNamespace(root=root, data={}, all_widgets=lambda: widgets)
+    pretend = {widget.win for widget in widgets}
+
+    def done():                                 # the feedback screen may still be open
+        if any(isinstance(w, tk.Toplevel) and w not in pretend and w.winfo_viewable() for w in root.winfo_children()):
+            root.after(500, done)
+        else:
+            root.destroy()
+    celebration.start(mgr, 2027, on_done=lambda: root.after(50, done), joke=joke)
     root.mainloop()
 
 

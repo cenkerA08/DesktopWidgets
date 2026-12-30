@@ -88,15 +88,12 @@ class NewYearTests(unittest.TestCase):
         for _ in range(180):
             greeting._tick()
         show = greeting.show
-        self.assertEqual(len(windows), 1 + show.count + 5)          # the sky, cats, the year in three layers, words, thumb
+        self.assertEqual(len(windows), 1 + show.count + 4)          # the sky, cats, the year in three layers, words
         cats = windows[1:1 + show.count]
         self.assertTrue(all(cat.shown[-1][1] == 255 or cat.shown[-1][0] == (1, 1) for cat in cats))
         self.assertGreater(sum(cat.shown[-1][1] for cat in cats), 255 * 5)
         self.assertEqual(windows[0].shown[-1], ((1280, 720), 255, 1280 * 720 * 4))  # full screen, no backdrop
         self.assertTrue(show.sky.sparks or show.sky.rockets)
-        (w, h), opacity, amount = windows[-1].shown[-1]             # the thumb is up, and stops at the bottom edge
-        self.assertEqual((w, opacity, amount), (show.thumb_size[0], 255, w * h * 4))
-        self.assertEqual(windows[-1].y + h, 720)
         for window in windows:                                      # a click does nothing
             window.win.event_generate('<Button-1>')
         self.assertIsNone(show.closed_at)
@@ -119,12 +116,25 @@ class NewYearTests(unittest.TestCase):
         self.assertFalse(greeting.win.winfo_exists())
         self.assertEqual(motion._running, before)
 
+    def test_it_tells_whether_it_ran_to_its_end(self):
+        for close in (False, True):
+            greeting, _windows = self.play()
+            ended = []
+            greeting.on_end = ended.append
+            for step in range(round(celebration.END * 30) + 20):
+                if close and step == 60:
+                    greeting.close()
+                if greeting.gone:
+                    break
+                greeting._tick()
+            self.assertEqual(ended, [not close])
+
     def test_without_animations_no_cats_run_around(self):
         greeting, windows = self.play(animate=False)
         for _ in range(30):
             greeting._tick()
-        self.assertEqual(len(windows), 6)
-        self.assertEqual([w.shown[-1][1] for w in windows[-2:]], [255, 255])        # the greeting and the thumb
+        self.assertEqual(len(windows), 5)
+        self.assertEqual(windows[-1].shown[-1][1], 255)                             # the greeting
         greeting._destroy()
 
     def test_every_year_and_screen_fits(self):
@@ -133,7 +143,6 @@ class NewYearTests(unittest.TestCase):
             writing = show.writing
             for image, (x, y) in ((writing.layers[0], writing.at), (writing.words, writing.words_at)):
                 self.assertTrue(-60 <= x and x + image.width <= w + 60 and y >= -60 and y + image.height <= h, (w, h))
-            self.assertLessEqual(show.thumb_size[0], w)
             self.assertEqual(len(writing.starts), 4)
             for step in range(1, 12):
                 show.sky.advance(step * 0.2)
