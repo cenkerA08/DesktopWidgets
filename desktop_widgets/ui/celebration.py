@@ -1,6 +1,9 @@
 """New Year greeting: rainbow cats bounce over the desktop between
 neon lights that flash on the beat, fireworks write the year in sparks, and a cat
-comes up from below with its thumb up.
+comes up from below with its thumb up. It follows the song: a big hit, a moment of
+quiet, a build-up in which rockets climb slowly, and then the drop, where it all
+goes wild: a shockwave, every rocket bursting at once, more cats, fireworks on
+every beat and the year shaking on every kick.
 
 It plays "OIIA OIIA (Spinning Cat)" by W&W, used with their permission
 (assets/new_year/song.mp3). A song of your own in the app's data folder, as
@@ -13,7 +16,8 @@ down as sparks and the cats drop off the screen.
 
 Shown once per new year: the first time the app runs from 6 pm on New Year's
 Eve on (through January), also if it was already running at 6 pm. It waits
-while a full-screen app such as a game is in front. A click on it or Esc closes it.
+while a full-screen app such as a game is in front. Clicks go
+through it, so nobody ends it by accident; Esc closes it.
 
 Smoothness: the sky is drawn on a background thread, smaller than the screen
 (Pillow does the heavy work outside Python's lock). Every cat has a small window
@@ -37,12 +41,19 @@ from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 from desktop_widgets import config
 
-SONG, SONG_FROM = "new year song", 34        # the file, and where a whole song starts to play (s)
-BEAT = 60 / 145                 # in seconds
+BEAT = 60 / 150                 # in seconds
+DROP = 29 * BEAT                # the drop: it goes wild
+# The song's drop is at 33.885 s. It must be a constant-bitrate MP3: Windows seeks in a
+# variable one as if it were constant, and starts it seconds off
+AHEAD = 1.0                     # the show is this far ahead of the song: it feels right that way
+SONG, SONG_FROM = "new year song", 33.885 - DROP - AHEAD    # the file, and where a whole song starts (s)
 FORMED = 3.0                    # the year is there
-THUMB_AT, FALLS = 8 * BEAT, 48 * BEAT       # the party starts; year and cats leave
+THUMB_AT = 8 * BEAT             # the party starts
+HIT = DROP - 16.5 * BEAT        # a big hit in the song,
+HUSH, RISE = DROP - 13 * BEAT, DROP - 9 * BEAT      # then a moment of quiet, then the build-up
+FALLS = DROP + 66 * BEAT        # year and cats leave, as the song quiets down
 END = FALLS + 2.5               # all is over
-FLASH = 2                       # beats from flash to flash. That is 1.2 a second: never let it get near 3,
+FLASH = 2                       # beats from flash to flash. That is 1.25 a second: never let it get near 3,
                                 # faster flashes can give people a seizure
 # The lights, eight beats each: colours, how many beams, and whether these cross
 SCENES = ((((255, 40, 200), (40, 90, 255)), 7, False), (((255, 30, 60), (255, 120, 30)), 9, False),
@@ -55,7 +66,8 @@ SMOOTH = ImageFilter.Kernel((3, 3), (1, 2, 1, 2, 5, 2, 1, 2, 1))
 CLOSING = 0.35                  # closed by hand
 CHECK_MS = 60_000               # while running: is it time yet?
 TITLE = "Happy New Year"
-MESSAGE = "I wish you all a happy new year and thank you for using DesktopWidgets."
+MESSAGE = "I wish you all the best for the new year, and thank you for using DesktopWidgets!"
+NAME = "cenkerA08"              # on GitHub, with its logo in front
 # What a spark starts as and what it turns into; the first is gold
 COLORS = (((255, 214, 130), (255, 120, 50)), ((255, 140, 185), (255, 50, 105)), ((135, 205, 255), (80, 110, 255)),
           ((165, 255, 205), (40, 200, 150)), ((220, 180, 255), (150, 85, 255)), ((255, 245, 225), (255, 180, 80)))
@@ -155,6 +167,41 @@ def _mix(a, b, t: float) -> tuple:
     return tuple(x + (y - x) * t for x, y in zip(a, b))
 
 
+def _energy(t: float) -> float:
+    """How strong the lights are: nearly dark after the hit, then building up
+    to the drop, and more than ever after it."""
+    if t < HUSH:
+        return 1.0
+    if t < RISE:
+        return 1 - 0.85 * _soft((t - HUSH) / 0.5)
+    if t < DROP:
+        return 0.15 + 0.85 * ((t - RISE) / (DROP - RISE)) ** 1.6
+    return 1.2
+
+
+def _spin(t: float) -> float:
+    """How far the beams have turned: faster and faster in the build-up."""
+    if t < RISE:
+        return 0.55 * t
+    r = min(t, DROP) - RISE
+    return 0.55 * t + 1.9 * r * r / (2 * (DROP - RISE)) + max(0.0, t - DROP) * 1.9
+
+
+def _last_flash(t: float) -> tuple:
+    """(how long ago, how strong) of the last flash. Every FLASH beats, none just
+    before the hit, one on the hit, none in the build-up, a big one on the drop."""
+    every = FLASH * BEAT
+    if t >= DROP:
+        n = int((t - DROP) // every)
+        return t - DROP - n * every, 1.0 if n == 0 else 0.7
+    if t >= HIT:
+        return t - HIT, 0.8
+    at = THUMB_AT + (t - THUMB_AT) // every * every
+    if at > HIT - 0.9:
+        at -= every
+    return t - at, 0.6
+
+
 # ── The year and the message ───────────────────────────────
 
 class _Writing:
@@ -232,11 +279,16 @@ class _Writing:
     def _greeting(w: int, y: int, s: float, light: bool):
         big, small = _font("seguisb.ttf", 44 * s), _font("seguisb.ttf", 20 * s)
         room = round(50 * s)
-        size = round(max(big.getlength(TITLE), small.getlength(MESSAGE))) + 2 * room, round(100 * s) + 2 * room
+        size = round(max(big.getlength(TITLE), small.getlength(MESSAGE))) + 2 * room, round(138 * s) + 2 * room
         letters = Image.new("L", size)
         d = ImageDraw.Draw(letters)
         d.text((size[0] / 2, room + 24 * s), TITLE, font=big, fill=255, anchor="mm")
         d.text((size[0] / 2, room + 76 * s), MESSAGE, font=small, fill=245, anchor="mm")
+        name, side, y_name = _font("seguisb.ttf", 22 * s), round(26 * s), room + 114 * s
+        x = (size[0] - side - 9 * s - name.getlength(NAME)) / 2
+        logo = _photo("github.png").getchannel("A").resize((side, side), Image.Resampling.LANCZOS)
+        letters.paste(logo, (round(x), round(y_name - side / 2)))
+        d.text((x + side + 9 * s, y_name), NAME, font=name, fill=255, anchor="lm")
         # Readable on any wallpaper: a wide soft shade, and a close one along the letters
         wide = letters.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(16 * s))
         near = letters.filter(ImageFilter.GaussianBlur(3 * s))
@@ -273,6 +325,8 @@ class _Burst:
         "flower": (190, 450, 2.2, 45, 1.3, 2.0),
         "willow": (150, 350, 1.8, 95, 2.2, 3.3),
         "ring": (80, 380, 2.2, 40, 1.1, 1.5),
+        "big": (260, 560, 2.0, 50, 1.4, 2.2),
+        "huge": (270, 680, 1.9, 55, 1.7, 2.7),
     }
 
     def __init__(self, at: float, x: float, y: float, kind: str, colours: tuple, size: float, unit: float, rnd,
@@ -354,29 +408,58 @@ class _Sky:
         self.stop = False
         self._pool = None
         self._glows: dict = {}
+        self._rising: dict = {}
         self._year = self._make_year()
         self.plan = self._make_plan()
 
     # ── Course ─────────────────────────────────────────────
 
     def _make_plan(self) -> list:
-        """(time, x, y, kind, colours, size) of every shell: around the year,
-        and all over the sky at the end."""
-        rnd, plan, at, side = self.rnd, [], FORMED - 0.7, 0
+        """(launch, x, y, kind, colours, size, flight) of every shell: around the
+        year, on the hit, all at once on the drop, on every beat after it, and all
+        over the sky at the end."""
+        rnd, plan = self.rnd, []
         colours = COLORS[1:]
-        while at < FALLS - 2.6:
+
+        def shell(burst, x, y, kind, size, flight=1.0):
+            colour = COLORS[0] if kind == "willow" else colours[len(plan) % len(colours)]
+            plan.append((burst - flight, x, y, kind, colour, size, flight))
+        at, side = FORMED - 0.7, 0
+        while at < HUSH - 1.6:
             side = (side + 1) % 5
             x = rnd.uniform(0.08, 0.24) if side in (0, 2) else rnd.uniform(0.76, 0.92) if side in (1, 3) else rnd.uniform(0.38, 0.62)
             y, size = (rnd.uniform(0.18, 0.5), rnd.uniform(0.75, 1.05)) if side != 4 else (rnd.uniform(0.07, 0.12), 0.6)
             kind = rnd.choice(("flower", "flower", "flower", "willow", "ring"))
-            on_beat = math.ceil((at + 1) / (BEAT / 2)) * BEAT / 2 - 1       # it takes a second to get up there
-            plan.append((on_beat, x, y, kind, COLORS[0] if kind == "willow" else colours[len(plan) % len(colours)], size))
+            shell(math.ceil((at + 1) / (BEAT / 2)) * BEAT / 2, x, y, kind, size)        # on the beat
             at += rnd.uniform(0.45, 0.75)
+        for x, y in ((0.18, 0.3), (0.82, 0.28), (0.5, 0.1)):
+            shell(HIT, x, y, "flower", 1.0)
+        # They climb slowly through the build-up and all burst on the drop, all over the sky
+        spots = [(0.5, 0.1, "huge", 1.5), (0.12, 0.2, "huge", 1.3), (0.88, 0.2, "huge", 1.3),
+                 (0.3, 0.08, "huge", 1.2), (0.7, 0.08, "huge", 1.2), (0.05, 0.5, "big", 1.2), (0.95, 0.5, "big", 1.2),
+                 (0.22, 0.42, "ring", 1.3), (0.78, 0.42, "ring", 1.3), (0.5, 0.62, "big", 1.1),
+                 (0.36, 0.3, "flower", 1.2), (0.64, 0.3, "flower", 1.2), (0.15, 0.7, "flower", 1.0),
+                 (0.85, 0.7, "flower", 1.0), (0.5, 0.35, "ring", 1.6)]
+        for i, (x, y, kind, size) in enumerate(spots):
+            shell(DROP, x, y, kind, size, 3.2 - i * 0.1)
+        for i in range(8):                          # and a second wave right after
+            shell(DROP + (i // 2 + 1) * BEAT / 2, (i * 0.618 + 0.05) % 1 * 0.9 + 0.05, rnd.uniform(0.08, 0.6),
+                  ("huge", "big", "ring")[i % 3], rnd.uniform(1.0, 1.3))
+        beat = 3
+        while DROP + beat * BEAT < FALLS - 2.4:
+            at, heavy = DROP + beat * BEAT, beat < 16          # heavy for the first bars
+            for k in range(3 if heavy else 1 + (beat % 2 == 0)):
+                x = rnd.uniform(0.05, 0.3) if (beat + k) % 2 else rnd.uniform(0.7, 0.95)
+                shell(at, x, rnd.uniform(0.1, 0.55), rnd.choice(("flower", "big", "ring", "huge" if heavy else "big")),
+                      rnd.uniform(0.95, 1.25))
+            if beat % 4 == 0:
+                shell(at, rnd.uniform(0.35, 0.65), rnd.uniform(0.05, 0.13), "willow", 1.2)
+            beat += 1
         for i, (x, y, kind, size) in enumerate(((0.16, 0.26, "flower", 1.1), (0.84, 0.24, "flower", 1.1),
                                                 (0.33, 0.14, "willow", 1.0), (0.67, 0.13, "willow", 1.0),
                                                 (0.10, 0.52, "flower", 0.8), (0.90, 0.55, "flower", 0.8),
                                                 (0.50, 0.17, "willow", 1.35))):
-            plan.append((FALLS - 2.2 + i * 0.17, x, y, kind, COLORS[0] if kind == "willow" else colours[i % len(colours)], size))
+            shell(FALLS - 1.2 + i * 0.17, x, y, kind, size)
         return sorted(plan)
 
     def _make_year(self) -> list:
@@ -401,32 +484,52 @@ class _Sky:
         party = _soft((t - THUMB_AT) / 0.15) * (1 - _soft((t - FALLS) / 0.5))
         if party <= 0:
             return None
+        wild, rise = t >= DROP, _soft((t - RISE) / (DROP - RISE)) if t < DROP else 0.0
+        level, dim = party * _energy(t), 0.5 if self.light else 1
         beat = (t - THUMB_AT) / BEAT
-        colours, beams, cross = SCENES[int(max(0.0, beat) // 8) % len(SCENES)]
+        if wild:                                    # new colours every 4 beats, more beams, both ways
+            colours, beams, cross = SCENES[int((t - DROP) / BEAT // 4) % len(SCENES)]
+            beams, cross = beams + 4, True
+        else:
+            colours, beams, cross = SCENES[int(max(0.0, beat) // 8) % len(SCENES)]
         w, h = size
         cx, cy, far = w / 2, h * 0.36, w + h
-        pulse = party * (0.6 + 0.4 * math.exp(-3 * (beat % 1))) * (0.5 if self.light else 1)
+        pulse = level * (0.6 + 0.4 * math.exp(-3 * (beat % 1))) * dim
+        spin = _spin(t)
         out = Image.new("RGB", size)
         for turn in ((1, -1) if cross else (1,)):
             layer = Image.new("RGB", size)
             d = ImageDraw.Draw(layer)
             for i in range(beams):
-                angle = turn * (t * 0.55 + 2 * math.pi * i / beams)
-                wide = 0.10 + 0.05 * math.sin(t * 1.7 + i * 2)
+                angle = turn * (spin + 2 * math.pi * i / beams)
+                wide = (0.10 + 0.05 * math.sin(t * 1.7 + i * 2)) * (1 - 0.55 * rise) * (0.8 if wild else 1)
                 d.polygon([(cx, cy)] + [(cx + far * math.cos(angle + a), cy + far * math.sin(angle + a))
                                         for a in (-wide, wide)],
                           fill=tuple(int(v * 0.42 * pulse) for v in colours[i % 2]))
             out = ImageChops.add(out, layer)
+        if rise:                                    # a glow that comes up from below
+            if size not in self._rising:
+                self._rising[size] = Image.linear_gradient("L").resize(size).point(lambda v: v * v // 255)
+            glow = self._rising[size].point(lambda v, k=rise * rise * 0.55 * party * dim: int(v * k))
+            out = ImageChops.add(out, Image.merge("RGB", [glow.point(lambda v, c=c: v * c // 255) for c in colours[0]]))
         d = ImageDraw.Draw(out)
-        for i in range(3):
+        for i in range(4 if wild else 3):
             age = beat % 1 + i
-            r, k = w * 0.09 * (1 + age * 1.9), party * max(0.0, 1 - age / 3) * (0.5 if self.light else 1)
-            d.ellipse((cx - r, cy - r * 0.8, cx + r, cy + r * 0.8), width=max(2, w // 90),
-                      outline=tuple(int(v * 0.75 * k) for v in colours[(int(beat) + i) % 2]))
+            r = w * 0.09 * (1 + age * (2.6 if wild else 1.9))
+            k = level * max(0.0, 1 - age / (4 if wild else 3)) * dim
+            d.ellipse((cx - r, cy - r * 0.8, cx + r, cy + r * 0.8), width=max(2, w // (60 if wild else 90)),
+                      outline=tuple(int(v * 0.75 * min(1.0, k)) for v in colours[(int(beat) + i) % 2]))
+        for at, strength in ((HIT, 0.6), (DROP, 1.0)):              # a shockwave
+            age = t - at
+            if 0 <= age < 1.0:
+                r, k = w * 0.06 + far * age * 0.9, strength * party * (1 - age) ** 1.5 * dim
+                d.ellipse((cx - r, cy - r * 0.8, cx + r, cy + r * 0.8), width=max(3, round(w / 25 * (1 - age))),
+                          outline=tuple(int(v * k) for v in (255, 250, 240)))
         out = out.filter(ImageFilter.GaussianBlur(w / 160))
-        flash = party * 0.6 * math.exp(-9 * (beat % FLASH) * BEAT)
+        age, strength = _last_flash(t)
+        flash = party * strength * math.exp(-(3.5 if strength == 1.0 else 9) * age)
         if flash > 0.02:
-            colour = _mix((255, 255, 255), colours[0], 0.25)
+            colour = _mix((255, 255, 255), colours[0], 0.1 if strength == 1.0 else 0.25)
             out = ImageChops.add(out, Image.new("RGB", size, tuple(int(v * flash) for v in colour)))
         return out
 
@@ -442,10 +545,10 @@ class _Sky:
         self.trails = self.trails.point([int(v * keep) for v in range(256)] * 3)
         d, u, rnd = ImageDraw.Draw(self.trails), self.unit, self.rnd
         while self.plan and self.plan[0][0] <= t:
-            at, x, y, kind, colours, size = self.plan.pop(0)
+            at, x, y, kind, colours, size, flight = self.plan.pop(0)
             x, y = x * self.sw, y * self.sh
             self.rockets.append(_Rocket(at, x + rnd.uniform(-40, 40) * u, x, self.sh + 8, y,
-                                        (kind, colours, size)))
+                                        (kind, colours, size), flight))
         for r in self.rockets[:]:
             spot = r.spot(t)
             d.line((*r.last, *spot), fill=(235, 130, 30) if self.light else (255, 214, 150), width=self.line)
@@ -525,11 +628,44 @@ class _Sky:
         if party is not None:
             light = ImageChops.add(light, party)
         whole = ImageChops.add(self.trails, light.resize(self.trails.size, Image.Resampling.BILINEAR))
+        wild = DROP <= self.time < FALLS + 0.5
+        if wild:
+            whole = ImageChops.add(whole, self._wild())
         r, g, b = whole.split()
         # Partly covering what is behind it, so it is light on a dark wallpaper and colour on a white one
         cover = ImageChops.lighter(ImageChops.lighter(r, g), b).point(
-            [min(255, v * 5 // 4) if self.light else v * 5 // 8 for v in range(256)])
+            [min(255, v * 5 // 4) if self.light else v * (7 if wild else 5) // 8 for v in range(256)])
         return Image.merge("RGBX", (b, g, r, cover))        # not RGBA: resizing that would multiply it once more
+
+    def _wild(self) -> Image.Image:
+        """After the drop: lasers that sweep up from below, and confetti raining down."""
+        t, w, h, u = self.time - DROP, self.sw, self.sh, self.unit
+        out = Image.new("RGB", (w, h))
+        d = ImageDraw.Draw(out)
+        fade = _soft(t / 0.3) * (1 - _soft((self.time - FALLS) / 0.5))
+        beat = t / BEAT
+        colours = SCENES[int(beat // 4) % len(SCENES)][0]
+        kick = 0.55 + 0.45 * math.exp(-4 * (beat % 1))
+        for i, x in enumerate((0.0, 0.25, 0.75, 1.0)):
+            for j in range(3):
+                angle = -math.pi / 2 + math.sin(t * (1.3 + 0.2 * i) + j * 2.1 + i) * 1.05
+                end = x * w + math.cos(angle) * 2 * h, h + math.sin(angle) * 2 * h
+                colour = colours[(i + j) % 2]
+                for width, k in ((max(4, round(9 * u)), 0.22), (max(1, round(2 * u)), 0.9)):     # glow, then the beam
+                    d.line((x * w, h, *end), fill=tuple(int(v * k * kick * fade) for v in colour), width=width)
+        rnd = random.Random(5)
+        for i in range(260):
+            delay, speed = rnd.uniform(0, 3.5), rnd.uniform(60, 130) * u
+            y = (t - delay) * speed - 10 * u
+            if y < -10 * u:
+                continue
+            y %= h + 20 * u
+            x = rnd.uniform(0, w) + math.sin(t * rnd.uniform(1.5, 3) + i) * 18 * u
+            flip, size = math.cos(t * rnd.uniform(5, 11) + i), rnd.uniform(2.2, 3.8) * u
+            colour = colorsys.hsv_to_rgb(rnd.random(), 0.75, 1.0)
+            colour = tuple(int(v * 255 * fade * (0.55 + 0.45 * abs(flip))) for v in colour)
+            d.rectangle((x - size, y - size * abs(flip) * 0.6, x + size, y + size * abs(flip) * 0.6), fill=colour)
+        return out
 
     def start_frame(self) -> list:
         """Enlarge the sky to the whole screen, in strips at the same time. Gives
@@ -563,6 +699,7 @@ def _render_loop(slot: dict, lock: threading.Lock, sky: _Sky, start: float) -> N
     try:
         next_at, waiting = time.perf_counter(), None
         while not sky.stop and time.perf_counter() - start < END:
+            start = slot.get("start", start)        # kept in step with the song
             sky.advance(time.perf_counter() - start)
             started = sky.start_frame()
             if waiting:
@@ -646,23 +783,57 @@ class _Show:
         self.writing = _Writing(w, h, scale, year, light)
         self.sky = _Sky(w, h, self.writing, year, light) if animate else None
         self.size = round(190 * scale)
-        self.count = max(5, min(16, round(w / (0.85 * self.size)))) if animate else 0
+        first = max(5, min(16, round(w / (0.85 * self.size))))
+        self.count = first + first // 2 if animate else 0          # the others jump in on the drop
         self.pictures = _spinning(self.size, 2 * scale) if animate else []
         self.colours = _rainbow()
         rnd = random.Random(year)
-        # Every jump takes whole beats, and all fall equally fast: longer is higher
-        high = 0.93 * (h - self.size)
-        self.pull = 8 * high / (4 * BEAT) ** 2
-        self.jumps = []                             # (first beat, beats per jump, x, speed sideways)
-        for i in range(self.count):
-            side = 1 if i % 2 else -1
-            self.jumps.append((0.5 + i * 0.5, (4, 3, 4, 2, 3)[i % 5], rnd.random() * (w - self.size),
-                               side * rnd.uniform(0.09, 0.2) * w))
+        self.jumps = [self._jumps(i, i >= first, rnd) for i in range(self.count)]
+        self.ways = [((1 if i % 2 else -1) * rnd.uniform(0.09, 0.2) * w, rnd.random() * (w - self.size))
+                     for i in range(self.count)]               # (speed sideways, where it starts)
         thumb = _photo("thumbs_up_cat.webp")
         below = self.writing.words_at[1] + self.writing.words.height - 50 * scale      # under the greeting
         tall = round(max(120, min(400 * scale, (h - below) / 0.92, w * 0.8 * thumb.height / thumb.width)))
         thumb = thumb.convert("RGBa").resize((round(thumb.width * tall / thumb.height), tall), Image.Resampling.LANCZOS)
         self.thumb, self.thumb_size = thumb.tobytes("raw", "BGRa"), thumb.size
+
+    def _jumps(self, i: int, late: bool, rnd) -> list:
+        """(start, how long, how high) of every jump of cat i, in whole beats. Until
+        the drop longer is higher (all fall equally fast) and the last one lands on
+        it; after the drop they are short, many and wild. The last one goes
+        through the floor at the end."""
+        high, out = 0.93 * (self.h - self.size), []
+        pull = 8 * high / (4 * BEAT) ** 2
+        at = DROP if late else (0.5 + i * 0.5) * BEAT
+        while at < DROP - 1e-6:
+            long = min((1 if at >= RISE else (4, 3, 4, 2, 3)[i % 5]) * BEAT, DROP - at)     # small hops in the build-up
+            if long < BEAT and out:                 # too short a hop: the jump before lasts longer
+                at, long = out[-1][0], out.pop()[1] + long
+            out.append((at, long, min(high, pull * long * long / 8)))
+            at += long
+        while at < FALLS:                           # all at once, landing on every other kick
+            out.append((at, 2 * BEAT, high * (0.66 if round((at - DROP) / BEAT) % 4 == 0 else 0.42)
+                        * rnd.uniform(0.9, 1.0)))
+            at += 2 * BEAT
+        return out
+
+    def shake(self) -> tuple:
+        """(dx, dy): the year and the thumb cat shake on the hit, on the drop and on every beat after it."""
+        t = self.time
+        if not self.animate or t >= FALLS:
+            return 0, 0
+        if t >= DROP:
+            n = int((t - DROP) / BEAT)
+            age, amp = t - DROP - n * BEAT, (60 if n == 0 else 16 if n % 2 == 0 else 8)
+        elif HIT <= t < HIT + 1:
+            n, age, amp = -1, t - HIT, 18
+        elif t >= RISE:                             # a rumble that grows
+            n, age, amp = int(t * 30) + 1000, 0.0, 7 * ((t - RISE) / (DROP - RISE)) ** 2
+        else:
+            return 0, 0
+        k = amp * self.scale * math.exp(-(3.5 if n == 0 else 10) * age)
+        angle = random.Random(n * 7919 + 3).uniform(0, 2 * math.pi)
+        return round(k * math.cos(angle)), round(k * 0.6 * math.sin(angle))
 
     @property
     def finished(self) -> bool:
@@ -682,30 +853,35 @@ class _Show:
             return year, 0.5, words
         year = _soft((t - FORMED + 0.75) / 0.8) * (1 - _soft((t - FALLS) / 0.45))
         words = _soft((t - FORMED) / 0.6) * (1 - _soft((t - FALLS + 0.3) / 0.5))
-        return year, 0.5 + 0.5 * math.sin(t * 4.2), words
+        twinkle = math.exp(-4 * ((t - DROP) / BEAT % 1)) if t >= DROP else 0.5 + 0.5 * math.sin(t * 4.2)
+        return year, twinkle, words
 
     def cat(self, i: int) -> tuple:
         """(picture, hue, left, top) of cat i. It bounces like a ball: up from the
-        bottom edge, and back from the sides."""
-        first, beats, x, speed = self.jumps[i]
+        bottom edge, and back from the sides. After the drop it is faster,
+        spins all the time and runs through the rainbow."""
+        t, jumps = self.time, self.jumps[i]
         room, floor = self.w - self.size, self.h - self.size
-        since = self.time - first * BEAT
-        long = beats * BEAT
-        last = math.ceil((FALLS - first * BEAT) / long - 1e-6) * long       # where it lands then, it falls through
-        if since <= 0:
+        if t <= jumps[0][0]:
             y = self.h
         else:
-            t = since - last if since >= last else since % long
-            leap, drop = self.pull * long / 2 * t, self.pull / 2 * t * t
-            y = floor + drop + (leap if since >= last else -leap)
-            if since < long / 2:                  # the first time it comes from below
-                y += self.size * (1 - 2 * since / long)
-        x = (x + speed * self.time) % (2 * room)
+            n = next((n for n, jump in enumerate(jumps) if t < jump[0] + jump[1]), len(jumps) - 1)
+            at, long, high = jumps[n]
+            p = (t - at) / long                     # past 1 at the end: through the floor
+            y = floor - 4 * high * p * (1 - p)
+            if n == 0 and p < 0.5:                  # the first time it comes from below
+                y += self.size * (1 - 2 * p)
+        speed, x = self.ways[i]
+        x = (x + speed * (t + 1.2 * max(0.0, t - DROP))) % (2 * room)
         x = x if x <= room else 2 * room - x
+        if t >= DROP:
+            picture = 1 + int((t - DROP) * PACE * 1.7 + i * 7) % (PICTURES - 1)
+            hue = int((t * 0.25 + (t - DROP) * 1.4 + i / self.count) * HUES) % HUES
+            return picture, hue, round(x), round(y)
         turn = 2 * (PICTURES - 1) / PACE + LOOKS
-        at = (self.time + i * 0.83) % turn
+        at = (t + i * 0.83) % turn
         picture = 1 + int(at * PACE) % (PICTURES - 1) if at < turn - LOOKS else 0
-        return picture, int((self.time * 0.25 + i / self.count) * HUES) % HUES, round(x), round(y)
+        return picture, int((t * 0.25 + i / self.count) * HUES) % HUES, round(x), round(y)
 
     def picture(self, i: int, hue: int) -> bytes:
         grey, shape, _at = self.pictures[i]
@@ -719,7 +895,7 @@ class _Show:
         if t <= 0:
             return self.h
         up = 1 - math.exp(-6 * t) * math.cos(9 * t)                     # a bit too far, and back
-        up += 0.05 * abs(math.sin(math.pi * t / BEAT)) * _soft(t - 1)
+        up += (0.13 if self.time >= DROP else 0.05) * abs(math.sin(math.pi * t / BEAT)) * _soft(t - 1)
         away = max(0.0, self.time - FALLS - 0.5) / 0.4
         return round(self.h - 0.88 * tall * (up - (1.1 * away * away - 0.25 * away if away else 0)))
 
@@ -737,7 +913,8 @@ class _Song:
             self._say("set newyear time format milliseconds")
             long = int(self._say("status newyear length"))
             self.volume(1.0)
-            self._say(f"play newyear from {SONG_FROM * 1000 if long > (SONG_FROM + END) * 1000 else 0}")
+            self.offset = SONG_FROM if long > (SONG_FROM + END) * 1000 else 0
+            self._say(f"play newyear from {round(self.offset * 1000)}")
         except (OSError, ValueError):
             self.stop()
             raise
@@ -753,6 +930,10 @@ class _Song:
     def volume(self, part: float) -> None:
         """Half of what is possible at most: it comes unasked."""
         self._say(f"setaudio newyear volume to {round(500 * max(0.0, min(1.0, part)))}")
+
+    def at(self) -> float:
+        """Where the show is, going by the song."""
+        return int(self._say("status newyear position")) / 1000 - self.offset
 
     def stop(self) -> None:
         try:
@@ -797,6 +978,7 @@ class Greeting:
         self._loud = 1.0
         self._after = None
         self._start = 0.0
+        self._frames = 0
         animate = motion.enabled()
         behind = glass.behind(self.left, self.top, self.w, self.h)
         light = behind is not None and ImageColor.getcolor(behind, "L") > 165
@@ -814,9 +996,9 @@ class Greeting:
             make()
         self._tick()
 
-    def _window(self, x: int, y: int, w: int, h: int):
-        window = self._window_class(self.mgr.root, self.left + x, self.top + y, w, h)
-        window.win.bind("<Button-1>", lambda e: self.close())
+    def _window(self, x: int, y: int, w: int, h: int, keys: bool = False):
+        """Clicks go through it. keys: this one can listen to Esc."""
+        window = self._window_class(self.mgr.root, self.left + x, self.top + y, w, h, click_through=not keys)
         window.win.bind("<Escape>", lambda e: self.close())
         return window
 
@@ -829,10 +1011,11 @@ class Greeting:
             window.show_bytes(bytes(size * size * 4), size, size, 0)
             self._cats.append([window, None, b""])  # window, what it shows, and the bytes of that
         for image, (x, y) in [(layer, writing.at) for layer in writing.layers] + [(writing.words, writing.words_at)]:
-            window, data = self._window(x, y, *image.size), _ready(image)
+            window, data = self._window(x, y, *image.size, keys=image is writing.words), _ready(image)
             window.show_bytes(data, *image.size, 0)
-            self._letters.append([window, data, image.size, 0])
-        self._thumb = self._window(round((self.w - show.thumb_size[0]) / 2), 0, *show.thumb_size)
+            self._letters.append([window, data, image.size, 0, (x, y), (0, 0)])
+        self._thumb_x = round((self.w - show.thumb_size[0]) / 2)
+        self._thumb = self._window(self._thumb_x, 0, *show.thumb_size)
         self._thumb.show_bytes(show.thumb, *show.thumb_size, 0)
         self._windows += [*(cat[0] for cat in self._cats), *(letters[0] for letters in self._letters), self._thumb]
         self._letters[-1][0].win.focus_force()      # Esc closes it
@@ -840,8 +1023,21 @@ class Greeting:
         if show.sky and self.threaded:
             self._song = _Song.find()
             self._start = time.perf_counter()       # opening the file took a moment
+            self._slot["start"] = self._start
             threading.Thread(target=_render_loop, args=(self._slot, self._lock, show.sky, self._start),
                              name="fireworks", daemon=True).start()
+
+    def _follow_song(self, now: float) -> None:
+        """Keep in step with the song, so the drop comes when the song drops."""
+        try:
+            at = self._song.at()
+        except (OSError, ValueError):
+            return
+        late = at - self.show.time
+        if at > 0.3 and 0.03 < abs(late) < 1.0 and self.show.closed_at is None:
+            self._start = now - at
+            self._slot["start"] = self._start
+            self.show.time = at
 
     def _fade_song(self) -> None:
         """Softer in the last seconds, or as soon as it is closed."""
@@ -874,14 +1070,17 @@ class Greeting:
             cat[0].x = self.left + x + dx
             self._put(cat[0], cat[2], shape.size, y + dy, round(255 * whole))
         year, twinkle, words = show.shown()
+        shift = show.shake()
         for letters, part in zip(self._letters, (year, year * (0.45 + 0.55 * twinkle),
                                                  year * (1 - 0.55 * twinkle), words)):
             opacity = round(255 * part * whole)
-            if opacity != letters[3]:
-                window, data, size, _before = letters
-                letters[3] = opacity
+            if opacity != letters[3] or shift != letters[5]:
+                window, data, size, _before, (x, y), _moved = letters
+                letters[3], letters[5] = opacity, shift
+                window.x, window.y = self.left + x + shift[0], self.top + y + shift[1]
                 window.show_bytes(data, *size, opacity)
-        self._put(self._thumb, show.thumb, show.thumb_size, show.thumb_top(),
+        self._thumb.x = self.left + self._thumb_x + shift[0]
+        self._put(self._thumb, show.thumb, show.thumb_size, show.thumb_top() + shift[1],
                   round(255 * whole * (1 if show.animate else words)))
 
     def _tick(self) -> None:
@@ -897,6 +1096,9 @@ class Greeting:
                     self._open(self._slot.pop("show"))
             else:
                 self.show.time = began - self._start if self.threaded else self.show.time + 1 / 30
+                self._frames += 1
+                if self._song and self._frames % 15 == 0:
+                    self._follow_song(began)
                 if self.show.finished:
                     return self._destroy()
                 if self.show.sky and not self.threaded:      # tests: draw right here

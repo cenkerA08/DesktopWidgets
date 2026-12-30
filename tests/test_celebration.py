@@ -65,6 +65,7 @@ class NewYearTests(unittest.TestCase):
             def __init__(self, root, x, y, w, h, **k):
                 self.win = tk.Toplevel(root); self.win.withdraw()
                 self.x, self.y = x, y
+                self.click_through = k.get('click_through', False)
                 self.size, self.shown = (w, h), []
                 windows.append(self)
             def show_bytes(self, data, w, h, opacity=255):
@@ -96,6 +97,10 @@ class NewYearTests(unittest.TestCase):
         (w, h), opacity, amount = windows[-1].shown[-1]             # the thumb is up, and stops at the bottom edge
         self.assertEqual((w, opacity, amount), (show.thumb_size[0], 255, w * h * 4))
         self.assertEqual(windows[-1].y + h, 720)
+        for window in windows:                                      # a click does nothing
+            window.win.event_generate('<Button-1>')
+        self.assertIsNone(show.closed_at)
+        self.assertEqual([w.click_through for w in windows].count(False), 1)    # only the greeting, for Esc
         greeting.close()
         for _ in range(15):
             greeting._tick()
@@ -148,16 +153,44 @@ class NewYearTests(unittest.TestCase):
 
     def test_cats_land_on_the_beat_in_every_colour(self):
         show = celebration._Show(1280, 680, 0.7, True, 2027)
-        first, beats, _x, _speed = show.jumps[0]
-        for jump in (1, 2):
-            show.time = (first + jump * beats) * celebration.BEAT
-            self.assertAlmostEqual(show.cat(0)[3], 680 - show.size, delta=1)
+        for i in (0, show.count - 1):               # one from the start, one that comes on the drop
+            for at, long, _high in show.jumps[i][:-1]:
+                show.time = at + long
+                self.assertAlmostEqual(show.cat(i)[3], 680 - show.size, delta=1)
+                beats = show.time / celebration.BEAT * 4
+                self.assertAlmostEqual(beats, round(beats), delta=1e-6)        # on the beat
+        self.assertTrue(any(at + long == celebration.DROP for at, long, _high in show.jumps[0]))
         self.assertGreater(len({show.cat(i)[1] for i in range(show.count)}), show.count // 2)
         data = show.picture(0, 0)                   # red: premultiplied, blue first
         self.assertEqual(len(data), math.prod(show.pictures[0][1].size) * 4)
         self.assertGreater(sum(data[2::4]), sum(data[0::4]) * 1.3)
         self.assertTrue(all(max(data[i:i + 3]) <= data[i + 3] + 1 for i in range(0, len(data), 4)))
         show.sky.release()
+
+    def test_it_goes_wild_on_the_drop(self):
+        show = celebration._Show(1280, 680, 0.7, True, 2027)
+        sky, drop = show.sky, celebration.DROP
+        bursts = [launch + flight for launch, *_rest, flight in sky.plan]
+        self.assertGreaterEqual(sum(abs(at - drop) < 1e-6 for at in bursts), 15)        # all at once, all over
+        on_beats = [at for at in bursts if drop < at < celebration.FALLS - 2.4]
+        self.assertGreater(len(on_beats), 50)
+        halves = [(at - drop) / celebration.BEAT * 2 for at in on_beats]
+        self.assertTrue(all(abs(v - round(v)) < 1e-6 for v in halves))                 # on the beat
+        def light(t):
+            sky.time = t
+            image = sky.lights((160, 85))
+            return sum(image.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))) / 765
+        self.assertLess(light((celebration.HUSH + celebration.RISE) / 2), light(celebration.HUSH - 0.5) / 2)    # quiet
+        self.assertGreater(light(drop + 0.05), light(celebration.RISE + 0.3) * 2)
+        late = [i for i in range(show.count) if show.jumps[i][0][0] >= drop]
+        self.assertTrue(late)                                   # more cats on the drop
+        show.time = drop - 0.1
+        self.assertGreaterEqual(show.cat(late[0])[3], 680)      # not there before it
+        rumble = max(map(abs, show.shake()))
+        show.time = drop + 0.02
+        self.assertGreater(max(map(abs, show.shake())), 3 * rumble + 10)       # the drop hits hard
+        self.assertTrue(40 <= celebration.END <= 60)
+        sky.release()
 
     def test_flashes_stay_far_below_what_is_dangerous(self):
         """Less than three a second, whatever the beat is set to."""
@@ -197,9 +230,22 @@ class NewYearTests(unittest.TestCase):
             with patch('ctypes.WinDLL', return_value=Winmm()):
                 celebration._Song.find().stop()
             self.assertIn(path, said[0])
-            self.assertEqual(said[-2:], ['play newyear from 34000', 'close newyear'])
+            self.assertEqual(said[-2:], ['play newyear from 21285', 'close newyear'])
             with patch.object(Winmm, 'mciSendStringW', return_value=277), patch('ctypes.WinDLL', return_value=Winmm()):
                 self.assertIsNone(celebration._Song.find())
+
+    def test_the_song_has_one_bitrate_so_windows_starts_it_at_the_right_spot(self):
+        data = celebration._asset('song.mp3').read_bytes()
+        pos = 10 + ((data[6] & 127) << 21 | (data[7] & 127) << 14 | (data[8] & 127) << 7 | data[9] & 127) \
+            if data[:3] == b'ID3' else 0
+        rates = set()
+        for _ in range(500):
+            while data[pos] != 0xFF or data[pos + 1] & 0xE0 != 0xE0:
+                pos += 1
+            rate = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)[data[pos + 2] >> 4]
+            rates.add(rate)
+            pos += 144000 * rate // 44100 + (data[pos + 2] >> 1 & 1)
+        self.assertEqual(len(rates), 1, rates)
 
     def test_colour_instead_of_light_on_a_white_wallpaper(self):
         def cover(light):
