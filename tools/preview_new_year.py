@@ -1,5 +1,5 @@
 """Plays the New Year greeting right now, with its song (or your own).
-Changes nothing: the app still shows it at its own time. A click on it or Esc closes it.
+Changes nothing: the app still shows it at its own time. Esc closes it.
 
     python tools/preview_new_year.py
 """
