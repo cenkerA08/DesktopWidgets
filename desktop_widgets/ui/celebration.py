@@ -51,7 +51,7 @@ FORMED = 3.0                    # the year is there
 PARTY_AT = 8 * BEAT             # the lights come on
 HIT = DROP - 16.5 * BEAT        # a big hit in the song,
 HUSH, RISE = DROP - 13 * BEAT, DROP - 9 * BEAT      # then a moment of quiet, then the build-up
-FALLS = DROP + 66 * BEAT        # year and cats leave, as the song quiets down
+FALLS = DROP + 41 * BEAT        # year and cats leave (all of it lasts half a minute)
 END = FALLS + 2.5               # all is over
 FLASH = 2                       # beats from flash to flash. That is 1.25 a second: never let it get near 3,
                                 # faster flashes can give people a seizure

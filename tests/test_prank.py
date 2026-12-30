@@ -194,7 +194,24 @@ class ThanksTests(unittest.TestCase):
             thanks.choose('yes')                    # what the click does
             self.until(thanks, lambda: thanks.done)
         screen.assert_called_once()
+        self.assertEqual(finished, [])              # not while the feedback screen is open
+        screen.call_args.kwargs['on_close'](None)   # closed without sending
         self.assertEqual(finished, [True])
+
+    def test_feedback_sent_brings_the_hacker_back_about_the_score(self):
+        with patch('desktop_widgets.ui.feedback_screen.FeedbackScreen') as screen, \
+                patch('desktop_widgets.ui.motion.enabled', return_value=True), \
+                patch('desktop_widgets.ui.battle.Battle') as battle:
+            thanks, finished, _windows = self.play()
+            self.until(thanks, lambda: thanks.buttons)
+            thanks.choose('yes')
+            self.until(thanks, lambda: thanks.done)
+            battle.assert_not_called()
+            screen.call_args.kwargs['on_close'](2)
+        battle.assert_called_once()
+        self.assertEqual(battle.call_args.kwargs['rating'], 2)
+        self.assertIs(battle.call_args.args[2], thanks.on_done)
+        self.assertEqual(finished, [])
 
     def test_without_an_answer_the_cat_goes_by_itself(self):
         thanks, finished, _windows = self.play()
@@ -202,6 +219,28 @@ class ThanksTests(unittest.TestCase):
         self.assertEqual(thanks.answer, 'none')
         self.assertNotIn('telemetry', thanks.mgr.data)          # not asked, so ask again another time
         self.assertEqual(finished, [True])
+
+    def test_no_brings_the_hacker_back_for_a_battle(self):
+        with patch('desktop_widgets.config.save'), patch('desktop_widgets.ui.motion.enabled', return_value=True), \
+                patch('desktop_widgets.ui.battle.Battle') as battle:
+            thanks, finished, _windows = self.play()
+            self.until(thanks, lambda: thanks.buttons)
+            thanks.choose('no')
+            self.until(thanks, lambda: thanks.done)
+        battle.assert_called_once()
+        self.assertEqual(finished, [])              # the battle says when it is all over
+        self.assertIs(battle.call_args.args[2], thanks.on_done)
+
+    def test_escape_only_closes_it(self):
+        with patch('desktop_widgets.config.save'), patch('desktop_widgets.ui.motion.enabled', return_value=True), \
+                patch('desktop_widgets.ui.battle.Battle') as battle:
+            thanks, finished, _windows = self.play()
+            self.until(thanks, lambda: thanks.buttons)
+            thanks.choose('esc')
+            self.until(thanks, lambda: thanks.done)
+        battle.assert_not_called()
+        self.assertEqual(finished, [True])
+        self.assertTrue(thanks.mgr.data['telemetry']['feedback_last_asked'])
 
 
 if __name__ == '__main__':

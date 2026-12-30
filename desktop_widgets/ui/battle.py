@@ -1,0 +1,1401 @@
+"""The battle after "no thanks".
+
+Give feedback (or say no to it) and the hacker comes back: the screen goes
+dark, and he is cross about it. A low score hurts his feelings; a high one he
+doesn't believe. He talks to you in his comic bubble. You answer him with
+buttons, and then it's a battle with big pixels, a box at the bottom where the
+text is typed, and moves to pick with the arrow keys or the mouse. It looks like the handheld games of the
+early 2000s: bright colours, round boxes, HP bars that go from green to red. He throws viruses at you; your VPN,
+firewall, antivirus and kung fu cat hardly scratch him. With 1 HP left your PC
+learns one more move: a black cat that spins round and round to the song and
+blows up on him at its drop. The hacker changes, his face comes close... and he
+explodes. You win.
+
+Three of the moves play real GIFs from Tenor: the kung fu cat, the spinning
+cat of the last move (it blows up on the drop) and the cat that explodes when
+he does. They are not in the app: they are fetched from Tenor when the battle
+starts, kept only while it runs, and if they can't be had (offline, gone) our
+own drawings take their place. All the rest is our own: the tune, the sounds,
+the pixel letters and pictures.
+Esc ends it at any moment. Like the joke, it is drawn in windows of its own on
+the main thread, and its sounds play on a thread of their own.
+"""
+from __future__ import annotations
+
+import io
+import math
+import queue
+import random
+import threading
+import time
+import urllib.request
+import wave
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageSequence, ImageStat
+
+from desktop_widgets.ui.celebration import _asset, _photo, _ready, _soft
+from desktop_widgets.ui.prank import BOB, _Bubble, _button, _dark
+
+W, H = 240, 160                                 # the game's own pixels
+INK = (40, 40, 48)
+WHITE = (248, 248, 248)
+SKY = ((216, 232, 248), (248, 248, 240))        # the backdrop, top to bottom
+PAD, PAD_RIM, PAD_TOP = (144, 200, 240), (104, 160, 224), (184, 224, 248)      # what they stand on
+BOX, BOX_EDGE, BOX_SHADE = (248, 248, 224), (64, 72, 64), (168, 176, 144)       # the HP boxes
+BAR_BACK, HP_TAG, HP_LETTERS = (80, 88, 80), (72, 64, 56), (248, 200, 48)
+HP_COLOURS = ((88, 208, 120), (248, 200, 48), (232, 72, 56))                    # plenty, half, little
+EXP = (64, 152, 240)
+SAY, SAY_EDGE, SAY_FRAME, SAY_SHADOW = (40, 88, 112), (56, 56, 64), (216, 184, 104), (96, 112, 128)
+MENU_EDGE, MENU_LINE, MENU_TEXT, MENU_SHADOW = (72, 80, 96), (200, 200, 216), (64, 64, 72), (208, 208, 216)
+SPECIAL = (216, 64, 160)
+CPS = 30                                        # letters typed per second in the box
+WAIT_READ = 2.2                                 # a line goes on by itself after this
+IDLE = 120.0                                    # nobody picks anything: it ends
+RISER, DROP = 30.2, 33.885                      # in the song: the build-up, and the drop
+BEAT = 60 / 150
+
+MOVES = ("VPN", "BRICK CAT", "ANTIVIRUS", "KUNG FU CAT")
+KINDS = {"VPN": ("NET", "HIDE YOU"), "BRICK CAT": ("BRICK", "THROW IT"), "FIREWALL": ("FIRE", "BLOCK HIM"), "ANTIVIRUS": ("SCAN", "FIND BUGS"),
+         "KUNG FU CAT": ("FIST", "PUNCH HIM"), "OIIA OIIA": ("CAT", "???!!!"), "-": ("", "")}
+HITS = {"VPN": (6, "HACKERMAN LOST YOUR IP... FOR A SECOND."),
+        "BRICK CAT": (12, "BONK! RIGHT ON THE HEAD!"),
+        "FIREWALL": (11, "HE GOT A LITTLE TOASTY!"),
+        "ANTIVIRUS": (14, "SCAN DONE. 1 THREAT FOUND: HIM!"),
+        "KUNG FU CAT": (9, "WA-TAAA! A FLURRY OF PAWS!")}
+# His attacks, one a turn: name, your HP after it, what flies at you, and what it did.
+ATTACKS = (("TROJAN HORSE", 72, "horse", "IT WAS FULL OF BUGS!"),
+           ("SPAM FLOOD", 47, "mail", "YOUR INBOX EXPLODED!"),
+           ("RANSOMWARE", 21, "lock", "YOUR FILES ARE LOCKED!"),
+           ("POP-UP STORM", 1, "window", "SO. MANY. POP-UPS."))
+PUNCHES, FU_LONG = (0.45, 1.35), 1.8           # the kung fu cat: punching from, until; all of it
+FU_GIF = (0.3, 2.8, 3.1)                        # the same, when it is the GIF
+FLIES = 1.2                                     # the spinning cat flies at him this long before the drop
+FU_SPEED = 1.25                                 # the GIF a bit faster: more punches
+GIFS = {"kung_fu": "https://media.tenor.com/uzCw1a_IdXgAAAAM/cat-ai.gif",          # tenor.com/view/...-13488475315798308216
+        "spin": "https://media.tenor.com/OQ8a2F1KMzwAAAAj/maxwell-cat.gif",        # tenor.com/view/...-4111534501392954172
+        "boom": "https://media.tenor.com/u2V-6uqJTaoAAAAd/cat-explode.gif"}        # tenor.com/view/...-13503338605162614186
+MOST_BYTES = 6_000_000
+TAUNTS = {1: "HACKERMAN: HAHA! IS THAT ALL YOU'VE GOT?", 2: "HACKERMAN: I AM UNHACKABLE!"}
+# What he says about the score you gave: hurt by a low one, and a high one is a lie.
+SCORES = {1: ("WHAT?! 'NOT GREAT'?!", "I STOLE YOUR WIDGETS WITH LOVE, AND YOU GIVE ME ONE STAR?!"),
+          2: ("'MEH'?! DID YOU SAY MEH?!", "NOBODY CALLS HACKERMAN MEH."),
+          3: ("'OKAY'?! JUST OKAY?!", "OKAY IS WHAT YOU SAY ABOUT SOUP."),
+          4: ("'GOOD'... ONLY GOOD?", "WHY NOT 'LOVE IT'? WHAT ARE YOU HIDING?"),
+          5: ("'LOVE IT'?! LIAR!", "NOBODY IS THAT HAPPY. I HAVE SEEN YOUR DESKTOP.")}
+ANSWERS = (("BRING IT ON!", "HAHA! BRAVE... AND FOOLISH."),
+           ("UMM... SORRY?", "TOO LATE FOR SORRY!"),
+           ("WHO ARE YOU?", "I AM HACKERMAN! AND I CHALLENGE YOU!"))
+
+# ── Pixel letters: 5 by 7, our own ─────────────────────────
+
+_LETTERS = """
+A .###. #...# #...# ##### #...# #...# #...#
+B ####. #...# #...# ####. #...# #...# ####.
+C .###. #...# #.... #.... #.... #...# .###.
+D ####. #...# #...# #...# #...# #...# ####.
+E ##### #.... #.... ####. #.... #.... #####
+F ##### #.... #.... ####. #.... #.... #....
+G .###. #...# #.... #.### #...# #...# .####
+H #...# #...# #...# ##### #...# #...# #...#
+I .###. ..#.. ..#.. ..#.. ..#.. ..#.. .###.
+J ..### ...#. ...#. ...#. ...#. #..#. .##..
+K #...# #..#. #.#.. ##... #.#.. #..#. #...#
+L #.... #.... #.... #.... #.... #.... #####
+M #...# ##.## #.#.# #.#.# #...# #...# #...#
+N #...# #...# ##..# #.#.# #..## #...# #...#
+O .###. #...# #...# #...# #...# #...# .###.
+P ####. #...# #...# ####. #.... #.... #....
+Q .###. #...# #...# #...# #.#.# #..#. .##.#
+R ####. #...# #...# ####. #.#.. #..#. #...#
+S .#### #.... #.... .###. ....# ....# ####.
+T ##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#..
+U #...# #...# #...# #...# #...# #...# .###.
+V #...# #...# #...# #...# #...# .#.#. ..#..
+W #...# #...# #...# #.#.# #.#.# #.#.# .#.#.
+X #...# #...# .#.#. ..#.. .#.#. #...# #...#
+Y #...# #...# .#.#. ..#.. ..#.. ..#.. ..#..
+Z ##### ....# ...#. ..#.. .#... #.... #####
+0 .###. #...# #..## #.#.# ##..# #...# .###.
+1 ..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.
+2 .###. #...# ....# ...#. ..#.. .#... #####
+3 ##### ...#. ..#.. ...#. ....# #...# .###.
+4 ...#. ..##. .#.#. #..#. ##### ...#. ...#.
+5 ##### #.... ####. ....# ....# #...# .###.
+6 ..##. .#... #.... ####. #...# #...# .###.
+7 ##### ....# ...#. ..#.. .#... .#... .#...
+8 .###. #...# #...# .###. #...# #...# .###.
+9 .###. #...# #...# .#### ....# ...#. .##..
+. ..... ..... ..... ..... ..... .##.. .##..
+, ..... ..... ..... ..... .##.. ..#.. .#...
+! ..#.. ..#.. ..#.. ..#.. ..#.. ..... ..#..
+? .###. #...# ....# ...#. ..#.. ..... ..#..
+' ..#.. ..#.. .#... ..... ..... ..... .....
+: ..... .##.. .##.. ..... .##.. .##.. .....
+- ..... ..... ..... ##### ..... ..... .....
++ ..... ..#.. ..#.. ##### ..#.. ..#.. .....
+/ ....# ....# ...#. ..#.. .#... #.... #....
+( ...#. ..#.. .#... .#... .#... ..#.. ...#.
+) .#... ..#.. ...#. ...#. ...#. ..#.. .#...
+> .#... .##.. .###. .#### .###. .##.. .#...
+~ ..... ..... ##### .###. ..#.. ..... .....
+"""
+GLYPHS = {}
+for _row in _LETTERS.strip().splitlines():
+    _char, *_lines = _row.split(" ")
+    GLYPHS[_char] = [(x, y) for y, line in enumerate(_lines) for x, c in enumerate(line) if c == "#"]
+
+
+def _text(d: ImageDraw.ImageDraw, x: int, y: int, text: str, colour=INK, shadow=None) -> None:
+    for i, char in enumerate(text):
+        dots = GLYPHS.get(char)
+        if dots:
+            if shadow:
+                d.point([(x + 6 * i + dx + 1, y + dy + 1) for dx, dy in dots], fill=shadow)
+            d.point([(x + 6 * i + dx, y + dy) for dx, dy in dots], fill=colour)
+
+
+def _pages(text: str, wide: int = 34) -> list[list[str]]:
+    """The text in lines that fit the box, two lines a page."""
+    lines = [""]
+    for word in text.split(" "):
+        if lines[-1] and len(lines[-1]) + 1 + len(word) > wide:
+            lines.append(word)
+        else:
+            lines[-1] = f"{lines[-1]} {word}".strip()
+    return [lines[i:i + 2] for i in range(0, len(lines), 2)]
+
+
+# ── Pixel pictures ─────────────────────────────────────────
+
+def _pixel(image: Image.Image, size: int, colours: int = 24, evil: bool = False) -> Image.Image:
+    """A picture in big pixels and few colours, with a dark outline."""
+    from PIL import ImageEnhance
+    image = image.convert("RGBA")
+    image.thumbnail((size, size), Image.Resampling.LANCZOS)
+    pad = Image.new("RGBA", (image.width + 2, image.height + 2))
+    pad.paste(image, (1, 1))
+    alpha = pad.getchannel("A").point(lambda v: 255 if v >= 110 else 0)
+    rgb = ImageEnhance.Contrast(ImageEnhance.Color(pad.convert("RGB")).enhance(1.35)).enhance(1.12)
+    if evil:                                    # powered up: all red and purple
+        rgb = ImageOps.colorize(ImageOps.grayscale(rgb), (40, 0, 56), (255, 120, 96), mid=(184, 24, 96))
+    rgb = rgb.quantize(colours, method=Image.Quantize.MEDIANCUT).convert("RGB")
+    edge = ImageChops.subtract(alpha.filter(ImageFilter.MaxFilter(3)), alpha)
+    rgb.paste(INK, mask=edge)
+    return Image.merge("RGBA", (*rgb.split(), ImageChops.lighter(alpha, edge)))
+
+
+_SMALL = {
+    "horse": ((176, 112, 56), ("......##", ".....###", "#######.", "#######.", "#.#..#..", "#.#..#..", "#.#..#..")),
+    "mail": ((248, 248, 248), ("########", "##....##", "#.#..#.#", "#..##..#", "#......#", "#......#", "########")),
+    "lock": ((240, 184, 40), ("..####..", ".#....#.", ".#....#.", "########", "###..###", "###..###", "########")),
+    "window": ((72, 136, 232), ("########", "#####.##", "#......#", "#.####.#", "#......#", "#.###..#", "########")),
+    "bug": ((96, 200, 80), ("..#..#..", "...##...", ".######.", "#.####.#", ".######.", "#.####.#", "#..##..#")),
+}
+
+
+def _small(name: str) -> Image.Image:
+    """Something he throws: a little picture, twice the size, outlined."""
+    colour, rows = _SMALL[name]
+    image = Image.new("RGBA", (len(rows[0]) + 2, len(rows) + 2))
+    d = ImageDraw.Draw(image)
+    for y, row in enumerate(rows):
+        for x, c in enumerate(row):
+            if c == "#":
+                d.point((x + 1, y + 1), fill=colour)
+    alpha = image.getchannel("A")
+    rim = ImageChops.subtract(alpha.filter(ImageFilter.MaxFilter(3)), alpha)
+    image.paste(INK + (255,), mask=rim)
+    return image.resize((image.width * 2, image.height * 2), Image.Resampling.NEAREST)
+
+
+def _pc(mood: int) -> Image.Image:
+    """Your PC: a screen with a face that gets worried. mood 0 fine, 1 worried, 2 nearly gone."""
+    image = Image.new("RGBA", (64, 56))
+    d = ImageDraw.Draw(image)
+    body, shade, shine = (208, 208, 216), (152, 152, 168), (136, 192, 248)
+    screen = ((64, 136, 216), (64, 120, 200), (200, 64, 72))[mood]
+    d.rectangle((24, 40, 39, 46), fill=shade, outline=INK)               # the neck and foot
+    d.rounded_rectangle((14, 44, 49, 49), radius=2, fill=body, outline=INK)
+    d.rounded_rectangle((3, 1, 60, 41), radius=5, fill=body, outline=INK)
+    d.rectangle((8, 5, 55, 35), fill=screen, outline=INK)
+    d.line((9, 6, 54, 6), fill=shine)
+    if mood < 2:
+        d.rectangle((20, 13, 23, 19), fill=WHITE)
+        d.rectangle((40, 13, 43, 19), fill=WHITE)
+    else:                                       # X eyes
+        for cx in (21, 42):
+            d.line((cx - 3, 13, cx + 3, 19), fill=WHITE, width=2)
+            d.line((cx - 3, 19, cx + 3, 13), fill=WHITE, width=2)
+    if mood == 0:
+        d.arc((22, 15, 41, 30), 20, 160, fill=WHITE, width=2)
+    elif mood == 1:
+        d.line((24, 27, 39, 25), fill=WHITE, width=2)
+        d.ellipse((47, 9, 50, 14), fill=shine)                       # a drop of sweat
+    else:
+        d.arc((22, 24, 41, 36), 200, 340, fill=WHITE, width=2)
+    d.rounded_rectangle((0, 49, 63, 55), radius=2, fill=body, outline=INK)    # the keyboard
+    for x in range(4, 61, 4):
+        d.point([(x, 51), (x + 1, 53)], fill=shade)
+    return image
+
+
+def _kung_fu(pose: str) -> Image.Image:
+    """The kung fu cat, our own: orange and white, on its back legs, a red band
+    round its head. pose: "guard", or the "left" or "right" paw out."""
+    image = Image.new("RGBA", (44, 38))
+    d = ImageDraw.Draw(image)
+    orange, stripe, white, pink, band = (240, 144, 48), (200, 96, 32), WHITE, (240, 128, 150), (224, 48, 48)
+    d.arc((1, 16, 13, 32), 90, 270, fill=orange, width=3)                  # tail
+    d.rectangle((12, 27, 16, 35), fill=orange)                            # legs and feet
+    d.rectangle((20, 27, 24, 35), fill=orange)
+    d.rectangle((10, 34, 17, 36), fill=white)
+    d.rectangle((19, 34, 26, 36), fill=white)
+    d.ellipse((9, 13, 27, 31), fill=orange)                               # body
+    d.ellipse((13, 16, 23, 30), fill=white)
+    for y in (17, 21, 25):
+        d.line((9, y, 12, y + 1), fill=stripe)
+    reach = {"guard": (0, 0), "left": (0, 10), "right": (10, 0)}[pose]
+    for side, out in ((0, reach[0]), (1, reach[1])):                      # arms and paws
+        y = 15 if side else 18
+        x0 = 24
+        d.rectangle((x0 - 2, y, x0 + 3 + out, y + 3), fill=orange)
+        d.ellipse((x0 + 1 + out, y - 2, x0 + 7 + out, y + 4), fill=white)
+    d.polygon([(10, 6), (11, 0), (15, 3)], fill=orange)                   # ears
+    d.polygon([(20, 3), (25, 0), (26, 6)], fill=orange)
+    d.ellipse((8, 2, 28, 17), fill=orange)                                # head
+    d.line((12, 3, 16, 3), fill=stripe)
+    d.ellipse((14, 9, 26, 16), fill=white)                                # face
+    d.rectangle((8, 5, 28, 6), fill=band)                                 # headband, its ends flying
+    d.line((8, 6, 3, 10), fill=band, width=2)
+    d.line((8, 6, 2, 6), fill=band, width=2)
+    d.rectangle((17, 8, 18, 10), fill=INK)                                # eyes: it means it
+    d.rectangle((23, 8, 24, 10), fill=INK)
+    d.line((16, 7, 19, 8), fill=INK)
+    d.line((22, 8, 25, 7), fill=INK)
+    d.rectangle((20, 11, 21, 12), fill=pink)
+    d.line((19, 14, 22, 14), fill=INK)
+    alpha = image.getchannel("A")
+    rim = ImageChops.subtract(alpha.filter(ImageFilter.MaxFilter(3)), alpha)
+    image.paste(INK + (255,), mask=rim)
+    return image
+
+
+def _black_cat(back: bool) -> Image.Image:
+    """The cat of the last move, our own: black, white whiskers, sitting. From
+    the front, or from behind (tail and all) for when it spins round."""
+    image = Image.new("RGBA", (44, 46))
+    d = ImageDraw.Draw(image)
+    fur, sheen, paw = (34, 34, 42), (78, 78, 96), (52, 52, 64)
+    d.ellipse((6, 19, 38, 44), fill=fur)                                  # body
+    d.ellipse((11, 39, 20, 45), fill=paw)                                 # paws
+    d.ellipse((24, 39, 33, 45), fill=paw)
+    d.polygon([(6, 11), (8, 0), (17, 6)], fill=fur)                       # ears
+    d.polygon([(27, 6), (36, 0), (38, 11)], fill=fur)
+    d.ellipse((4, 3, 40, 31), fill=fur)                                   # head
+    d.arc((10, 5, 30, 15), 200, 300, fill=sheen)
+    if back:
+        d.arc((26, 16, 44, 40), 280, 80, fill=fur, width=4)               # the tail comes round
+        d.line((14, 26, 30, 26), fill=sheen)
+    else:
+        d.polygon([(8, 4), (9, 1), (13, 5)], fill=(96, 56, 72))
+        d.polygon([(31, 5), (35, 1), (36, 4)], fill=(96, 56, 72))
+        for x in (11, 26):                                                # eyes
+            d.ellipse((x, 11, x + 7, 18), fill=(196, 216, 72))
+            d.rectangle((x + 3, 12, x + 4, 17), fill=(16, 16, 20))
+            d.point((x + 5, 12), fill=WHITE)
+        d.rectangle((21, 19, 23, 20), fill=(232, 128, 150))               # nose
+        d.line((22, 21, 22, 22), fill=sheen)
+        for y0, y1 in ((20, 19), (23, 24)):                               # whiskers
+            d.line((1, y1, 14, y0 + 1), fill=WHITE)
+            d.line((30, y0 + 1, 43, y1), fill=WHITE)
+    alpha = image.getchannel("A")
+    rim = ImageChops.subtract(alpha.filter(ImageFilter.MaxFilter(3)), alpha)
+    image.paste(INK + (255,), mask=rim)
+    return image
+
+
+def _backdrop() -> Image.Image:
+    """Sky that fades down, with faint lines across like an old screen."""
+    image = Image.new("RGBA", (W, H))
+    d = ImageDraw.Draw(image)
+    for y in range(H):
+        p = min(1.0, y / 112)
+        colour = tuple(round(a + (b - a) * p) for a, b in zip(*SKY))
+        if y % 4 == 0 and y < 96:
+            colour = tuple(max(0, v - 10) for v in colour)
+        d.line((0, y, W, y), fill=colour)
+    return image
+
+
+def _box(d: ImageDraw.ImageDraw, box: tuple, fill, edge, inner=None, radius: int = 4) -> None:
+    x0, y0, x1, y1 = box
+    d.rounded_rectangle(box, radius=radius, fill=edge)
+    d.rounded_rectangle((x0 + 2, y0 + 2, x1 - 2, y1 - 2), radius=max(1, radius - 2), fill=inner or fill)
+    if inner:
+        d.rounded_rectangle((x0 + 4, y0 + 4, x1 - 4, y1 - 4), radius=max(1, radius - 3), fill=fill)
+
+
+# ── Sounds and music ───────────────────────────────────────
+
+class _Player:
+    """Sounds, the battle tune on a loop, and the song: by Windows (MCI), on a
+    thread of their own. silent: for the tests, which only note what would sound."""
+
+    VOICES = {"type": 3, "pop": 2, "dread": 1, "blip": 3, "select": 2, "hit": 4, "hurt": 2,
+              "start": 1, "powerup": 1, "boom": 2, "battle": 1}
+
+    def __init__(self, silent: bool = False):
+        self.played: list = []
+        self.silent = silent
+        self._queue: queue.Queue = queue.Queue()
+        self._name = f"dwbattle{id(self) % 100000}"
+        try:
+            with wave.open(str(_asset("battle.wav"))) as tune:
+                self.loop_long = tune.getnframes() / tune.getframerate()
+        except (OSError, wave.Error):
+            self.loop_long = 0.0
+        if not silent:
+            threading.Thread(target=self._run, name="battle sounds", daemon=True).start()
+
+    def play(self, name: str) -> None:
+        self._say(("play", name))
+
+    def music(self, on: bool) -> None:
+        self._say(("music", on))
+
+    def song(self, at: float | None, volume: float = 1.0) -> None:
+        """Start the song at this second (None stops it), or only set how loud."""
+        self._say(("song", at, volume))
+
+    def _say(self, what) -> None:
+        if self.silent or self._queue.qsize() < 10 or what[0] != "play":
+            self.played.append(what if what[0] != "play" else what[1])
+            if not self.silent:
+                self._queue.put(what)
+
+    def close(self) -> None:
+        if not self.silent:
+            self._queue.put(None)
+
+    def _run(self) -> None:
+        try:
+            import ctypes
+            send = ctypes.WinDLL("winmm").mciSendStringW
+        except (OSError, AttributeError):
+            return
+        opened, turn, looping, began = [], {}, False, 0.0
+        for name, voices in self.VOICES.items():
+            for i in range(voices):
+                alias = f"{self._name}_{name}{i}"
+                if send(f'open "{_asset(name + ".wav")}" type waveaudio alias {alias}', None, 0, None) == 0:
+                    opened.append(alias)
+        song = f"{self._name}_song"
+        try:
+            while True:
+                try:
+                    what = self._queue.get(timeout=0.05)
+                except queue.Empty:
+                    what = ()
+                if what is None:
+                    break
+                if looping and self.loop_long and time.perf_counter() - began >= self.loop_long:
+                    began += self.loop_long
+                    send(f"play {self._name}_battle0 from 0", None, 0, None)
+                if not what:
+                    continue
+                if what[0] == "play":
+                    i = turn.get(what[1], 0)
+                    turn[what[1]] = (i + 1) % self.VOICES[what[1]]
+                    send(f"play {self._name}_{what[1]}{i} from 0", None, 0, None)
+                elif what[0] == "music":
+                    looping, began = what[1], time.perf_counter()
+                    send(f"play {self._name}_battle0 from 0" if looping else f"stop {self._name}_battle0", None, 0, None)
+                elif what[0] == "song":
+                    _, at, volume = what
+                    if at is None:
+                        send(f"close {song}", None, 0, None)
+                        continue
+                    if at >= 0:
+                        send(f"close {song}", None, 0, None)
+                        if send(f'open "{_asset("song.mp3")}" type mpegvideo alias {song}', None, 0, None) == 0:
+                            opened.append(song)
+                            send(f"set {song} time format milliseconds", None, 0, None)
+                    send(f"setaudio {song} volume to {round(500 * max(0.0, min(1.0, volume)))}", None, 0, None)
+                    if at >= 0:
+                        send(f"play {song} from {round(at * 1000)}", None, 0, None)
+        finally:
+            for alias in opened:
+                send(f"close {alias}", None, 0, None)
+
+
+# ── The GIFs from Tenor ────────────────────────────────────
+
+class _Clip:
+    """The frames of a GIF, ready to draw. burst: when its explosion starts
+    (spin) or it goes white (boom); big: the frames where the cat is large."""
+
+    def __init__(self, frames: list, times: list, long: float):
+        self.frames, self.times, self.long = frames, times, long
+        self.burst, self.big = None, list(range(len(frames)))
+
+    def at(self, t: float) -> Image.Image:
+        """The frame at this second; past the end, the last one."""
+        i = 0
+        while i + 1 < len(self.times) and self.times[i + 1] <= t:
+            i += 1
+        return self.frames[i]
+
+
+def _clip(data: bytes, name: str) -> _Clip:
+    """A GIF in the sizes the battle wants: the kung fu cat in its box (only
+    its punching), the spinning cat, and the explosion as wide as the screen."""
+    with Image.open(io.BytesIO(data)) as gif:
+        if gif.format != "GIF" or max(gif.size) > 1200:
+            raise ValueError("not a GIF we want")
+        frames, times, t, first, end = [], [], 0.0, None, 0.0
+        for frame in ImageSequence.Iterator(gif):
+            long = max(0.02, (frame.info.get("duration") or 100) / 1000)
+            if name == "kung_fu" and not 1.0 <= t < 4.6:
+                t += long
+                continue
+            picture = frame.convert("RGBA")
+            if name == "kung_fu":
+                picture = picture.resize((96, 96), Image.Resampling.LANCZOS)
+            elif name == "spin":
+                picture = picture.resize((104, 104), Image.Resampling.LANCZOS)
+            else:
+                w, h = picture.size
+                tall = min(h, round(w * 112 / W))
+                top = min(h - tall, round(h * 0.3))      # its face
+                picture = picture.crop((0, top, w, top + tall)).resize((W, 112), Image.Resampling.LANCZOS)
+            first = t if first is None else first
+            frames.append(picture)
+            times.append(t - first)
+            t += long
+            end = t - first
+    if not frames:
+        raise ValueError("no frames")
+    clip = _Clip(frames, times, end)
+    if name == "spin":                          # where it blows up: light, after it spun
+        sizes = []
+        for i, picture in enumerate(frames):
+            alpha = picture.getchannel("A")
+            box = alpha.getbbox()
+            sizes.append((box[2] - box[0]) * (box[3] - box[1]) if box else 0)
+            if clip.burst is None and box and i > len(frames) * 0.4:
+                if ImageStat.Stat(picture.convert("L"), mask=alpha.point(lambda v: 255 if v > 128 else 0)).mean[0] > 120:
+                    clip.burst = times[i]
+        if clip.burst is None:
+            raise ValueError("no explosion in it")
+        most = max(sizes)
+        clip.big = [i for i, size in enumerate(sizes) if times[i] < clip.burst and size >= 0.55 * most]
+    elif name == "boom":
+        clip.burst = next((times[i] for i, picture in enumerate(frames)
+                           if ImageStat.Stat(picture.convert("L")).mean[0] > 200), clip.long / 2)
+    return clip
+
+
+class _Gifs:
+    """Fetches the GIFs from Tenor on a thread of its own; get() gives a clip
+    once it is there, else None (and the battle draws its own)."""
+
+    def __init__(self, fetch: bool = True):
+        self.clips: dict = {}
+        if fetch:
+            threading.Thread(target=self._run, name="battle gifs", daemon=True).start()
+
+    def get(self, name: str):
+        return self.clips.get(name)
+
+    def _run(self) -> None:
+        for name, url in GIFS.items():
+            try:
+                request = urllib.request.Request(url, headers={"User-Agent": "DesktopWidgets"})
+                with urllib.request.urlopen(request, timeout=15) as response:
+                    data = response.read(MOST_BYTES + 1)
+                if len(data) > MOST_BYTES:
+                    raise ValueError("too big")
+                self.clips[name] = _clip(data, name)
+            except Exception as exc:
+                print(f"[battle] {name}: {exc}")
+
+
+# ── The battle ─────────────────────────────────────────────
+
+class Battle:
+    """The hacker's comeback and the battle, over the screen the greeting was
+    on. on_done: called once it is over, however it ended."""
+
+    def __init__(self, mgr, greeting, on_done=None, threaded: bool = True, player: _Player | None = None,
+                 gifs: _Gifs | None = None, rating: int | None = None):
+        """rating: the score just sent as feedback; None when you said no thanks."""
+        from desktop_widgets.ui import layered, motion
+        self.mgr, self.on_done, self.threaded, self._motion = mgr, on_done, threaded, motion
+        self.rating = rating if rating in SCORES else None
+        self.left, self.top, self.w, self.h, self.s = greeting.left, greeting.top, greeting.w, greeting.h, greeting.scale
+        self._window_class = layered.LayeredWindow
+        self.sounds = player or _Player(silent=not threaded)
+        self.gifs = gifs or _Gifs(fetch=threaded)      # from now on: they have till the moves to come
+        self.spin = self.boom_clip = None
+        self.rnd = random.Random(8)
+        self._windows: list = []
+        self.t, self.done, self.won = 0.0, False, False
+        self.picked = None                      # what was chosen last
+        self._wait = None                       # what the story waits for: a number, or ("line"/"menu"/"choice", ...)
+        self._pressed = False
+        self._touched = 0.0                     # when anybody last did something
+
+        # The comeback, in comic style, like the joke
+        self._dark = self._window(0, 0, self.w, self.h, through=True)
+        self._dark_data, self._dark_shown = _dark(self.w, self.h), -1
+        self._dark.show_bytes(self._dark_data, self.w, self.h, 0)
+        self._dark_in, self._dark_out = 0.0, None
+        hacker = _photo("hackerman.png")
+        tall = round(min(self.h * 0.44, self.w * 0.42 * hacker.height / hacker.width))
+        big = hacker.resize((round(hacker.width * tall / hacker.height), tall), Image.Resampling.LANCZOS)
+        self.hacker_size = big.size
+        self._hacker = self._window(0, self.h, *big.size, through=True)
+        self._hacker.show_bytes(_ready(big), *big.size, 255)
+        self._hacker_in, self._hacker_out = 0.0, None
+        self._head = 0.3 * big.width, self.h - 0.76 * big.height
+        self._talk = None                       # [bubble, window, start, letters shown]
+        self._said: list = []                   # all he said in his bubble
+        self.buttons: list = []
+
+        # The game's pictures, ready before they are needed
+        mirrored = ImageOps.mirror(hacker)
+        self.enemy = _pixel(mirrored, 70)
+        self.enemy_turned = _pixel(mirrored, 70, evil=True)
+        self.enemy_shocked = _pixel(_photo("hackerman_shocked.png"), 92)     # when the last move comes at him
+        face = mirrored.crop((round(hacker.width * 0.67), round(hacker.height * 0.13),
+                              hacker.width, round(hacker.height * 0.73)))
+        self.face = _pixel(face, 112, 28)
+        self.pcs = [_pc(mood) for mood in range(3)]
+        crying = _photo("crying_cat.png")              # 1 HP left: your PC is a crying cat
+        cw, ch = crying.size
+        face = crying.crop((round(cw * 0.05), round(ch * 0.18), round(cw * 0.95), round(ch * 0.18 + cw * 0.9 * 31 / 48)))
+        self.pcs[2].paste(face.resize((46, 29), Image.Resampling.LANCZOS).convert("RGB"), (9, 6))
+        self.brick = _pixel(_photo("brick_cat.png"), 78, 32)
+        self.spinner = (_black_cat(False), _black_cat(True))
+        self.smalls = {name: _small(name) for name in _SMALL}
+        self.fu = [_kung_fu(pose) for pose in ("guard", "left", "right", "guard")]
+        self.backdrop = _backdrop()
+        self.debris = [(self.rnd.uniform(0, 2 * math.pi), self.rnd.uniform(50, 160),
+                        self.rnd.choice(((248, 144, 32), (248, 224, 64), (120, 120, 128), (232, 56, 40))))
+                       for _ in range(70)]
+
+        self.k = max(2, int(min(self.h * 0.74 / (H + 8), self.w * 0.6 / (W + 8))))
+        self._screen = None
+        self.scene = None                       # None (comic), "wipe", "battle" or "out"
+        self.hp = {"me": 100.0, "him": 100.0}
+        self.shown_hp = dict(self.hp)
+        self.lines, self._line_at, self._typed, self._typed_at = [], 0.0, 0, 0.0
+        self.slide_at = self.wipe_at = self.out_at = 0.0
+        self.menu, self.cursor = None, 0
+        self.used: set = set()                  # moves used already
+        self.fx: list = []                      # [kind, start, ...]
+        self.blink = {"me": -9.0, "him": -9.0}
+        self.shake = (-9.0, 0.0, 0.0)           # (start, how far, how long)
+        self.flash = (-9.0, 0.0)                # (start, how long)
+        self.cat_at = self.hit_at = self.change_at = self.close_at = self.boom_at = self.glow_at = None
+        self.mood = 0
+
+        self._start = time.perf_counter()
+        self._script = self._story()
+        self._wake = 0.0
+        self._after = None
+        self._hacker.win.focus_force()
+        self._tick()
+
+    # ── Windows ────────────────────────────────────────────
+
+    def _window(self, x, y, w, h, through=False):
+        window = self._window_class(self.mgr.root, round(self.left + x), round(self.top + y), w, h, click_through=through)
+        window.win.bind("<Escape>", lambda e: self.close())
+        self._windows.append(window)
+        return window
+
+    def _drop(self, window) -> None:
+        if window in self._windows:
+            self._windows.remove(window)
+            window.destroy()
+
+    # ── What happens ───────────────────────────────────────
+
+    def _story(self):
+        """Yields a wait: seconds, or ("line", text), ("menu", moves) or ("choice", answers)."""
+        self.sounds.play("dread")
+        yield 0.9
+        if self.rating is None:
+            yield self._say("WHAT?!") + 0.7
+            yield self._say("NO THANKS?! AFTER ALL THE FUN WE HAD?!") + 0.6
+            yield self._say("NOBODY SAYS NO TO HACKERMAN.") + 0.2
+        else:
+            yield self._say("I SAW THAT FEEDBACK...") + 0.6
+            first, then = SCORES[self.rating]
+            yield self._say(first) + 0.6
+            yield self._say(then) + 0.2
+        yield ("choice", tuple(answer for answer, _ in ANSWERS))
+        yield self._say(ANSWERS[self.picked][1]) + 0.6
+        yield self._say("THEN LET'S SETTLE THIS... IN A BATTLE!") + 0.6
+        self._to_battle()
+        yield 1.0
+        self.scene, self.slide_at = "battle", self.t
+        self._drop_comic()
+        self.sounds.music(True)
+        yield 1.1
+        yield ("line", "HACKERMAN CHALLENGES YOU!")
+        yield ("line", "GO, YOUR PC! YOU CAN DO IT!")
+        for turn, (name, after_hp, thing, what) in enumerate(ATTACKS):
+            yield ("menu", MOVES)
+            move = MOVES[self.picked]
+            self.used.add(move)                 # each move once: four turns, four moves
+            yield ("line", f"YOUR PC USED {move}!")
+            yield from self._your_move(move)
+            yield ("line", HITS[move][1])
+            if turn in TAUNTS:
+                yield ("line", TAUNTS[turn])
+            yield ("line", f"HACKERMAN USED {name}!")
+            yield from self._his_move(thing, after_hp)
+            yield ("line", what)
+        yield ("line", "YOUR PC HAS ONLY 1 HP LEFT!")
+        self.sounds.music(False)
+        yield 0.5
+        yield ("line", "HACKERMAN: GIVE UP! YOUR WIDGETS ARE MINE!")
+        yield 0.6
+        yield ("line", "WAIT... SOMETHING IS HAPPENING!")
+        self.sounds.play("powerup")
+        self.glow_at = self.t
+        yield 1.5
+        yield ("line", "YOUR PC LEARNED OIIA OIIA!")
+        yield ("menu", ("OIIA OIIA", "-", "-", "-"))
+        yield from self._finale()
+
+    def _your_move(self, move: str):
+        clip = self.gifs.get("kung_fu") if move == "KUNG FU CAT" else None
+        timing = FU_GIF if clip else (*PUNCHES, FU_LONG)
+        self.fx.append([move, self.t, clip, timing])
+        self.sounds.play("select")
+        if move == "KUNG FU CAT":               # it goes at him: punch after punch
+            punches = 10 if clip else 6
+            yield timing[0]
+            for _ in range(punches):
+                self.sounds.play("hit")
+                yield (timing[1] - timing[0]) / punches
+            self.blink["him"] = self.t
+            yield timing[2] - timing[1]
+        else:
+            when = 0.55 if move == "BRICK CAT" else 1.0
+            yield when
+            self.sounds.play("hit")
+            self.blink["him"] = self.t
+            self.shake = (self.t, 2.0, 0.3) if move == "BRICK CAT" else self.shake
+            yield 1.0 - when
+        damage = HITS[move][0]
+        if damage:
+            self.hp["him"] = max(40.0, self.hp["him"] - damage)
+        yield 0.9
+
+    def _his_move(self, thing: str, after_hp: float):
+        self.fx.append(["volley", self.t, thing])
+        self.sounds.play("select")
+        yield 0.62
+        self.sounds.play("hit")
+        yield 0.5
+        self.sounds.play("hurt")
+        self.hp["me"] = after_hp
+        self.blink["me"] = self.t
+        self.shake = (self.t, 3.0, 0.4)
+        self.mood = 0 if after_hp > 50 else 1 if after_hp > 1 else 2
+        yield 1.1
+
+    def _finale(self):
+        """The cat, on the song: the hit on its drop, the change, and the end of him."""
+        self.menu, self.glow_at = None, None
+        self.spin = self.gifs.get("spin")
+        self.sounds.song(RISER)
+        self.cat_at = self.t
+        self.lines, self._line_at, self._typed = _pages("YOUR PC USED OIIA OIIA!")[0], self.t, 0
+        self._typed_at = math.inf
+        yield DROP - RISER
+        self.hit_at = self.t
+        self.sounds.play("boom")
+        self.flash = (self.t, 0.3 if self.spin else 0.5)
+        self.shake = (self.t, 6.0, 0.8)
+        self.hp["him"] = 0.0
+        self.blink["him"] = self.t
+        if self.spin is None:                   # the GIF has an explosion of its own
+            self.fx.append(["blast", self.t])
+        yield 1.0
+        yield ("line", "A CRITICAL HIT!!!")
+        yield ("line", "HACKERMAN IS... CHANGING?!")
+        self.change_at = self.t
+        self.sounds.play("powerup")
+        yield 3.2
+        self.close_at = self.t
+        yield ("line", "HACKERMAN: NOOOOOOOOOOOOO!")
+        yield 0.3
+        boom = self.gifs.get("boom")
+        if boom:                                # the cat close up, then white: there it goes
+            self.boom_clip = (boom, self.t)
+            yield boom.burst
+        self.boom_at = self.t
+        self.sounds.play("boom")
+        self.flash = (self.t, 0.9)
+        self.shake = (self.t, 8.0, 1.4)
+        yield 2.8
+        self.won, self.mood = True, 0
+        yield ("line", "HACKERMAN WAS DELETED!")
+        yield ("line", "YOU WIN! YOUR PC GAINED 9999 EXP!")
+        yield ("line", "YOUR WIDGETS ARE SAFE. HAPPY NEW YEAR!")
+        self.sounds.song(-1, 0.5)
+        yield 0.8
+        self.scene, self.out_at, self._dark_out = "out", self.t, self.t
+        self.sounds.song(-1, 0.2)
+        yield 1.0
+        self._destroy()
+        yield 1.0
+
+    def _say(self, text: str) -> float:
+        """A line in his comic bubble; gives how long it takes to type."""
+        if self._talk:
+            self._drop(self._talk[1])
+        bubble = _Bubble(text, self.s, min(0.36 * self.w, 560 * self.s))
+        window = self._window(0, 0, *bubble.size, through=True)
+        window.show_bytes(bubble.picture(0), *bubble.size, 255)
+        self._talk = [bubble, window, self.t, 0]
+        self._said.append(text)
+        return bubble.long
+
+    def _add_buttons(self, answers) -> None:
+        x = self.hacker_size[0] + 24 * self.s
+        y = self.h - 0.62 * self.hacker_size[1]
+        for i, text in enumerate(answers):
+            image = _button(text, self.s, i == 0, False)
+            looks = [_ready(image), _ready(_button(text, self.s, i == 0, True))]
+            window = self._window(x, y, *image.size)
+            window.show_bytes(looks[0], *image.size, 255)
+            window.win.configure(cursor="hand2")
+            item = [window, looks, image.size]
+            window.win.bind("<Button-1>", lambda e, n=i: self.pick(n))
+            window.win.bind("<Enter>", lambda e, it=item: it[0].show_bytes(it[1][1], *it[2], 255))
+            window.win.bind("<Leave>", lambda e, it=item: it[0].show_bytes(it[1][0], *it[2], 255))
+            for n in range(len(answers)):
+                window.win.bind(str(n + 1), lambda e, n=n: self.pick(n))
+            self.buttons.append(item)
+            y += image.size[1] + 12 * self.s
+        self.buttons[0][0].win.focus_force()
+        self.sounds.play("pop")
+
+    def _drop_buttons(self) -> None:
+        for item in self.buttons:
+            self._drop(item[0])
+        self.buttons = []
+
+    def _drop_comic(self) -> None:
+        if self._talk:
+            self._drop(self._talk[1])
+            self._talk = None
+
+    def _to_battle(self) -> None:
+        """The screen of the game, in the middle; stripes wipe it in."""
+        self._drop_comic()
+        self._hacker_out = self.t
+        k = self.k
+        self.size = ((W + 8) * k, (H + 8) * k)
+        self._screen = self._window((self.w - self.size[0]) / 2, (self.h - self.size[1]) / 2, *self.size)
+        self.screen_at = ((self.w - self.size[0]) / 2, (self.h - self.size[1]) / 2)
+        for key in ("<Left>", "<Right>", "<Up>", "<Down>"):
+            self._screen.win.bind(key, lambda e, key=key: self.arrow(key.strip("<>").lower()))
+        for key in ("<Return>", "<space>", "z", "<KP_Enter>"):
+            self._screen.win.bind(key, lambda e: self.press())
+        self._screen.win.bind("<Motion>", lambda e: self._point(e.x, e.y, False))
+        self._screen.win.bind("<Button-1>", lambda e: self._point(e.x, e.y, True))
+        self.scene, self.wipe_at = "wipe", self.t
+        self.sounds.play("start")
+        self._screen.win.focus_force()
+
+    # ── Answers ────────────────────────────────────────────
+
+    def pick(self, n: int) -> None:
+        """A button or a move is chosen."""
+        self._touched = self.t
+        if not self._wait or self._wait[0] not in ("choice", "menu") or self.picked is not None:
+            return
+        if self._wait[0] == "menu" and not self._open(n):
+            return
+        self.picked = n
+        self.sounds.play("select")
+        self._drop_buttons()
+
+    def press(self) -> None:
+        """Enter, space or a click: the text goes on, or the move under the arrow."""
+        self._touched = self.t
+        if self.menu is not None:
+            self.pick(self.cursor)
+        elif self.lines:
+            if self._typed < self._letters():
+                self._line_at = -99.0           # all at once
+            else:
+                self._pressed = True
+
+    def _open(self, n: int) -> bool:
+        """Can this move still be picked? Not an empty slot, nor one used before."""
+        return self.menu is not None and self.menu[n] != "-" and self.menu[n] not in self.used
+
+    def arrow(self, way: str) -> None:
+        self._touched = self.t
+        if self.menu is None:
+            return
+        col, row = self.cursor % 2, self.cursor // 2
+        col = {"left": 0, "right": 1}.get(way, col)
+        row = {"up": 0, "down": 1}.get(way, row)
+        if self._open(col + 2 * row) and col + 2 * row != self.cursor:
+            self.cursor = col + 2 * row
+            self.sounds.play("blip")
+
+    def _point(self, x: int, y: int, click: bool) -> None:
+        gx, gy = x // self.k - 4, y // self.k - 4
+        if self.menu is not None and gy >= 112:
+            if gx >= 166:
+                return
+            n = (1 if gx >= 86 else 0) + (2 if gy >= 134 else 0)
+            if self._open(n):
+                if n != self.cursor:
+                    self.cursor = n
+                    self.sounds.play("blip")
+                if click:
+                    self.pick(n)
+            return
+        if click:
+            self.press()
+
+    def _letters(self) -> int:
+        return sum(len(line) for line in self.lines)
+
+    # ── Every frame ────────────────────────────────────────
+
+    def _tick(self) -> None:
+        self._after = None
+        began = time.perf_counter()
+        try:
+            if self.done:
+                return
+            self.t = began - self._start if self.threaded else self.t + 1 / 30
+            while not self.done and self._ready_to_go_on():
+                try:
+                    self._begin(next(self._script))
+                except StopIteration:
+                    return self._destroy()
+            if self.done:
+                return
+            if self._wait and self._wait[0] in ("menu", "choice") and self.t - self._touched > IDLE:
+                return self.close()
+            self._draw()
+            self._after = self._motion.next_frame(self.mgr.root, self._tick, began)
+        except Exception as exc:
+            print(f"[battle] {exc}")
+            self.close()
+
+    def _begin(self, wait) -> None:
+        if isinstance(wait, (int, float)):
+            self._wait, self._wake = None, self.t + wait
+            return
+        self._wait, self.picked, self._pressed = wait, None, False
+        self._touched = self.t
+        if wait[0] == "line":
+            self._wait = ("line", _pages(wait[1]))
+            self._next_page()
+        elif wait[0] == "menu":
+            self.menu, self.lines = wait[1], []
+            self.cursor = next((n for n in range(len(self.menu)) if self._open(n)), 0)
+        elif wait[0] == "choice":
+            self._add_buttons(wait[1])
+
+    def _next_page(self) -> None:
+        self.lines, self._line_at, self._typed, self._pressed = self._wait[1].pop(0), self.t, 0, False
+        self._typed_at = math.inf
+
+    def _ready_to_go_on(self) -> bool:
+        wait = self._wait
+        if wait is None:
+            return self.t >= self._wake
+        if wait[0] in ("menu", "choice"):
+            if self.picked is None:
+                return False
+            self.menu = None
+            return True
+        typed = self._typed >= self._letters()
+        if typed and (self._pressed or self.t - self._typed_at > WAIT_READ):
+            if wait[1]:
+                self._next_page()
+                return False
+            return True
+        return False
+
+    def bob(self) -> int:
+        talking = self._talk and self.t - self._talk[2] < self._talk[0].long
+        return -round(7 * self.s) if talking and int(self.t / BOB) % 2 else 0
+
+    def _draw(self) -> None:
+        t = self.t
+        if self._dark is not None:
+            opacity = round(255 * _soft((t - self._dark_in) / 1.0))
+            if self._dark_out is not None:
+                opacity = round(opacity * (1 - _soft((t - self._dark_out) / 0.9)))
+            if opacity != self._dark_shown:
+                self._dark_shown = opacity
+                self._dark.show_bytes(self._dark_data, self.w, self.h, opacity)
+        if self._hacker is not None:
+            age = t - self._hacker_in
+            up = min(1.05, 1 - math.exp(-7 * age) * math.cos(6 * age))
+            if self._hacker_out is not None:
+                up -= 1.3 * _soft((t - self._hacker_out) / 0.6)
+                if t - self._hacker_out > 0.7:
+                    self._drop(self._hacker)
+                    self._hacker = None
+            if self._hacker is not None:
+                self._hacker.move(self.left, round(self.top + self.h - self.hacker_size[1] * up + self.bob()))
+        if self._talk:
+            bubble, window, start, before = self._talk
+            n = bubble.typed(t - start)
+            if n != before:
+                for _ in range(bubble.word_starts(before, n)):
+                    self.sounds.play("type")
+                self._talk[3] = n
+                window.show_bytes(bubble.picture(n), *bubble.size, 255)
+            x, y = self._head[0], self._head[1] + self.bob()
+            window.move(round(self.left + x - bubble.tip[0]), round(self.top + y - bubble.tip[1]))
+        if self._screen is not None:
+            self._draw_screen()
+
+    def _draw_screen(self) -> None:
+        t, k = self.t, self.k
+        if self.scene == "wipe":
+            image = self._wipe((t - self.wipe_at) / 0.8)
+        else:
+            image = self._frame()
+            if self.scene == "out":
+                fade = 1 - _soft((t - self.out_at) / 0.8)
+                image.putalpha(image.getchannel("A").point(lambda v: round(v * fade)))
+        big = image.resize((image.width * k, image.height * k), Image.Resampling.NEAREST)
+        start, far, long = self.shake
+        dx = dy = 0
+        if 0 <= t - start < long:
+            reach = far * k * (1 - (t - start) / long)
+            dx, dy = round(reach * math.sin(t * 71)), round(reach * math.cos(t * 53))
+        self._screen.x = round(self.left + self.screen_at[0] + dx)
+        self._screen.y = round(self.top + self.screen_at[1] + dy)
+        self._screen.show_bytes(_ready(big), *big.size, 255)
+
+    def _wipe(self, p: float) -> Image.Image:
+        """Stripes from both sides, in turn: a battle begins."""
+        image = Image.new("RGBA", (W + 8, H + 8))
+        d = ImageDraw.Draw(image)
+        bands = 8
+        tall = (H + 8) / bands
+        for i in range(bands):
+            reach = round((W + 8) * _soft(p * 1.4 - i * 0.05))
+            y0, y1 = round(i * tall), round((i + 1) * tall) - 1
+            if reach > 0:
+                d.rectangle((0, y0, reach, y1) if i % 2 == 0 else (W + 8 - reach, y0, W + 8, y1), fill=(16, 16, 24, 255))
+        return image
+
+    def _frame(self) -> Image.Image:
+        """One picture of the game, at its own size, with a frame round it."""
+        t = self.t
+        outer = Image.new("RGBA", (W + 8, H + 8))
+        ImageDraw.Draw(outer).rounded_rectangle((0, 0, W + 7, H + 7), radius=5, fill=(30, 32, 40, 255))
+        scene = self.backdrop.copy()
+        d = ImageDraw.Draw(scene)
+        slide = _soft((t - self.slide_at) / 1.0)
+        away = 110 * (1 - slide)
+        for x0, y0, x1, y1 in ((142 + away, 64, 236 + away, 88), (-6 - away, 98, 122 - away, 126)):
+            d.ellipse((x0, y0, x1, y1), fill=PAD_RIM)
+            d.ellipse((x0 + 4, y0 + 3, x1 - 4, y1 - 3), fill=PAD)
+            d.ellipse((x0 + 16, y0 + 5, x1 - 30, y0 + 11), fill=PAD_TOP)
+        close = self.close_at is not None and self.boom_at is None      # his face fills it all
+        self._draw_him(scene, t, slide)
+        if not close:
+            self._draw_you(scene, t, slide)
+        if slide >= 1 and not close and (self.boom_at is None or t - self.boom_at > 2.4):
+            self._draw_boxes(d)
+        for item in self.fx[:]:
+            if not self._draw_fx(scene, d, item, t):
+                self.fx.remove(item)
+        self._draw_cat(scene, t)
+        if self.boom_clip is not None:          # the exploding cat GIF, over all of the top
+            clip, start = self.boom_clip
+            if t - start < clip.long:
+                scene.paste(clip.at(t - start), (0, 0))
+        if self.boom_at is not None:
+            self._draw_boom(d, t - self.boom_at)
+        self._draw_text(d, t)
+        start, long = self.flash
+        if 0 <= t - start < long:
+            scene = Image.blend(scene, Image.new("RGBA", (W, H), WHITE + (255,)), 0.9 * (1 - (t - start) / long))
+        outer.paste(scene, (4, 4))
+        return outer
+
+    def _hp(self, who: str) -> float:
+        """The bar runs down to where it should be."""
+        goal = self.hp[who]
+        speed = 14 if (who == "him" and self.hit_at is not None) else 45
+        shown = self.shown_hp[who]
+        step = speed / 30
+        self.shown_hp[who] = goal if abs(goal - shown) <= step else shown - step if shown > goal else shown + step
+        return self.shown_hp[who]
+
+    def _draw_boxes(self, d: ImageDraw.ImageDraw) -> None:
+        if self.boom_at is None:                # his box, top left
+            d.rounded_rectangle((12, 14, 114, 42), radius=5, fill=BOX_SHADE)
+            _box(d, (10, 12, 112, 40), BOX, BOX_EDGE, radius=5)
+            _text(d, 18, 17, "HACKERMAN", INK, BOX_SHADE)
+            _text(d, 82, 17, "LV99", INK, BOX_SHADE)
+            self._bar(d, 28, 27, self._hp("him"))
+        d.rounded_rectangle((126, 74, 234, 112), radius=5, fill=BOX_SHADE)     # yours, right
+        _box(d, (124, 72, 232, 110), BOX, BOX_EDGE, radius=5)
+        _text(d, 132, 77, "YOUR PC", INK, BOX_SHADE)
+        _text(d, 202, 77, "LV5", INK, BOX_SHADE)
+        hp = self._hp("me")
+        self._bar(d, 144, 86, hp)
+        number = f"{max(0, math.ceil(hp))}/100"
+        _text(d, 225 - 6 * len(number), 96, number, INK, BOX_SHADE)
+        d.rectangle((140, 105, 226, 107), fill=BAR_BACK)
+        d.rectangle((141, 106, 141 + (84 if self.won else 26), 106), fill=EXP)
+
+    def _bar(self, d: ImageDraw.ImageDraw, x: int, y: int, hp: float) -> None:
+        d.rounded_rectangle((x, y, x + 78, y + 8), radius=2, fill=HP_TAG)
+        _text(d, x + 3, y + 1, "HP", HP_LETTERS)
+        d.rectangle((x + 16, y + 2, x + 76, y + 6), fill=BAR_BACK)
+        d.rectangle((x + 17, y + 3, x + 75, y + 5), fill=WHITE)
+        fill = round(58 * max(0.0, hp) / 100)
+        if fill > 0:
+            colour = HP_COLOURS[0 if hp > 50 else 1 if hp > 20 else 2]
+            d.rectangle((x + 17, y + 3, x + 17 + fill, y + 5), fill=colour)
+            d.line((x + 17, y + 3, x + 17 + fill, y + 3), fill=tuple(min(255, v + 50) for v in colour))
+
+    def _draw_him(self, scene: Image.Image, t: float, slide: float) -> None:
+        if self.boom_at is not None:
+            return
+        if self.close_at is not None:           # his face, close: about to blow
+            p = _soft((t - self.close_at) / 0.5)
+            grow = 0.3 + 0.7 * p
+            face = self.face.resize((max(2, round(self.face.width * grow)), max(2, round(self.face.height * grow))),
+                                    Image.Resampling.NEAREST)
+            d = ImageDraw.Draw(scene)
+            for i in range(28):                 # lines rushing out from behind him
+                a = i / 28 * 2 * math.pi + t * 2
+                r0 = 40 + (t * 150 + i * 13) % 90
+                d.line((120 + math.cos(a) * r0, 56 + math.sin(a) * r0, 120 + math.cos(a) * (r0 + 18),
+                        56 + math.sin(a) * (r0 + 18)), fill=(232, 72, 56) if i % 2 else (248, 176, 48), width=2)
+            tremble = (t - self.close_at) * 2.5
+            x = round(120 - face.width / 2 + self.rnd.uniform(-tremble, tremble))
+            y = round(58 - face.height / 2 + self.rnd.uniform(-tremble, tremble))
+            scene.alpha_composite(face, (x, max(0, y)))
+            return
+        sprite = self.enemy
+        x, y = round(189 - sprite.width / 2 + 110 * (1 - slide)), 78 - sprite.height
+        if self.change_at is not None:          # he changes: red and purple, bigger, power all round
+            age = t - self.change_at
+            if int(age / (2 * BEAT)) % 2 == 0:
+                sprite = self.enemy_turned
+            grow = 1 + 0.2 * _soft(age / 2.5)
+            sprite = sprite.resize((round(sprite.width * grow), round(sprite.height * grow)), Image.Resampling.NEAREST)
+            x, y = round(186 - sprite.width / 2), round(80 - sprite.height - 3 * _soft(age / 2.5))
+            d = ImageDraw.Draw(scene)
+            for i in range(14):
+                a = i / 14 * 2 * math.pi + age * 1.5
+                r = 46 + 7 * math.sin(age * 9 + i)
+                d.line((186 + math.cos(a) * 26, 44 + math.sin(a) * 26, 186 + math.cos(a) * r, 44 + math.sin(a) * r),
+                       fill=(184, 24, 96) if i % 2 else (248, 120, 96), width=2)
+        elif self.cat_at is not None and t - self.cat_at >= self._flight():     # the cat comes at him: he can't believe it
+            sprite = self.enemy_shocked
+            x, y = round(189 - sprite.width / 2 + self.rnd.uniform(-1, 1)), 80 - sprite.height
+            if self.hit_at is not None:         # and on every beat of the drop
+                age = t - self.hit_at
+                x += round(3 * math.sin(age * 40) * (1 - (age % BEAT) / BEAT))
+        if self._blinking("him", t):
+            return
+        scene.alpha_composite(sprite, (x, max(-30, y)))
+
+    def _draw_you(self, scene: Image.Image, t: float, slide: float) -> None:
+        if self._blinking("me", t):
+            return
+        if any(item[0] == "VPN" and t - item[1] < 1.0 and int((t - item[1]) * 12) % 2 for item in self.fx):
+            return                              # gone into the VPN for a moment
+        x = round(28 - 110 * (1 - slide))
+        if self.glow_at is not None:            # powered up: it glows
+            d = ImageDraw.Draw(scene)
+            r = 40 + 3 * math.sin((t - self.glow_at) * 8)
+            d.ellipse((x + 32 - r, 84 - r * 0.8, x + 32 + r, 84 + r * 0.8), outline=SPECIAL, width=2)
+            d.ellipse((x + 32 - r + 5, 84 - r * 0.8 + 4, x + 32 + r - 5, 84 + r * 0.8 - 4), outline=(248, 200, 48))
+        scene.alpha_composite(self.pcs[self.mood], (x, 58))
+
+    def _blinking(self, who: str, t: float) -> bool:
+        age = t - self.blink[who]
+        return 0 <= age < 0.6 and int(age / 0.1) % 2 == 0
+
+    def _draw_fx(self, scene: Image.Image, d: ImageDraw.ImageDraw, item: list, t: float) -> bool:
+        kind, age = item[0], t - item[1]
+        if kind == "volley":                    # five of a thing fly at you
+            sprite = self.smalls[item[2]]
+            for i in range(5):
+                p = (age - i * 0.12) / 0.55
+                if 0 <= p <= 1:
+                    x = 184 + (60 - 184) * p
+                    y = 44 + (86 - 44) * p - math.sin(math.pi * p) * 34 + (i - 2) * 6
+                    scene.alpha_composite(sprite, (round(x - sprite.width / 2), round(y - sprite.height / 2)))
+            return age < 1.2
+        if kind == "VPN":                       # a tunnel round you
+            for i in range(4):
+                p = (age * 1.6 + i * 0.25) % 1
+                r = round(46 * (1 - p)) + 2
+                d.rounded_rectangle((60 - r, 86 - r * 0.8, 60 + r, 86 + r * 0.8), radius=3,
+                                    outline=(64, 152, 240) if i % 2 else (136, 200, 248), width=2)
+            return age < 1.0
+        if kind == "FIREWALL":                  # a wall of bricks comes up before him, and burns
+            up = round(34 * _soft(age / 0.4))
+            top = 80 - up
+            d.rectangle((148, top, 228, 80), fill=(184, 72, 48), outline=INK)
+            for row, y in enumerate(range(top + 6, 80, 6)):
+                d.line((148, y, 228, y), fill=(232, 200, 168))
+                for x in range(148 + (row % 2) * 6, 228, 12):
+                    d.line((x, y - 6, x, y), fill=(232, 200, 168))
+            for i in range(10):
+                flame = 9 + round(5 * math.sin(age * 25 + i * 2))
+                cx = 152 + i * 8
+                d.polygon([(cx - 4, top), (cx, top - flame), (cx + 4, top)], fill=(248, 144, 32), outline=(232, 56, 40))
+                d.polygon([(cx - 2, top), (cx, top - flame // 2), (cx + 2, top)], fill=(248, 224, 64))
+            return age < 1.0
+        if kind == "ANTIVIRUS":                 # a scan line goes over him, twice
+            y = round(6 + 72 * ((age / 0.5) % 1))
+            for dy, colour in ((-4, (168, 240, 184)), (4, (168, 240, 184)), (0, (48, 200, 96))):
+                d.line((146, y + dy, 234, y + dy), fill=colour, width=1 if dy else 3)
+            if age > 0.6:
+                _text(d, 168, 2, "THREAT FOUND!", (232, 56, 40), WHITE)
+            return age < 1.0
+        if kind == "BRICK CAT":                 # up it comes, and the brick goes at his head
+            if age < 0.35:
+                p = _soft(age / 0.35)
+                x, y, size, turn = 40 + 70 * p, 120 - 62 * p, 0.6 + 0.4 * p, 0
+            elif age < 0.6:
+                p = (age - 0.35) / 0.25
+                x, y, size, turn = 110 + 50 * p * p, 58 - 12 * p * p, 1.0 + 0.2 * p, -18 * p
+            else:
+                p = (age - 0.6) / 0.5
+                x, y, size, turn = 160 - 90 * p, 46 + 70 * p * p, 1.2 - 0.4 * p, -18 + 40 * p
+            sprite = self.brick.resize((round(self.brick.width * size), round(self.brick.height * size)),
+                                       Image.Resampling.NEAREST)
+            if turn:
+                sprite = sprite.rotate(turn, resample=Image.Resampling.NEAREST, expand=True)
+            scene.alpha_composite(sprite, (round(x - sprite.width / 2), round(y - sprite.height / 2)))
+            if 0.55 <= age < 0.9:
+                sx, sy = 180, 30
+                d.polygon([(sx + math.cos(a * math.pi / 5) * (14 if a % 2 else 6),
+                            sy + math.sin(a * math.pi / 5) * (14 if a % 2 else 6)) for a in range(10)],
+                          fill=(248, 224, 64), outline=(232, 72, 56))
+                _text(d, 168, 2, "BONK!", (232, 56, 40), WHITE)
+            return age < 1.1
+        if kind == "KUNG FU CAT" and item[2] is not None:      # the real one, in a box between you
+            clip, (start, until, long) = item[2], item[3]
+            grow = _soft(age / 0.2) * (1 - _soft((age - (long - 0.2)) / 0.2))
+            size = max(2, round(96 * grow))
+            x0, y0 = 72 + (96 - size) // 2, 8 + (96 - size) // 2
+            d.rectangle((x0 - 3, y0 - 3, x0 + size + 2, y0 + size + 2), fill=INK)
+            d.rectangle((x0 - 2, y0 - 2, x0 + size + 1, y0 + size + 1), outline=(248, 200, 48))
+            scene.paste(clip.at(age * FU_SPEED).resize((size, size), Image.Resampling.NEAREST), (x0, y0))
+            n = int((age - start) / ((until - start) / 20))
+            if start <= age < until and n % 2:  # where a paw lands
+                sx, sy = 182 + self.rnd.randint(-6, 10), 34 + self.rnd.randint(-12, 12)
+                d.polygon([(sx + math.cos(a * math.pi / 4) * (9 if a % 2 else 4),
+                            sy + math.sin(a * math.pi / 4) * (9 if a % 2 else 4)) for a in range(8)],
+                          fill=(248, 224, 64), outline=(232, 72, 56))
+                _text(d, 176, 2, ("POW!", "WHAM!", "BAM!")[n // 2 % 3], (232, 56, 40), WHITE)
+            return age < long
+        if kind == "KUNG FU CAT":               # it leaps in, boxes him, flips back out
+            if age < PUNCHES[0]:
+                p = age / PUNCHES[0]
+                x, y, frame = 40 + (150 - 40) * p, 82 + (52 - 82) * p - math.sin(math.pi * p) * 34, 0
+            elif age < PUNCHES[1]:
+                n = int((age - PUNCHES[0]) / ((PUNCHES[1] - PUNCHES[0]) / 12))
+                x, y, frame = 150 + (n % 2) * 3, 52 - (n % 4 == 1) * 2, 1 + n % 2
+                if n % 2:                       # where a paw lands
+                    sx, sy = 176 + self.rnd.randint(-4, 8), 34 + self.rnd.randint(-10, 10)
+                    d.polygon([(sx + math.cos(a * math.pi / 4) * (9 if a % 2 else 4),
+                                sy + math.sin(a * math.pi / 4) * (9 if a % 2 else 4)) for a in range(8)],
+                              fill=(248, 224, 64), outline=(232, 72, 56))
+                    _text(d, 168, 4, ("POW!", "WHAM!", "BAM!")[n // 2 % 3], (232, 56, 40), WHITE)
+            else:
+                p = (age - PUNCHES[1]) / (FU_LONG - PUNCHES[1])
+                x, y, frame = 150 - 140 * p, 52 - math.sin(math.pi * p) * 40 + 40 * p, 3
+            sprite = self.fu[frame]
+            if frame == 3:                      # the flip
+                sprite = sprite.rotate(-360 * min(1.0, p * 1.5), resample=Image.Resampling.NEAREST, expand=True)
+            scene.alpha_composite(sprite, (round(x - sprite.width / 2), round(y - sprite.height / 2)))
+            return age < FU_LONG
+        if kind == "blast":                     # the cat blows up on him
+            if age < 0.7:
+                for i, colour in enumerate(((232, 56, 40), (248, 144, 32), (248, 224, 64), (255, 255, 232))):
+                    r = (age * 110 - i * 7) * (1 - _soft((age - 0.45) / 0.25))
+                    if r > 0:
+                        d.ellipse((186 - r, 44 - r * 0.85, 186 + r, 44 + r * 0.85), fill=colour)
+                _text(d, 160, 2, "KA-BOOM!", (232, 56, 40), WHITE)
+            return age < 0.7
+        return False
+
+    def _draw_cat(self, scene: Image.Image, t: float) -> None:
+        """The black cat: it comes up from your PC and spins round like a 3D
+        model, faster and faster, flies at him and blows up on the drop. Then
+        it is back, spinning to the beat."""
+        if self.cat_at is None:
+            return
+        age = t - self.cat_at
+        to_drop = DROP - RISER
+        if self.spin is not None:
+            return self._draw_spin(scene, t, age, to_drop)
+        turns = age * (1.0 + 1.6 * min(1.0, age / to_drop)) if age < to_drop else age * 1.2
+        if age < to_drop - 0.3:                 # up from your PC
+            p = _soft(age / 1.2)
+            x, y = 60, 92 - 50 * p - 3 * math.sin(age * 8)
+            size = 0.5 + 0.7 * p
+        elif age < to_drop:                     # at him
+            p = (age - (to_drop - 0.3)) / 0.3
+            x, y, size = 60 + (186 - 60) * p * p, 42 + (44 - 42) * p * p, 1.2
+        elif age < to_drop + 0.7:               # it blew up on him
+            return
+        elif self.boom_at is None:              # back out of the smoke, and on the beat
+            p = _soft((age - to_drop - 0.7) / 0.4)
+            beat = ((age - to_drop) % BEAT) / BEAT
+            x, y = 104, 66 - 8 * (1 - beat)
+            size = 1.2 * p
+        else:                                   # it won: in the middle, big
+            p = _soft((t - self.boom_at - 1.6) / 0.8)
+            beat = ((age - to_drop) % BEAT) / BEAT
+            x, y = 104 + (120 - 104) * p, 66 + (54 - 66) * p - 6 * (1 - beat)
+            size = 1.2 + 0.3 * p
+        if self.close_at is not None and self.boom_at is None:
+            return                              # his face fills the screen
+        turn = math.cos(2 * math.pi * turns)
+        sprite = self.spinner[0 if turn >= 0 else 1]
+        if turn < 0:
+            sprite = ImageOps.mirror(sprite)
+        wide = max(2, round(sprite.width * size * max(0.12, abs(turn))))
+        tall = max(2, round(sprite.height * size))
+        frame = sprite.resize((wide, tall), Image.Resampling.NEAREST)
+        scene.alpha_composite(frame, (round(x - wide / 2), round(y - tall / 2)))
+
+    def _flight(self) -> float:
+        """How long after the last move begins the cat flies at him."""
+        return DROP - RISER - (FLIES if self.spin is not None else 0.3)
+
+    def _draw_spin(self, scene: Image.Image, t: float, age: float, to_drop: float) -> None:
+        """The spinning cat GIF: it plays from your PC over to him so that its
+        own explosion is on the drop. Then its big spinning goes round on a
+        loop, as a dance."""
+        clip = self.spin
+        speed = clip.burst / to_drop
+        if age * speed < clip.long:             # over your PC, then at him, and the blast
+            p = min(1.0, max(0.0, (age - (to_drop - FLIES)) / FLIES)) ** 1.6
+            x, y = 60 + (186 - 60) * p, 52 + (44 - 52) * p - math.sin(math.pi * p) * 16
+            frame, size = clip.at(age * speed), 1.0
+        else:
+            if self.close_at is not None and self.boom_at is None:
+                return                          # his face fills the screen
+            beat = ((age - to_drop) % BEAT) / BEAT
+            loop = clip.big or [len(clip.frames) - 1]
+            frame = clip.frames[loop[int((age - clip.long / speed) * 20) % len(loop)]]
+            if self.boom_at is None:
+                p = _soft((age - clip.long / speed) / 0.4)
+                x, y, size = 104, 64 - 6 * (1 - beat), 0.75 * p
+            else:
+                p = _soft((t - self.boom_at - 1.6) / 0.8)
+                x, y, size = 104 + (120 - 104) * p, 64 + (54 - 64) * p - 5 * (1 - beat), 0.75 + 0.2 * p
+        if size != 1.0:
+            if size <= 0.02:
+                return
+            frame = frame.resize((max(2, round(frame.width * size)), max(2, round(frame.height * size))),
+                                 Image.Resampling.NEAREST)
+        scene.alpha_composite(frame, (round(x - frame.width / 2), round(y - frame.height / 2)))
+
+    def _draw_boom(self, d: ImageDraw.ImageDraw, age: float) -> None:
+        """He explodes: rings of fire that grow, bits flying everywhere, then smoke."""
+        cx, cy = 120, 56
+        if age < 1.6:
+            fade = 1 - _soft((age - 1.1) / 0.5)
+            for i, colour in enumerate(((232, 56, 40), (248, 144, 32), (248, 224, 64), (255, 255, 232))):
+                r = (age * 200 - i * 12) * fade
+                if r > 0:
+                    r *= 1 + 0.08 * math.sin(age * 30 + i)
+                    d.ellipse((cx - r, cy - r * 0.8, cx + r, cy + r * 0.8), fill=colour)
+        for a, speed, colour in self.debris:
+            r = speed * age
+            x, y = cx + math.cos(a) * r, cy + math.sin(a) * r * 0.8 + 40 * age * age
+            if -4 < x < W + 4 and -4 < y < 112:
+                d.rectangle((round(x) - 1, round(y) - 1, round(x) + 1, round(y) + 1), fill=colour)
+        if age > 1.0:                           # smoke that drifts up and goes, where he stood
+            fade = max(0.0, 1 - (age - 1.0) / 2.5)
+            for i in range(7):
+                r = round((10 + 3 * i) * fade + 2)
+                x = 188 + (i - 3) * 11 + 3 * math.sin(age * 2 + i)
+                y = 60 - (age - 1.0) * (7 + i) - (i % 2) * 7
+                if r > 2:
+                    d.ellipse((x - r, y - r, x + r, y + r), fill=(184, 184, 192), outline=(128, 128, 140))
+
+    def _draw_text(self, d: ImageDraw.ImageDraw, t: float) -> None:
+        if self.menu is not None:               # the moves on the left, about the one under the arrow on the right
+            _box(d, (0, 112, 165, H - 1), WHITE, MENU_EDGE, MENU_LINE, radius=4)
+            _box(d, (166, 112, W - 1, H - 1), WHITE, MENU_EDGE, MENU_LINE, radius=4)
+            for i, move in enumerate(self.menu):
+                x, y = (18 if i % 2 == 0 else 92), (124 if i < 2 else 142)
+                special = move == "OIIA OIIA"
+                colour = SPECIAL if special and int(t * 2.5) % 2 else MENU_TEXT
+                _text(d, x, y, move, MENU_LINE if move in self.used else colour, None if move in self.used else MENU_SHADOW)
+                if i == self.cursor:
+                    _text(d, x - 9, y, ">", MENU_TEXT, MENU_SHADOW)
+            kind, about = KINDS.get(self.menu[self.cursor], ("", ""))
+            if self.menu[self.cursor] in self.used:
+                about = "USED UP"
+            _text(d, 174, 124, f"TYPE/{kind}", MENU_TEXT, MENU_SHADOW)
+            _text(d, 174, 142, about, MENU_TEXT, MENU_SHADOW)
+            return
+        _box(d, (0, 112, W - 1, H - 1), SAY, SAY_EDGE, SAY_FRAME, radius=4)
+        if not self.lines:
+            return
+        n = max(0, int((t - self._line_at) * CPS))
+        total = self._letters()
+        if self._typed < total and n != self._typed:
+            if n // 3 != self._typed // 3:
+                self.sounds.play("blip")
+            self._typed = min(n, total)
+            if self._typed >= total:
+                self._typed_at = t
+        left = self._typed
+        for i, line in enumerate(self.lines):
+            _text(d, 14, 123 + 16 * i, line[:max(0, left)], WHITE, SAY_SHADOW)
+            left -= len(line)
+        if self._typed >= total and int(t * 2.5) % 2 and self._wait and self._wait[0] == "line":
+            _text(d, W - 20, 141, "~", (232, 72, 56), SAY_SHADOW)
+
+    # ── The end ────────────────────────────────────────────
+
+    def close(self) -> None:
+        """Esc: it all goes, at once."""
+        self._destroy()
+
+    def _destroy(self) -> None:
+        if self.done:
+            return
+        self.done = True
+        try:
+            if self._after:
+                self.mgr.root.after_cancel(self._after)
+        except Exception:
+            pass
+        self.sounds.music(False)
+        self.sounds.song(None)
+        self.sounds.close()
+        for window in self._windows[:]:
+            self._drop(window)
+        if self.on_done:
+            self.on_done()

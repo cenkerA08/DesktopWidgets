@@ -645,7 +645,9 @@ def _button(text: str, s: float, main: bool, hover: bool) -> Image.Image:
 
 class Thanks:
     """When the show has run to its end the cat comes up again: it thanks you,
-    and asks if you would give feedback. Yes opens the feedback screen."""
+    and asks if you would give feedback. Yes opens the feedback screen, and
+    once feedback is sent the hacker comes back, cross about the score, for a
+    battle (battle.py). No brings him back too. Esc only closes it."""
 
     WAIT = 20.0                                 # no answer: the cat goes by itself
 
@@ -653,11 +655,13 @@ class Thanks:
         from desktop_widgets.ui import layered, motion
         from desktop_widgets.services import telemetry
         self.mgr, self.on_done, self.threaded, self._motion = mgr, on_done, threaded, motion
+        self.greeting = greeting
         self.left, self.top, self.w, self.h, self.s = greeting.left, greeting.top, greeting.w, greeting.h, greeting.scale
         self._window_class = layered.LayeredWindow
         self.sounds = sounds or _Sounds(silent=not threaded)
         self.ask = bool(telemetry._url()) and isinstance(getattr(mgr, "data", None), dict)
-        self.answer = None                      # "yes", "no" or "none"
+        self.answer = None                      # "yes", "no", "esc" or "none"
+        self._feedback_open = False             # the feedback screen says when it is all over
         self._windows: list = []
         cat = _photo("thumbs_up_cat.webp")
         tall = round(min(self.h * 0.36, self.w * 0.45 * cat.height / cat.width))
@@ -678,7 +682,7 @@ class Thanks:
 
     def _window(self, x, y, w, h, through=False):
         window = self._window_class(self.mgr.root, round(self.left + x), round(self.top + y), w, h, click_through=through)
-        window.win.bind("<Escape>", lambda e: self.choose("no"))
+        window.win.bind("<Escape>", lambda e: self.choose("esc"))
         self._windows.append(window)
         return window
 
@@ -711,7 +715,7 @@ class Thanks:
                 self._windows.remove(item[0])
                 item[0].destroy()
         self.buttons = []
-        if self.ask and answer == "no":
+        if self.ask and answer in ("no", "esc"):
             from desktop_widgets.services import telemetry
             telemetry.mark_asked(self.mgr.data)
             from desktop_widgets import config
@@ -720,9 +724,23 @@ class Thanks:
             try:
                 from desktop_widgets.ui.feedback_screen import FeedbackScreen
                 from desktop_widgets.version import VERSION
-                FeedbackScreen(self.mgr, VERSION)
+                FeedbackScreen(self.mgr, VERSION, on_close=self._after_feedback)
+                self._feedback_open = True
             except Exception as exc:
                 print(f"[thanks] {exc}")
+
+    def _after_feedback(self, rating) -> None:
+        """Feedback sent: the hacker has something to say about that score."""
+        self._feedback_open = False
+        if rating is not None and self._motion.enabled():
+            try:
+                from desktop_widgets.ui.battle import Battle
+                Battle(self.mgr, self.greeting, self.on_done, threaded=self.threaded, rating=rating)
+                return
+            except Exception as exc:
+                print(f"[thanks] {exc}")
+        if self.done and self.on_done:
+            self.on_done()
 
     def _tick(self) -> None:
         self._after = None
@@ -781,5 +799,14 @@ class Thanks:
         for window in self._windows[:]:
             window.destroy()
         self._windows = []
+        if self._feedback_open:
+            return
+        if self.answer == "no" and self._motion.enabled():
+            try:
+                from desktop_widgets.ui.battle import Battle
+                Battle(self.mgr, self.greeting, self.on_done, threaded=self.threaded)
+                return
+            except Exception as exc:
+                print(f"[thanks] {exc}")
         if self.on_done:
             self.on_done()

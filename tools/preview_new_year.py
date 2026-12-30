@@ -1,10 +1,12 @@
 """Plays the New Year greeting right now: first the hacker joke, with a few
 pretend widgets for him to steal, then the show with its song (or your own),
-and then the cat that asks for feedback.
+and then the cat that asks for feedback (say no for the battle).
 Changes nothing: the app still shows it at its own time. Esc closes it.
 
     python tools/preview_new_year.py             the joke, then the show
     python tools/preview_new_year.py --show      only the show
+    python tools/preview_new_year.py --battle    only the battle after "no thanks"
+    python tools/preview_new_year.py --battle 2  only the battle, after feedback that gave 2 (1-5)
 """
 import sys
 import tkinter as tk
@@ -49,7 +51,17 @@ def main():
             root.after(500, done)
         else:
             root.destroy()
-    celebration.start(mgr, 2027, on_done=lambda: root.after(50, done), joke=joke)
+    if "--battle" in sys.argv:
+        from desktop_widgets.services import screens
+        from desktop_widgets.ui.battle import Battle
+        left, top, right, bottom = screens.area_for(root, root.winfo_pointerx(), root.winfo_pointery())
+        w, h = right - left, bottom - top
+        area = SimpleNamespace(left=left, top=top, w=w, h=h, scale=max(0.6, min(2.2, min(h / 1080, w / 1300))))
+        after = sys.argv[sys.argv.index("--battle") + 1:]
+        rating = int(after[0]) if after and after[0].isdigit() else None
+        Battle(mgr, area, on_done=lambda: root.after(50, done), rating=rating)
+    else:
+        celebration.start(mgr, 2027, on_done=lambda: root.after(50, done), joke=joke)
     root.mainloop()
 
 

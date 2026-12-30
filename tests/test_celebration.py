@@ -198,7 +198,7 @@ class NewYearTests(unittest.TestCase):
         rumble = max(map(abs, show.shake()))
         show.time = drop + 0.02
         self.assertGreater(max(map(abs, show.shake())), 3 * rumble + 10)       # the drop hits hard
-        self.assertTrue(40 <= celebration.END <= 60)
+        self.assertTrue(28 <= celebration.END <= 35)
         sky.release()
 
     def test_flashes_stay_far_below_what_is_dangerous(self):

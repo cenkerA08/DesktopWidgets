@@ -1,0 +1,273 @@
+import gc
+import io
+import os
+import re
+import tkinter as tk
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PIL import Image
+
+from desktop_widgets.ui import battle
+
+os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')
+os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')
+
+
+class BattleTests(unittest.TestCase):
+    def play(self, gifs=None, rating=None):
+        """The battle without covering the screen: pretend windows."""
+        root = tk.Tk(); root.withdraw()
+        windows = []
+
+        class Window:
+            def __init__(self, root, x, y, w, h, **k):
+                self.win = tk.Toplevel(root); self.win.withdraw()
+                self.x, self.y, self.size, self.shown, self.gone = x, y, (w, h), 0, False
+                windows.append(self)
+            def show_bytes(self, data, w, h, opacity=255):
+                assert len(data) == w * h * 4
+                self.shown += 1
+            def move(self, x, y):
+                self.x, self.y = x, y
+            def destroy(self):
+                self.gone = True
+                self.win.destroy()
+
+        def end():
+            root.destroy()
+            gc.collect()
+        self.addCleanup(end)
+        patcher = patch('desktop_widgets.ui.layered.LayeredWindow', Window)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        greeting = SimpleNamespace(left=0, top=0, w=1280, h=720, scale=0.67)
+        finished = []
+        fight = battle.Battle(SimpleNamespace(root=root), greeting, lambda: finished.append(True), threaded=False,
+                              gifs=gifs, rating=rating)
+        return fight, finished, windows
+
+    def run_until(self, fight, check, most=200 * 30, choose=None):
+        for _ in range(most):
+            if check():
+                return
+            wait = fight._wait
+            if choose and wait and wait[0] in ('choice', 'menu') and fight.picked is None:
+                choose(fight, wait)
+            fight._tick()
+        self.fail('never happened')
+
+    def test_the_whole_battle_ends_with_a_win(self):
+        fight, finished, windows = self.play()
+        seen, menus = [], []
+
+        def choose(fight, wait):
+            if wait[0] == 'menu':
+                menus.append(wait[1])
+                seen.append(fight.hp['me'])
+                fight.pick(len(menus) % 4 if wait[1][1] != '-' else 0)
+            else:
+                fight.pick(2)
+
+        self.run_until(fight, lambda: fight.done, choose=choose)
+        self.assertTrue(fight.won)
+        self.assertEqual(finished, [True])
+        self.assertTrue(all(window.gone for window in windows))
+        self.assertEqual(menus[:4], [battle.MOVES] * 4)
+        self.assertEqual(menus[4], ('OIIA OIIA', '-', '-', '-'))   # only when nearly lost
+        self.assertEqual(seen[-1], 1)                                  # 1 HP left
+        self.assertEqual(fight.hp['him'], 0)
+        played = fight.sounds.played
+        for sound in ('dread', 'type', 'start', 'blip', 'select', 'hit', 'hurt', 'powerup', 'boom'):
+            self.assertIn(sound, played)
+        self.assertIn(('song', battle.RISER, 1.0), played)             # the song, from its build-up
+        self.assertIn(('music', True), played)
+        self.assertEqual(played[-2:], [('music', False), ('song', None, 1.0)])
+
+    def test_the_last_move_waits_for_its_drop(self):
+        fight, _finished, _windows = self.play()
+
+        def choose(fight, wait):
+            fight.pick(fight.cursor if wait[0] == 'menu' else 0)
+        self.run_until(fight, lambda: fight.cat_at is not None, choose=choose)
+        start = fight.t
+        self.run_until(fight, lambda: fight.hit_at is not None)
+        self.assertAlmostEqual(fight.hit_at - start, battle.DROP - battle.RISER, delta=0.1)
+
+    def test_few_flashes(self):
+        """No flashing that could harm: only the hit and the blast light it up."""
+        fight, _finished, _windows = self.play()
+        flashes = set()
+
+        def choose(fight, wait):
+            fight.pick(fight.cursor if wait[0] == 'menu' else 0)
+        self.run_until(fight, lambda: (flashes.add(fight.flash[0]) and False) or fight.done, choose=choose)
+        self.assertEqual(len(flashes - {-9.0}), 2)
+
+    def test_moves_are_picked_with_the_keys_and_the_mouse(self):
+        fight, _finished, _windows = self.play()
+        self.run_until(fight, lambda: fight.menu is not None, choose=lambda f, w: f.pick(0) if w[0] == 'choice' else None)
+        fight.arrow('right')
+        fight.arrow('down')
+        self.assertEqual(fight.cursor, 3)
+        k = fight.k
+        fight._point((4 + 20) * k, (4 + 116) * k, False)    # over the first move
+        self.assertEqual(fight.cursor, 0)
+        fight._point((4 + 100) * k, (4 + 116) * k, True)    # a click on the second
+        self.assertEqual(fight.picked, 1)
+
+    def test_every_move_only_once(self):
+        fight, _finished, _windows = self.play()
+        picked = []
+
+        def choose(fight, wait):
+            if wait[0] == 'menu' and wait[1][1] != '-':
+                fight.pick(0)                       # the first one, again and again: only once
+                if fight.picked is None:
+                    self.assertEqual(fight.cursor, min(n for n in range(4) if wait[1][n] not in fight.used))
+                    fight.arrow('left'); fight.arrow('up')
+                    self.assertNotIn(wait[1][fight.cursor], fight.used)      # the arrow keeps off used ones
+                    fight.pick(fight.cursor)
+                picked.append(wait[1][fight.picked])
+            else:
+                fight.pick(0)
+        self.run_until(fight, lambda: fight.cat_at is not None, choose=choose)
+        self.assertEqual(sorted(picked[:4]), sorted(battle.MOVES))
+
+    def test_text_goes_on_with_a_press(self):
+        fight, _finished, _windows = self.play()
+        self.run_until(fight, lambda: fight._wait and fight._wait[0] == 'line',
+                       choose=lambda f, w: f.pick(f.cursor if w[0] == 'menu' else 0))
+        first = fight.lines
+        fight.press()                                       # all of it at once
+        fight._tick()
+        self.assertEqual(fight._typed, fight._letters())
+        fight.press()                                       # and on
+        fight._tick()
+        self.assertNotEqual(fight.lines, first)
+
+    def test_escape_ends_it_at_once(self):
+        fight, finished, windows = self.play()
+        for _ in range(60):
+            fight._tick()
+        self.assertTrue(any(window.win.bind('<Escape>') for window in windows))
+        fight.close()
+        fight.close()
+        self.assertTrue(fight.done)
+        self.assertEqual(finished, [True])
+        self.assertTrue(all(window.gone for window in windows))
+
+    def test_nobody_there_it_ends(self):
+        fight, finished, _windows = self.play()
+        self.run_until(fight, lambda: fight.done, most=round((battle.IDLE + 30) * 30))
+        self.assertFalse(fight.won)
+        self.assertEqual(finished, [True])
+
+    def test_after_feedback_he_is_cross_about_the_score(self):
+        for rating in (1, 5):
+            fight, finished, _windows = self.play(rating=rating)
+            said = []
+            self.run_until(fight, lambda: fight.scene is not None,
+                           choose=lambda f, w: f.pick(1))
+            said = fight._said
+            self.assertIn(battle.SCORES[rating][0], said)
+            self.assertIn(battle.SCORES[rating][1], said)
+            self.assertNotIn('NOBODY SAYS NO TO HACKERMAN.', said)
+            fight.close()
+
+    def test_long_lines_go_in_pages_that_fit(self):
+        pages = battle._pages("HACKERMAN: GIVE UP! YOUR WIDGETS ARE MINE! AND YOUR DESKTOP TOO, AND THE REST.")
+        self.assertGreater(len(pages), 1)
+        for page in pages:
+            self.assertLessEqual(len(page), 2)
+            self.assertTrue(all(len(line) <= 34 for line in page))
+
+    def test_every_line_can_be_drawn(self):
+        import inspect
+        said = [text for _, text in battle.HITS.values()] + list(battle.TAUNTS.values()) + list(battle.MOVES)
+        said += [what for *_, what in battle.ATTACKS] + [line for pair in battle.SCORES.values() for line in pair] + [kind for pair in battle.KINDS.values() for kind in pair]
+        said += re.findall(r'\("line", f?"([^"]*)"\)', inspect.getsource(battle.Battle))
+        self.assertGreater(len(said), 30)
+        for text in said:
+            self.assertTrue(set(text.replace('{move}', '').replace('{name}', '')) <= set(battle.GLYPHS) | {' '}, text)
+
+
+def _gif(dark_then_light=False, frames=40, size=(120, 120)) -> bytes:
+    """A made-up GIF: grey frames; with dark_then_light, dark ones and then light ones."""
+    pictures = []
+    for i in range(frames):
+        shade = (30 if i < frames * 0.7 else 230) if dark_then_light else 90 + i
+        pictures.append(Image.new('RGB', size, (shade, shade, shade)))
+    out = io.BytesIO()
+    pictures[0].save(out, 'GIF', save_all=True, append_images=pictures[1:], duration=100, loop=0)
+    return out.getvalue()
+
+
+def _clips():
+    gifs = battle._Gifs(fetch=False)
+    gifs.clips = {'kung_fu': battle._clip(_gif(frames=60), 'kung_fu'),
+                  'spin': battle._clip(_gif(True), 'spin'),
+                  'boom': battle._clip(_gif(True, 10, (200, 200)), 'boom')}
+    return gifs
+
+
+class GifTests(unittest.TestCase):
+    """With the GIFs from Tenor (made up here: the tests never go online)."""
+    play, run_until = BattleTests.play, BattleTests.run_until
+
+    def test_clips_are_ready_to_draw(self):
+        gifs = _clips()
+        kung_fu, spin, boom = (gifs.get(name) for name in ('kung_fu', 'spin', 'boom'))
+        self.assertEqual(kung_fu.frames[0].size, (96, 96))
+        self.assertAlmostEqual(kung_fu.long, 3.6, delta=0.15)          # only its punching
+        self.assertAlmostEqual(spin.burst, 2.8, delta=0.01)            # where it goes light
+        self.assertTrue(spin.big)
+        self.assertEqual(boom.frames[0].size, (battle.W, 112))
+        self.assertIs(spin.at(99), spin.frames[-1])
+        with self.assertRaises(ValueError):
+            battle._clip(_gif(frames=10), 'spin')                      # no explosion in it
+        with self.assertRaises(Exception):
+            battle._clip(b'not a gif', 'boom')
+
+    def test_the_battle_plays_them(self):
+        fight, finished, _windows = self.play(_clips())
+        used = []
+
+        def choose(fight, wait):
+            fight.pick(3 if wait[0] == 'menu' and 'KUNG FU CAT' not in fight.used else fight.cursor if wait[0] == 'menu' else 0)
+            used.extend(item for item in fight.fx if item[0] == 'KUNG FU CAT')
+        self.run_until(fight, lambda: fight.done, choose=choose)
+        self.assertTrue(fight.won)
+        self.assertEqual(finished, [True])
+        self.assertIsNotNone(fight.spin)
+        self.assertIsNotNone(fight.boom_clip)
+        self.assertGreater(fight.sounds.played.count('hit'), 15)        # ten punches, and the rest
+
+    def test_they_are_fetched_and_without_them_it_draws_its_own(self):
+        data = {url: _gif(name != 'kung_fu', 60) for name, url in battle.GIFS.items()}
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        def online(request, timeout):
+            return Answer(data[request.full_url])
+
+        with patch('threading.Thread', lambda target, **k: SimpleNamespace(start=target)):
+            with patch('urllib.request.urlopen', online):
+                gifs = battle._Gifs()
+            with patch('urllib.request.urlopen', side_effect=OSError('offline')):
+                offline = battle._Gifs()
+        self.assertEqual(set(gifs.clips), {'kung_fu', 'spin', 'boom'})
+        self.assertEqual(offline.clips, {})
+        fight, _finished, _windows = self.play(offline)
+        self.run_until(fight, lambda: fight.done, choose=lambda f, w: f.pick(f.cursor if w[0] == 'menu' else 0))
+        self.assertTrue(fight.won)
+        self.assertIsNone(fight.spin)
+
+
+if __name__ == '__main__':
+    unittest.main()

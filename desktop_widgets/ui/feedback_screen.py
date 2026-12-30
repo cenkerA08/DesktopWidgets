@@ -10,9 +10,10 @@ RATINGS = ((1, 'Not great'), (2, 'Meh'), (3, 'Okay'), (4, 'Good'), (5, 'Love it'
 
 
 class FeedbackScreen:
-    def __init__(self, mgr, version):
-        self.mgr, self.version = mgr, version
-        self.rating = None
+    def __init__(self, mgr, version, on_close=None):
+        """on_close(rating): once it is gone; rating is what was sent, or None."""
+        self.mgr, self.version, self.on_close = mgr, version, on_close
+        self.rating = self.sent = None
         self.t = t = config.get_theme(mgr.data)
         k, width, height, x, y = centred(mgr.root, 500, 440, margin=20)
         self.win = tk.Toplevel(mgr.root, scale=k)
@@ -74,6 +75,7 @@ class FeedbackScreen:
             return
         telemetry.send_feedback(self.mgr.data, self.version, self.rating,
                                 self.text.get('1.0', 'end-1c'))
+        self.sent = self.rating
         self._finish()
 
     def later(self):
@@ -86,3 +88,6 @@ class FeedbackScreen:
         telemetry.mark_asked(self.mgr.data, never=never)
         config.save(self.mgr.data)
         motion.vanish(self.win)
+        if self.on_close:
+            on_close, self.on_close = self.on_close, None
+            on_close(self.sent)
