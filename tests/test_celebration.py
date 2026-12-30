@@ -1,5 +1,6 @@
 import gc
 import tempfile
+from pathlib import Path
 import math
 import tkinter as tk
 import unittest
@@ -179,8 +180,17 @@ class NewYearTests(unittest.TestCase):
                 said.append(words)
                 answer.value = "180000"
                 return 0
-        with tempfile.TemporaryDirectory() as folder, patch.object(celebration.config, 'DATA_DIR', folder):
+        with tempfile.TemporaryDirectory() as folder, patch.object(celebration.config, 'DATA_DIR', folder), \
+                patch.object(celebration, '_asset', lambda name: Path(folder) / 'app' / name):
             self.assertIsNone(celebration._Song.find())             # nothing there: a silent show
+            os.mkdir(os.path.join(folder, 'app'))
+            bundled = os.path.join(folder, 'app', 'song.mp3')
+            with open(bundled, 'wb') as file:
+                file.write(b'x')
+            with patch('ctypes.WinDLL', return_value=Winmm()):
+                celebration._Song.find().stop()
+            self.assertIn(bundled, said[0])                         # the song that comes with the app
+            said.clear()
             path = os.path.join(folder, 'new year song.mp3')
             with open(path, 'wb') as file:
                 file.write(b'x')

@@ -2,8 +2,9 @@
 neon lights that flash on the beat, fireworks write the year in sparks, and a cat
 comes up from below with its thumb up.
 
-There is no song in the app. Who has one can put it in the app's data folder, as
-"new year song.mp3" (or .wav): then the show plays it.
+It plays "OIIA OIIA (Spinning Cat)" by W&W, used with their permission
+(assets/new_year/song.mp3). A song of your own in the app's data folder, as
+"new year song.mp3" (or .wav), plays instead.
 
 Drawn in windows with real transparency (layered.py), so there is no dark
 backdrop: the light falls straight on the wallpaper. A rocket for every digit
@@ -761,8 +762,9 @@ class _Song:
 
     @classmethod
     def find(cls) -> "_Song | None":
-        for kind in (".mp3", ".wav"):
-            path = Path(config.DATA_DIR) / (SONG + kind)
+        """Your own song first, else the one that comes with the app."""
+        places = [Path(config.DATA_DIR) / (SONG + kind) for kind in (".mp3", ".wav")]
+        for path in places + [_asset("song.mp3")]:
             if path.is_file():
                 try:
                     return cls(path)

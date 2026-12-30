@@ -28,6 +28,13 @@ with the same random install ID, the app version and the Windows version.
 The Today widget can show the weather. Only when you type a city, that city is
 sent to [Open-Meteo](https://open-meteo.com) (weather data under CC BY 4.0).
 
+## Credits
+
+The New Year greeting plays **"OIIA OIIA (Spinning Cat)" by W&W**
+([listen on YouTube](https://www.youtube.com/watch?v=IxX_QHay02M)), used with
+W&W's permission. The song belongs to W&W and is not covered by this project's
+license: please don't reuse it elsewhere without their permission.
+
 ## Requirements
 
 - Windows 10 or newer is recommended.
