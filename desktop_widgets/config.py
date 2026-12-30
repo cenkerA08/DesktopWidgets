@@ -221,20 +221,80 @@ def _migrate(d: dict) -> dict:
     return d
 
 
+# ── Keeping your widgets safe ──────────────────────────────
+BACKUPS_KEPT = 7                # days
+
+
+def _whole(d) -> bool:
+    """Is this a whole config (one with the folders in it), not a scrap of one?"""
+    return isinstance(d, dict) and isinstance(d.get("groups"), list)
+
+
+def _backups_dir() -> str:
+    return os.path.join(os.path.dirname(DATA_FILE), "backups")
+
+
+def _keep_backup() -> None:
+    """Before the first save of a day, a copy of the file as it was: one a
+    day, the last BACKUPS_KEPT days. A bad save later that day can't touch it."""
+    import shutil, time
+    if not os.path.exists(DATA_FILE):
+        return
+    folder = _backups_dir()
+    target = os.path.join(folder, f"data-{time.strftime('%Y-%m-%d')}.json")
+    if os.path.exists(target):
+        return
+    try:
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            if not _whole(json.load(f)):
+                return
+        os.makedirs(folder, exist_ok=True)
+        shutil.copy2(DATA_FILE, target)
+        days = sorted(name for name in os.listdir(folder) if name.startswith("data-") and name.endswith(".json"))
+        for name in days[:-BACKUPS_KEPT]:
+            os.remove(os.path.join(folder, name))
+    except (OSError, ValueError) as e:
+        print(f"[config] backup: {e}")
+
+
+def _from_backup() -> dict | None:
+    """The newest backup that can be read, for when data.json can't be."""
+    folder = _backups_dir()
+    try:
+        days = sorted((n for n in os.listdir(folder) if n.startswith("data-") and n.endswith(".json")), reverse=True)
+    except OSError:
+        return None
+    for name in days:
+        try:
+            with open(os.path.join(folder, name), "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if _whole(d):
+                print(f"[config] using the backup {name}")
+                return _migrate(d)
+        except Exception as e:
+            print(f"[config] backup {name}: {e}")
+    return None
+
+
+def _fill_url_apps(d: dict) -> None:
+    for g in d["groups"]:
+        for app in g["apps"]:
+            if "launch" in app and app.get("path"):
+                URL_APPS[app["path"]] = {
+                    "launch":    app["launch"],
+                    "icon_path": app.get("icon_path"),
+                }
+
+
 def load() -> dict:
     if os.path.exists(DATA_FILE):
         try:
             with open(DATA_FILE, "r", encoding="utf-8") as f:
                 d = json.load(f)
+            if not _whole(d):
+                raise ValueError("not a whole config")
             d = _migrate(d)
-            # Populate URL_APPS registry
-            for g in d["groups"]:
-                for app in g["apps"]:
-                    if "launch" in app and app.get("path"):
-                        URL_APPS[app["path"]] = {
-                            "launch":    app["launch"],
-                            "icon_path": app.get("icon_path"),
-                        }
+            _fill_url_apps(d)
             return d
         except Exception as e:
             print(f"[config] load error: {e}")
@@ -245,11 +305,19 @@ def load() -> dict:
                 shutil.copy2(DATA_FILE, f"{DATA_FILE}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}")
             except OSError:
                 pass
+            d = _from_backup()
+            if d is not None:
+                _fill_url_apps(d)
+                return d
     return _default()
 
 
 def save(data: dict) -> None:
+    if not _whole(data):            # a scrap of a config would wipe out everybody's widgets
+        print("[config] not saved: that is not a whole config")
+        return
     try:
+        _keep_backup()
         atomic_write_json(DATA_FILE, data, indent=2)
     except Exception as e:
         print(f"[config] save error: {e}")

@@ -37,8 +37,20 @@ def _pretend_widgets(root) -> list:
     return out
 
 
+def _keep_away_from_your_data() -> None:
+    """The preview has a pretend config. Answering the cat saves it, and
+    feedback is sent: both go to a throwaway file here instead, so your own
+    widgets (data.json) are never touched and no feedback goes out."""
+    import tempfile
+    from desktop_widgets import config
+    from desktop_widgets.services import telemetry
+    config.DATA_FILE = str(Path(tempfile.mkdtemp(prefix="dw-preview-")) / "data.json")
+    telemetry.send_feedback = lambda *a, **k: print("[preview] feedback not sent:", a[2:])
+
+
 def main():
     enable_dpi_awareness()
+    _keep_away_from_your_data()
     root = tk.Tk()
     root.withdraw()
     joke = "--show" not in sys.argv
