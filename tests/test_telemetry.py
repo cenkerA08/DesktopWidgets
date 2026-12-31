@@ -126,7 +126,37 @@ class ShowEventTests(unittest.TestCase):
         sent = []
         with patch.object(telemetry, 'TELEMETRY_URL', 'https://example.invalid'), \
              patch.dict('os.environ', {'DESKTOPWIDGETS_TELEMETRY_URL': 'https://example.invalid'}), \
-             patch.object(telemetry, '_post', side_effect=lambda path, payload: sent.append(payload) or True), \
+             patch.object(telemetry, '_exchange', side_effect=lambda path, payload: sent.append(payload) or (204, None)), \
              patch('threading.Thread', side_effect=lambda target, **k: type('T', (), {'start': staticmethod(target)})()):
             telemetry.ping(data, '1.1.24')
         self.assertEqual(sent[0]['events'], {'new_year': 2027, 'thanks': 'esc'})
+
+
+class ReplayTests(unittest.TestCase):
+    """The server's reset switch comes back with the ping."""
+
+    def ping(self, data, answer, status=200):
+        with patch.dict('os.environ', {'DESKTOPWIDGETS_TELEMETRY_URL': 'https://example.invalid'}), \
+             patch.object(telemetry, 'TELEMETRY_URL', 'https://example.invalid'), \
+             patch('urllib.request.urlopen') as post, \
+             patch('threading.Thread', side_effect=lambda target, **k: type('T', (), {'start': staticmethod(target)})()):
+            response = post.return_value.__enter__.return_value
+            response.status = status
+            response.read.return_value = answer
+            telemetry.ping(data, '1.1.26')
+
+    def test_the_number_is_kept(self):
+        data = {}
+        self.ping(data, b'{"replay": 3}')
+        self.assertEqual(telemetry.state(data)['replay'], 3)
+        self.ping(data, b'{"replay": 4}')
+        self.assertEqual(telemetry.state(data)['replay'], 4)
+
+    def test_an_old_server_or_nonsense_changes_nothing(self):
+        for answer in (b'', b'not json', b'[1]', b'{"replay": "5"}', b'{"replay": -1}', b'{"replay": true}', b'{}'):
+            data = {}
+            self.ping(data, answer, 204 if not answer else 200)
+            self.assertNotIn('replay', telemetry.state(data), answer)
+        data = {}
+        self.ping(data, b'{"replay": 2}', 500)
+        self.assertNotIn('replay', telemetry.state(data))

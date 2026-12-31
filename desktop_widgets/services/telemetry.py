@@ -131,8 +131,12 @@ def ping(data: dict, version: str) -> None:
                "events": dict(block.get("events") or {})}
 
     def run():
-        if _post("/ping", payload):
+        status, answer = _exchange("/ping", payload)
+        if 200 <= status < 300:
             block["last_ping"] = today
+            replay = server_replay(answer)
+            if replay is not None:          # the show again for everyone: see celebration.take_replay
+                block["replay"] = replay
     threading.Thread(target=run, daemon=True, name="telemetry-ping").start()
 
 
@@ -162,19 +166,38 @@ def _post(path: str, payload: dict) -> bool:
 
 def _send(path: str, payload: dict) -> int:
     """The HTTP status of the answer; 0 without one."""
+    return _exchange(path, payload)[0]
+
+
+def _exchange(path: str, payload: dict) -> tuple:
+    """(the HTTP status, the answer's JSON or None); (0, None) without an answer."""
     url = _url()
     if not url:
-        return 0
+        return 0, None
     try:
         # Not the requests library: that takes 12 MB of memory for this one message.
         request = urllib.request.Request(url + path, json.dumps(payload).encode(), method="POST",
                                          headers={"User-Agent": "DesktopWidgets", "Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=6) as response:
-            return response.status
+            body = response.read(4096)
+            try:
+                answer = json.loads(body) if body else None
+            except (ValueError, TypeError):         # no JSON: an older server
+                answer = None
+            return response.status, answer
     except urllib.error.HTTPError as err:
-        return err.code
+        return err.code, None
     except Exception:
-        return 0
+        return 0, None
+
+
+def server_replay(answer) -> int | None:
+    """How many times the server has asked everyone to see the New Year show
+    again: a whole number from the ping's answer, or None."""
+    value = answer.get("replay") if isinstance(answer, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 1_000_000:
+        return value
+    return None
 
 
 def _parse(value: str) -> date | None:

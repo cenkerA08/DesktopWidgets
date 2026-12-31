@@ -36,3 +36,10 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at  TEXT NOT NULL              -- ISO timestamp
 );
 CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);
+
+-- Settings the dashboard changes. 'replay': how many times everyone was asked
+-- to see the New Year show again. (The Worker also makes this table itself.)
+CREATE TABLE IF NOT EXISTS settings (
+  key         TEXT PRIMARY KEY,
+  value       TEXT NOT NULL
+);

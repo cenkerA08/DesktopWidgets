@@ -263,7 +263,9 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     </div>
 
     <div class="card" style="margin-bottom:16px">
-      <div class="card-head"><h2>New Year show</h2><span class="sub" id="show-sub"></span></div>
+      <div class="card-head"><h2>New Year show</h2><span class="sub" id="show-sub"></span>
+        <div class="tools"><button class="btn" id="replay" title="Everyone on 1.1.26 or later sees the whole show again, the next time it is New Year">Show it to everyone again</button></div></div>
+      <p class="faint" id="replay-note" style="font-size:12px;margin:0 0 8px"></p>
       <div class="rows" id="show-list"></div>
       <h3 class="faint" style="font-size:12px;font-weight:600;margin:18px 0 4px">Who saw it</h3>
       <div class="table-wrap"><table id="show-who" style="min-width:560px">
@@ -550,6 +552,8 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     function n(test) { return seen.filter(test).length; }
     el('show-sub').textContent = year ? year + ' \u00b7 ' + fmt(seen.length) + ' of ' + fmt(people.length) + ' people saw it' +
       ' \u00b7 only people on 1.1.24 or later report this' : 'only people on 1.1.24 or later report this';
+    el('replay-note').textContent = data.replay ? 'Shown to everyone again ' + data.replay + ' time' + (data.replay === 1 ? '' : 's') +
+      ' (apps on 1.1.26 or later, within a few minutes while it is New Year).' : '';
     rows(el('show-list'), year ? [
       { label: 'Saw the show', value: seen.length },
       { label: 'Watched it to the end', value: n(function (s) { return s.show === 'whole'; }) },
@@ -781,6 +785,15 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
   });
   el('logout').addEventListener('click', function () { setToken(''); data = null; load(); });
   el('refresh').addEventListener('click', load);
+  el('replay').addEventListener('click', function () {
+    if (!confirm('Show the New Year show to everyone again?\\n\\nEveryone on 1.1.26 or later sees all of it again: the joke, the show, the cat and the battle. This cannot be taken back.')) return;
+    var b = el('replay'); b.disabled = true;
+    fetch('/replay', { method: 'POST', headers: { Authorization: 'Bearer ' + token() } }).then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    }).then(function () { load(); }).catch(function () { alert('That did not work. Try again in a moment.'); })
+      .then(function () { b.disabled = false; });
+  });
   load();
 })();
 </script>

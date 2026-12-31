@@ -65,6 +65,7 @@ TRAIL = 0.16                    # seconds a trail glows after
 SMOOTH = ImageFilter.Kernel((3, 3), (1, 2, 1, 2, 5, 2, 1, 2, 1))
 CLOSING = 0.35                  # closed by hand
 CHECK_MS = 60_000               # while running: is it time yet?
+SHOW_LONGEST = 30 * 60          # a show "on" longer than this has ended without telling us
 TITLE = "Happy New Year"
 MESSAGE = "I wish you all the best for the new year, and thank you for using DesktopWidgets!"
 NAME = "cenkerA08"              # on GitHub, with its logo in front
@@ -113,6 +114,30 @@ def _fullscreen_app_in_front() -> bool:
         return False
 
 
+_showing_since: float | None = None     # when the show on now began (monotonic), None when none is on
+
+
+def showing() -> bool:
+    import time
+    return _showing_since is not None and time.monotonic() - _showing_since < SHOW_LONGEST
+
+
+def take_replay(data: dict) -> bool:
+    """The reset switch on the server: when its number has gone up since this
+    PC last saw the show, forget that it did, so it plays again. Not while a
+    show is on. True when it was forgotten (and saved)."""
+    if not isinstance(data, dict) or showing():
+        return False
+    server = (data.get("telemetry") or {}).get("replay")
+    seen = data.setdefault("celebrations", {})
+    if not isinstance(server, int) or server <= (seen.get("replay") or 0):
+        return False
+    seen["replay"] = server
+    had = seen.pop("new_year", None) is not None
+    config.save(data)
+    return had
+
+
 def maybe_celebrate(mgr, now: datetime | None = None, force: bool = False) -> bool:
     """Show the greeting if it is New Year and this user has not seen it yet."""
     year = new_year_due(now)
@@ -126,12 +151,22 @@ def maybe_celebrate(mgr, now: datetime | None = None, force: bool = False) -> bo
         return False
     if new_year_due(now):
         seen["new_year"] = year
+        server = (mgr.data.get("telemetry") or {}).get("replay")
+        if isinstance(server, int):         # seen since the latest reset: no need to again
+            seen["replay"] = max(server, seen.get("replay") or 0)
         from desktop_widgets.services import telemetry
         telemetry.note_show(mgr.data, year)
     else:                               # a preview before the time doesn't count
         seen.pop("new_year", None)
     config.save(mgr.data)
-    start(mgr, year)
+    global _showing_since
+    import time
+    _showing_since = time.monotonic()
+
+    def over() -> None:
+        global _showing_since
+        _showing_since = None
+    start(mgr, year, on_done=over)
     return True
 
 
@@ -172,6 +207,7 @@ def watch(mgr, busy=lambda: False) -> None:
     without a restart. busy(): another screen is open, try again later."""
     def check():
         try:
+            take_replay(mgr.data)               # the server asked for the show again
             year = new_year_due()
             seen = mgr.data.get("celebrations", {}).get("new_year")
             if year and seen != year and not busy() and not _fullscreen_app_in_front():

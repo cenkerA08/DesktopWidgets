@@ -17,6 +17,9 @@ os.environ.setdefault('DESKTOPWIDGETS_SCALE', '1')            # sizes in the tes
 
 
 class NewYearTests(unittest.TestCase):
+    def setUp(self):
+        celebration._showing_since = None           # no show left on from another test
+
     def test_due_from_new_years_eve_6pm_through_january(self):
         due = celebration.new_year_due
         self.assertEqual(due(datetime(2026, 12, 31, 18, 0)), 2027)
@@ -36,6 +39,53 @@ class NewYearTests(unittest.TestCase):
                 celebration.watch(mgr)
                 celebration.watch(mgr)
             self.assertEqual(show.call_count, 1)                       # once, not every minute
+
+    def test_the_reset_switch_shows_it_again(self):
+        mgr = SimpleNamespace(data={}, root=SimpleNamespace(after=lambda ms, fn: None))
+        with patch.object(celebration, 'Greeting') as show, patch('desktop_widgets.config.save'), \
+             patch.object(celebration, 'new_year_due', return_value=2027), \
+             patch.object(celebration, '_fullscreen_app_in_front', return_value=False):
+            celebration.watch(mgr)
+            self.assertEqual(show.call_count, 1)
+            celebration._showing_since = None                          # that one is over
+            celebration.watch(mgr)
+            self.assertEqual(show.call_count, 1)                       # seen: not again...
+            mgr.data['telemetry'] = {'replay': 1}                      # ...till the server says so
+            celebration.watch(mgr)
+            self.assertEqual(show.call_count, 2)
+            self.assertEqual(mgr.data['celebrations'], {'new_year': 2027, 'replay': 1})
+            celebration._showing_since = None
+            celebration.watch(mgr)
+            self.assertEqual(show.call_count, 2)                       # once for each reset
+
+    def test_no_reset_in_the_middle_of_a_show(self):
+        mgr = SimpleNamespace(data={}, root=SimpleNamespace(after=lambda ms, fn: None))
+        with patch.object(celebration, 'Greeting') as show, patch('desktop_widgets.config.save'), \
+             patch.object(celebration, 'new_year_due', return_value=2027), \
+             patch.object(celebration, '_fullscreen_app_in_front', return_value=False):
+            celebration.watch(mgr)                                     # on now...
+            mgr.data['telemetry'] = {'replay': 1}                      # ...when the reset comes
+            celebration.watch(mgr)
+            self.assertEqual(show.call_count, 1)                       # not a second one over it
+            self.assertFalse(celebration.take_replay(mgr.data))
+            celebration._showing_since -= celebration.SHOW_LONGEST + 1          # long over, never told
+            self.assertTrue(celebration.take_replay(mgr.data))
+
+    def test_seen_after_a_reset_is_not_reset_again(self):
+        mgr = SimpleNamespace(data={'telemetry': {'replay': 2}}, root=None)
+        with patch.object(celebration, 'Greeting'), patch('desktop_widgets.config.save'):
+            self.assertTrue(celebration.maybe_celebrate(mgr, datetime(2027, 1, 1)))
+        celebration._showing_since = None
+        self.assertEqual(mgr.data['celebrations']['replay'], 2)
+        self.assertFalse(celebration.take_replay(mgr.data))
+
+    def test_ending_the_show_says_so(self):
+        mgr = SimpleNamespace(data={}, root=None)
+        with patch.object(celebration, 'start') as start, patch('desktop_widgets.config.save'):
+            celebration.maybe_celebrate(mgr, datetime(2027, 1, 1))
+            self.assertTrue(celebration.showing())
+            start.call_args.kwargs['on_done']()
+        self.assertFalse(celebration.showing())
 
     def test_shown_once_per_year(self):
         mgr = SimpleNamespace(data={}, root=None)

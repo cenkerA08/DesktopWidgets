@@ -3,7 +3,8 @@ import { MAP_PATHS, MAP_VIEWBOX } from "./worldmap.js";
 
 // DesktopWidgets usage + feedback API (Cloudflare Worker, D1 database "DB").
 //
-//   POST /ping      {install_id, version, os}              -> 204
+//   POST /ping      {install_id, version, os}              -> {replay}
+//   POST /replay    Authorization: Bearer <ADMIN_TOKEN>    -> {replay}: everyone sees the New Year show again
 //   POST /feedback  {install_id, version, rating, text}    -> 204
 //   POST /message   {install_id, version, os, kind, text}   -> 204
 //   GET  /stats     Authorization: Bearer <ADMIN_TOKEN>    -> JSON summary
@@ -26,6 +27,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/feedback") return await feedback(request, env);
       if (request.method === "POST" && url.pathname === "/message") return await message(request, env);
       if (request.method === "GET" && url.pathname === "/stats") return await stats(request, env);
+      if (request.method === "POST" && url.pathname === "/replay") return await replayAgain(request, env);
       if (request.method === "GET" && url.pathname === "/map.json") {
         // Country outlines for the dashboard map (public shape data, no user data).
         return Response.json({ viewBox: MAP_VIEWBOX, paths: MAP_PATHS },
@@ -99,7 +101,36 @@ async function ping(request, env) {
        widgets = COALESCE(excluded.widgets, installs.widgets)`
   ).bind(body.install_id, country, clean(body.version, 20), clean(body.os, 40), today, now,
          widgetSummary(body.widgets, body.events)).run();
-  return new Response(null, { status: 204 });
+  // The reset switch: when this number goes up, every app (1.1.26 and later) plays the show again.
+  return Response.json({ replay: await replayCount(env) });
+}
+
+// The settings table is made here on first use, so it needs no migration.
+async function settings(env) {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)").run();
+}
+
+async function replayCount(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'replay'").first();
+    return Math.max(0, Math.floor(Number(row?.value) || 0));
+  } catch (err) {
+    return 0;                            // no settings table yet: never reset
+  }
+}
+
+function admin(request, env) {
+  const auth = request.headers.get("Authorization") || "";
+  return !!env.ADMIN_TOKEN && auth === `Bearer ${env.ADMIN_TOKEN}`;
+}
+
+async function replayAgain(request, env) {
+  if (!admin(request, env)) return new Response("Unauthorized", { status: 401 });
+  await settings(env);
+  await env.DB.prepare(
+    `INSERT INTO settings (key, value) VALUES ('replay', '1')
+     ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run();
+  return Response.json({ replay: await replayCount(env) });
 }
 
 // "Online now": a heartbeat in the last 15 minutes (the app sends one every 10).
@@ -163,10 +194,7 @@ async function message(request, env) {
 }
 
 async function stats(request, env) {
-  const auth = request.headers.get("Authorization") || "";
-  if (!env.ADMIN_TOKEN || auth !== `Bearer ${env.ADMIN_TOKEN}`) {
-    return new Response("Unauthorized", { status: 401 });
-  }
+  if (!admin(request, env)) return new Response("Unauthorized", { status: 401 });
   const since = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r.results);
   const onlineSince = new Date(Date.now() - ONLINE_MINUTES * 6e4).toISOString();
@@ -211,5 +239,5 @@ async function stats(request, env) {
   return Response.json({ now: new Date().toISOString(),
                          totals: { ...totals[0], online_now: onlineNow, reviewers: reviewers[0]?.n || 0 },
                          online_countries: online, countries, versions, ratings, recent_feedback: recent, messages,
-                         daily, people, widgets: widgetStats(widgetRows) });
+                         daily, people, widgets: widgetStats(widgetRows), replay: await replayCount(env) });
 }
