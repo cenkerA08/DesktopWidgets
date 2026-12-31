@@ -46,6 +46,7 @@ def _keep_away_from_your_data() -> None:
     from desktop_widgets.services import telemetry
     config.DATA_FILE = str(Path(tempfile.mkdtemp(prefix="dw-preview-")) / "data.json")
     telemetry.send_feedback = lambda *a, **k: print("[preview] feedback not sent:", a[2:])
+    telemetry.ping = lambda *a, **k: None
 
 
 def main():

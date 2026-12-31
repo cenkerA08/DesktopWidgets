@@ -35,10 +35,12 @@ The New Year greeting plays **"OIIA OIIA (Spinning Cat)" by W&W**
 W&W's permission. The song belongs to W&W and is not covered by this project's
 license: please don't reuse it elsewhere without their permission.
 
-It also shows three GIFs from Tenor:
+It also shows five GIFs from Tenor:
 [kung fu cat](https://tenor.com/view/cat-ai-kung-fu-kung-fu-cat-boxing-gif-13488475315798308216),
-[Maxwell spin](https://tenor.com/view/maxwell-cat-spin-explosion-3d-gif-4111534501392954172) and
-[cat explode](https://tenor.com/view/cat-explode-cat-explode-mike-interpol-gif-13503338605162614186).
+[Maxwell spin](https://tenor.com/view/maxwell-cat-spin-explosion-3d-gif-4111534501392954172),
+[cat explode](https://tenor.com/view/cat-explode-cat-explode-mike-interpol-gif-13503338605162614186),
+[cat chair spin](https://tenor.com/view/cat-chair-spin-cat-spin-cat-chair-spin-gif-499000754107367177) and
+[dog throwing haymakers](https://tenor.com/view/dog-dawg-dog-throwing-haymakers-haymaker-dog-throwing-haymaker-gif-2532944672966321410).
 They are not part of this project: the app fetches them from Tenor while it
 shows them and keeps no copy. They belong to their makers.
 

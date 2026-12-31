@@ -60,12 +60,28 @@ async function readBody(request) {
 const WIDGET_COUNTS = ["folders", "apps", "stacks", "file_widgets", "layouts"];
 const WIDGET_FLAGS = ["notes", "stats", "media", "steam", "today"];
 
-function widgetSummary(raw) {
+// How the New Year show went: only these words (and a year and a 1-5 rating).
+const SHOW_EVENTS = { show: ["whole", "stopped"], thanks: ["yes", "no", "esc"], battle: ["won", "left"] };
+
+function showEvents(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const year = Math.floor(Number(raw.new_year) || 0);
+  if (year < 2026 || year > 2100) return null;
+  const out = { new_year: year };
+  for (const [k, words] of Object.entries(SHOW_EVENTS)) if (words.includes(raw[k])) out[k] = raw[k];
+  const rating = Math.floor(Number(raw.rating) || 0);
+  if (rating >= 1 && rating <= 5) out.rating = rating;
+  return out;
+}
+
+function widgetSummary(raw, events) {
   if (!raw || typeof raw !== "object") return null;
   const out = {};
   for (const k of WIDGET_COUNTS) out[k] = Math.max(0, Math.min(10000, Math.floor(Number(raw[k]) || 0)));
   for (const k of WIDGET_FLAGS) out[k] = raw[k] === true;
   out.theme = clean(raw.theme, 30) || "Custom";
+  const show = showEvents(events);
+  if (show) out.show = show;
   return JSON.stringify(out);
 }
 
@@ -82,7 +98,7 @@ async function ping(request, env) {
        last_seen = excluded.last_seen, last_online = excluded.last_online,
        widgets = COALESCE(excluded.widgets, installs.widgets)`
   ).bind(body.install_id, country, clean(body.version, 20), clean(body.os, 40), today, now,
-         widgetSummary(body.widgets)).run();
+         widgetSummary(body.widgets, body.events)).run();
   return new Response(null, { status: 204 });
 }
 

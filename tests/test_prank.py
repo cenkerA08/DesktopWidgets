@@ -131,6 +131,18 @@ class HackerJokeTests(unittest.TestCase):
         self.assertEqual(len(joke._popups), 12)
         joke.close()
 
+    def test_all_sorts_of_pop_ups_after_the_first_viruses(self):
+        joke, *_ = self.play(widgets=0)
+        kinds = joke._kinds()
+        self.assertEqual(kinds[:3], ['virus'] * 3)
+        self.assertEqual(set(kinds), set(prank.POPUPS))
+        for kind, spec in prank.POPUPS.items():             # every one can be drawn, also with a huge number
+            for line in spec['lines']:
+                for number in (1, 10 ** 15):
+                    picture, bar = prank._popup(1.0, number, line, kind)
+                    self.assertLess(bar[0], bar[2])
+        joke.close()
+
 
 class ThanksTests(unittest.TestCase):
     def play(self, data=None):
@@ -241,6 +253,16 @@ class ThanksTests(unittest.TestCase):
         battle.assert_not_called()
         self.assertEqual(finished, [True])
         self.assertTrue(thanks.mgr.data['telemetry']['feedback_last_asked'])
+
+    def test_the_answer_goes_to_the_dashboard_after_a_real_show(self):
+        with patch('desktop_widgets.config.save'), patch('desktop_widgets.ui.motion.enabled', return_value=True), \
+                patch('desktop_widgets.ui.battle.Battle'):
+            thanks, _finished, _windows = self.play()
+            thanks.mgr.data['celebrations'] = {'new_year': 2027}
+            thanks.greeting.year = 2027
+            self.until(thanks, lambda: thanks.buttons)
+            thanks.choose('no')
+        self.assertEqual(thanks.mgr.data['telemetry']['events'], {'new_year': 2027, 'thanks': 'no'})
 
 
 if __name__ == '__main__':

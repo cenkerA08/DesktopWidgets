@@ -1,8 +1,10 @@
 """Anonymous usage pings and occasional feedback prompts.
 
 What leaves the machine:
-  /ping      install_id (random UUID), app version, Windows version and widget
-             counts (no names) — at startup and every 10 minutes while running
+  /ping      install_id (random UUID), app version, Windows version, widget
+             counts (no names) and how the New Year show went (seen, watched
+             to the end, the answer to the feedback question, the battle) —
+             at startup and every 10 minutes while running
   /feedback  install_id, app version, rating 1–5, optional text — only when sent
   /message   install_id, app version, Windows version, kind and text — feedback
              written in Settings, only when sent
@@ -77,6 +79,26 @@ def mark_asked(data: dict, never: bool = False) -> None:
 HEARTBEAT_MINUTES = 10      # "online now" on the dashboard = seen in the last 15 minutes
 
 
+SHOW_EVENTS = {"show": ("whole", "stopped"), "thanks": ("yes", "no", "esc"),
+               "battle": ("won", "left")}
+
+
+def note_show(data, year, **events) -> None:
+    """How the New Year show went, for the dashboard: only for a real one (the
+    year it was due and marked seen), never a preview. Goes with the next ping."""
+    if not isinstance(data, dict) or not year or (data.get("celebrations") or {}).get("new_year") != year:
+        return
+    shown = state(data).setdefault("events", {})
+    if shown.get("new_year") != year:
+        shown.clear()
+    shown["new_year"] = year
+    for key, value in events.items():
+        if key == "rating" and isinstance(value, int) and 1 <= value <= 5:
+            shown[key] = value
+        elif value in SHOW_EVENTS.get(key, ()):
+            shown[key] = value
+
+
 def widget_summary(data: dict) -> dict:
     """Which widgets someone uses, as counts and yes/no only.
 
@@ -105,7 +127,8 @@ def ping(data: dict, version: str) -> None:
     if not block["enabled"] or not _url():
         return
     payload = {"install_id": block["install_id"], "version": version,
-               "os": f"Windows {platform.release()}", "widgets": widget_summary(data)}
+               "os": f"Windows {platform.release()}", "widgets": widget_summary(data),
+               "events": dict(block.get("events") or {})}
 
     def run():
         if _post("/ping", payload):

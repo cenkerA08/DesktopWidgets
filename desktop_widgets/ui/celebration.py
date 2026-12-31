@@ -126,6 +126,8 @@ def maybe_celebrate(mgr, now: datetime | None = None, force: bool = False) -> bo
         return False
     if new_year_due(now):
         seen["new_year"] = year
+        from desktop_widgets.services import telemetry
+        telemetry.note_show(mgr.data, year)
     else:                               # a preview before the time doesn't count
         seen.pop("new_year", None)
     config.save(mgr.data)
@@ -140,8 +142,11 @@ def start(mgr, year: int, on_done=None, joke: bool = True) -> "Greeting":
     from desktop_widgets.ui import motion
     joke = joke and motion.enabled()
     greeting = Greeting(mgr, year, hold=joke)
+    greeting.year = year
 
     def ended(whole: bool) -> None:
+        from desktop_widgets.services import telemetry
+        telemetry.note_show(getattr(mgr, "data", None), year, show="whole" if whole else "stopped")
         if whole and motion.enabled():
             try:
                 from desktop_widgets.ui.prank import Thanks

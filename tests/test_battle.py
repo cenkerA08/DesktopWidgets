@@ -1,13 +1,14 @@
 import gc
 import io
 import os
+import random
 import re
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from desktop_widgets.ui import battle
 
@@ -75,7 +76,7 @@ class BattleTests(unittest.TestCase):
         self.assertEqual(finished, [True])
         self.assertTrue(all(window.gone for window in windows))
         self.assertEqual(menus[:4], [battle.MOVES] * 4)
-        self.assertEqual(menus[4], ('OIIA OIIA', '-', '-', '-'))   # only when nearly lost
+        self.assertEqual(menus[4], ('OIIA OIIA', '-', '-', '-', '-', '-'))     # only when nearly lost
         self.assertEqual(seen[-1], 1)                                  # 1 HP left
         self.assertEqual(fight.hp['him'], 0)
         played = fight.sounds.played
@@ -117,6 +118,24 @@ class BattleTests(unittest.TestCase):
         fight._point((4 + 100) * k, (4 + 116) * k, True)    # a click on the second
         self.assertEqual(fight.picked, 1)
 
+    def test_each_of_his_attacks_looks_different(self):
+        fight, _finished, _windows = self.play()
+        looks = {}
+        for _name, _hp, thing, _what in battle.ATTACKS:
+            hit, long = battle.STRIKES[thing]
+            pictures = []
+            for when in (battle.CAST + hit * 0.6, battle.CAST + hit + 0.4):
+                scene = Image.new('RGBA', (battle.W, battle.H))
+                keep = fight._draw_attack(scene, ImageDraw.Draw(scene), thing, when, random.Random(1))
+                self.assertTrue(keep)
+                self.assertIsNotNone(scene.getbbox())           # something is drawn
+                pictures.append(scene.tobytes())
+            scene = Image.new('RGBA', (battle.W, battle.H))
+            self.assertFalse(fight._draw_attack(scene, ImageDraw.Draw(scene), thing, battle.CAST + long + 0.01,
+                                                random.Random(1)))                      # and it ends
+            looks[thing] = pictures[0]
+        self.assertEqual(len(set(looks.values())), len(battle.ATTACKS))
+
     def test_every_move_only_once(self):
         fight, _finished, _windows = self.play()
         picked = []
@@ -125,7 +144,7 @@ class BattleTests(unittest.TestCase):
             if wait[0] == 'menu' and wait[1][1] != '-':
                 fight.pick(0)                       # the first one, again and again: only once
                 if fight.picked is None:
-                    self.assertEqual(fight.cursor, min(n for n in range(4) if wait[1][n] not in fight.used))
+                    self.assertEqual(fight.cursor, min(n for n in range(len(wait[1])) if wait[1][n] not in fight.used))
                     fight.arrow('left'); fight.arrow('up')
                     self.assertNotIn(wait[1][fight.cursor], fight.used)      # the arrow keeps off used ones
                     fight.pick(fight.cursor)
@@ -133,7 +152,42 @@ class BattleTests(unittest.TestCase):
             else:
                 fight.pick(0)
         self.run_until(fight, lambda: fight.cat_at is not None, choose=choose)
-        self.assertEqual(sorted(picked[:4]), sorted(battle.MOVES))
+        self.assertEqual(len(set(picked[:battle.TURNS])), battle.TURNS)          # four different ones
+        self.assertLessEqual(set(picked), set(battle.MOVES))
+
+    def test_the_arrows_go_round_the_six_moves(self):
+        fight, _finished, _windows = self.play()
+        self.run_until(fight, lambda: fight.menu is not None, choose=lambda f, w: f.pick(0) if w[0] == 'choice' else None)
+        for way, cursor in (('down', 2), ('down', 4), ('right', 5), ('up', 3), ('left', 2), ('up', 0)):
+            fight.arrow(way)
+            self.assertEqual(fight.cursor, cursor)
+        k = fight.k
+        fight._point((4 + 100) * k, (4 + 148) * k, True)    # a click on the last one
+        self.assertEqual(fight.menu[fight.picked], 'HAYMAKER')
+
+    def test_your_pc_shows_each_photo_once(self):
+        fight, _finished, _windows = self.play()
+        felt, scenes = [], []
+
+        def choose(fight, wait):
+            fight.pick(fight.cursor if wait[0] == 'menu' else 0)
+
+        def over():
+            felt.append(fight.mood_now(fight.t))
+            scenes.append(fight.scene)
+            return fight.done
+        self.run_until(fight, over, choose=choose)
+        order = [m for i, m in enumerate(felt) if i == 0 or felt[i - 1] != m]
+        photos = [m for m in order if m in battle.MOODS]
+        self.assertEqual(set(photos), set(battle.MOODS))               # every photo, at some point...
+        for photo in battle.MOODS:                                     # ...once (the smile for the win too)
+            self.assertEqual(photos.count(photo), 2 if photo == 'happy' else 1, photo)
+        self.assertEqual(photos, ['ready', 'happy', 'confused', 'scared', 'stressed', 'sad', 'crying',
+                                  'locked_in', 'happy'])
+        self.assertIn('fine', order)                                   # its own face between them
+        self.assertIn('worried', order)
+        steps = [sc for i, sc in enumerate(scenes) if i == 0 or scenes[i - 1] != sc]
+        self.assertEqual(steps[-2:], ['results', 'off'])               # a proper end: the results, then off
 
     def test_text_goes_on_with_a_press(self):
         fight, _finished, _windows = self.play()
@@ -208,7 +262,9 @@ def _clips():
     gifs = battle._Gifs(fetch=False)
     gifs.clips = {'kung_fu': battle._clip(_gif(frames=60), 'kung_fu'),
                   'spin': battle._clip(_gif(True), 'spin'),
-                  'boom': battle._clip(_gif(True, 10, (200, 200)), 'boom')}
+                  'boom': battle._clip(_gif(True, 10, (200, 200)), 'boom'),
+                  'chair': battle._clip(_gif(frames=40), 'chair'),
+                  'dog': battle._clip(_gif(frames=40), 'dog')}
     return gifs
 
 
@@ -235,14 +291,22 @@ class GifTests(unittest.TestCase):
         used = []
 
         def choose(fight, wait):
-            fight.pick(3 if wait[0] == 'menu' and 'KUNG FU CAT' not in fight.used else fight.cursor if wait[0] == 'menu' else 0)
-            used.extend(item for item in fight.fx if item[0] == 'KUNG FU CAT')
-        self.run_until(fight, lambda: fight.done, choose=choose)
+            if wait[0] == 'menu':
+                want = [n for n, move in enumerate(wait[1]) if move in battle.CLIP_MOVES and move not in fight.used]
+                fight.pick(want[0] if want else fight.cursor)
+            else:
+                fight.pick(0)
+
+        def over():
+            used.extend(item[0] for item in fight.fx if item[0] in battle.CLIP_MOVES and item[2] is not None)
+            return fight.done
+        self.run_until(fight, over, choose=choose)
         self.assertTrue(fight.won)
         self.assertEqual(finished, [True])
         self.assertIsNotNone(fight.spin)
         self.assertIsNotNone(fight.boom_clip)
-        self.assertGreater(fight.sounds.played.count('hit'), 15)        # ten punches, and the rest
+        self.assertGreater(fight.sounds.played.count('hit'), 25)        # all the punches, and the rest
+        self.assertEqual(set(used), set(battle.CLIP_MOVES))             # all three GIF moves, as GIFs
 
     def test_they_are_fetched_and_without_them_it_draws_its_own(self):
         data = {url: _gif(name != 'kung_fu', 60) for name, url in battle.GIFS.items()}
@@ -261,7 +325,7 @@ class GifTests(unittest.TestCase):
                 gifs = battle._Gifs()
             with patch('urllib.request.urlopen', side_effect=OSError('offline')):
                 offline = battle._Gifs()
-        self.assertEqual(set(gifs.clips), {'kung_fu', 'spin', 'boom'})
+        self.assertEqual(set(gifs.clips), set(battle.GIFS))
         self.assertEqual(offline.clips, {})
         fight, _finished, _windows = self.play(offline)
         self.run_until(fight, lambda: fight.done, choose=lambda f, w: f.pick(f.cursor if w[0] == 'menu' else 0))

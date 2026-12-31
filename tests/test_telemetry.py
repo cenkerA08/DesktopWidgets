@@ -92,3 +92,41 @@ class FeedbackScheduleTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ShowEventTests(unittest.TestCase):
+    """The dashboard learns who saw the New Year show and how they answered."""
+
+    def test_a_real_show_is_noted_with_the_answers(self):
+        data = {'celebrations': {'new_year': 2027}}
+        telemetry.note_show(data, 2027)
+        telemetry.note_show(data, 2027, show='whole')
+        telemetry.note_show(data, 2027, thanks='no')
+        telemetry.note_show(data, 2027, battle='won', rating=2)
+        self.assertEqual(telemetry.state(data)['events'],
+                         {'new_year': 2027, 'show': 'whole', 'thanks': 'no', 'battle': 'won', 'rating': 2})
+
+    def test_a_preview_is_not(self):
+        for data, year in (({}, 2027), ({'celebrations': {'new_year': 2026}}, 2027), ({'celebrations': {}}, None)):
+            telemetry.note_show(data, year, thanks='no')
+            self.assertNotIn('events', data.get('telemetry', {}))
+
+    def test_only_known_words_and_a_new_year_starts_over(self):
+        data = {'celebrations': {'new_year': 2027}}
+        telemetry.note_show(data, 2027, thanks='hello', show='C:/secret', rating=9, other='x')
+        self.assertEqual(telemetry.state(data)['events'], {'new_year': 2027})
+        telemetry.note_show(data, 2027, thanks='yes')
+        data['celebrations']['new_year'] = 2028
+        telemetry.note_show(data, 2028)
+        self.assertEqual(telemetry.state(data)['events'], {'new_year': 2028})
+
+    def test_the_ping_carries_them(self):
+        data = {'celebrations': {'new_year': 2027}}
+        telemetry.note_show(data, 2027, thanks='esc')
+        sent = []
+        with patch.object(telemetry, 'TELEMETRY_URL', 'https://example.invalid'), \
+             patch.dict('os.environ', {'DESKTOPWIDGETS_TELEMETRY_URL': 'https://example.invalid'}), \
+             patch.object(telemetry, '_post', side_effect=lambda path, payload: sent.append(payload) or True), \
+             patch('threading.Thread', side_effect=lambda target, **k: type('T', (), {'start': staticmethod(target)})()):
+            telemetry.ping(data, '1.1.24')
+        self.assertEqual(sent[0]['events'], {'new_year': 2027, 'thanks': 'esc'})

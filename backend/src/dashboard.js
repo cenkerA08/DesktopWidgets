@@ -263,6 +263,11 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     </div>
 
     <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h2>New Year show</h2><span class="sub" id="show-sub"></span></div>
+      <div class="rows" id="show-list"></div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
       <div class="card-head"><h2>People</h2><span class="sub" id="people-sub"></span></div>
       <div class="toolbar">
         <input class="search" id="search" type="search" placeholder="Search country, version or id" aria-label="Search people">
@@ -520,7 +525,37 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     if (w.stacks) box.appendChild(make('span', 'chip', 'Tabs'));
     if (w.file_widgets) box.appendChild(make('span', 'chip', 'Files'));
     Object.keys(WIDGET_NAMES).forEach(function (k) { if (w[k]) box.appendChild(make('span', 'chip', WIDGET_NAMES[k])); });
+    var sh = w.show;
+    if (sh && sh.new_year) {
+      var said = { yes: 'Feedback', no: 'No thanks', esc: 'Esc' }[sh.thanks];
+      var chip = make('span', 'chip', 'Show ' + sh.new_year + (sh.show === 'stopped' ? ' (stopped)' : '') +
+                      (said ? ' \u00b7 ' + said : '') + (sh.rating ? ' ' + sh.rating + '\u2605' : '') +
+                      (sh.battle ? ' \u00b7 battle ' + sh.battle : ''));
+      chip.title = 'How the New Year show went';
+      box.appendChild(chip);
+    }
     return box;
+  }
+
+  // ── New Year show: who saw it and how they answered ─
+  function drawShow() {
+    var people = data.people || [], year = 0;
+    people.forEach(function (p) { var sh = p.widgets && p.widgets.show; if (sh && sh.new_year > year) year = sh.new_year; });
+    var seen = people.filter(function (p) { var sh = p.widgets && p.widgets.show; return sh && sh.new_year === year; })
+                     .map(function (p) { return p.widgets.show; });
+    function n(test) { return seen.filter(test).length; }
+    el('show-sub').textContent = year ? year + ' \u00b7 ' + fmt(seen.length) + ' of ' + fmt(people.length) + ' people saw it' +
+      ' \u00b7 only people on 1.1.24 or later report this' : 'only people on 1.1.24 or later report this';
+    rows(el('show-list'), year ? [
+      { label: 'Saw the show', value: seen.length },
+      { label: 'Watched it to the end', value: n(function (s) { return s.show === 'whole'; }) },
+      { label: 'Stopped it early (Esc)', value: n(function (s) { return s.show === 'stopped'; }) },
+      { label: 'Said yes to feedback', value: n(function (s) { return s.thanks === 'yes'; }) },
+      { label: 'Said no thanks', value: n(function (s) { return s.thanks === 'no'; }) },
+      { label: 'Closed the question (Esc)', value: n(function (s) { return s.thanks === 'esc'; }) },
+      { label: 'Won the battle', value: n(function (s) { return s.battle === 'won'; }) },
+      { label: 'Left the battle', value: n(function (s) { return s.battle === 'left'; }) },
+    ] : [], { total: seen.length, unit: 'people', empty: 'Nobody has seen the show yet.' });
   }
   function peopleFiltered() {
     var q = el('search').value.trim().toLowerCase();
@@ -676,6 +711,7 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
 
     if (map) drawMap();
     drawInstalls();
+    drawShow();
     drawPeople();
     drawMessages();
     drawReviews();

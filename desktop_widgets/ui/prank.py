@@ -157,9 +157,89 @@ class _Bubble:
         return sum(1 for i in range(before, now) if self.text[i] != " " and (i == 0 or self.text[i - 1] == " "))
 
 
-def _popup(s: float, number: int, line: str) -> tuple[Image.Image, tuple]:
+# Every pop-up is one of these: an error box, a whole browser window with a web
+# page in it ("site"), a banner ad, a tall ad down the side ("tower") or a
+# notification ("toast"). Each has a bar that fills: a download, the page
+# loading, a scan.
+# big: what the number counts ({n} is the number), for one and for more.
+POPUPS = {
+    "virus":    dict(title="VIRUS.EXE", head=(228, 40, 58), icon="warn", big=("{n} VIRUS", "{n} VIRUSES"),
+                     lines=("DOWNLOADING VIRUS...", "INSTALLING VIRUS...", "DOWNLOADING MORE VIRUS...",
+                            "UPLOADING YOUR WIDGETS..."), bar=((228, 40, 58), (255, 196, 0))),
+    "onlyhacks": dict(style="site", tab="Hackerman | OnlyHacks", url="onlyhacks.com/hackerman", head=(132, 64, 230), icon="lock", big=("{n} NEW POST", "{n} NEW POSTS"),
+                     lines=("HACKERMAN POSTED NEW EXPLOITS", "SUBSCRIBE FOR MY SOURCE CODE",
+                            "MY PASSWORD IS PASSWORD"), bar=((132, 64, 230), (196, 160, 255))),
+    "coders":   dict(style="site", tab="CodeMatch - Find your coder", url="codematch.love/near-you", title="HOT CODERS IN YOUR AREA", head=(240, 70, 150), icon="heart", big=("{n} CODER NEARBY", "{n} CODERS NEARBY"),
+                     lines=("WANT TO REVIEW YOUR CODE", "KEVIN (0.3 KM) USES NO COMMENTS",
+                            "THEY USE TABS AND SPACES"), bar=((240, 70, 150), (255, 190, 220))),
+    "visitor":  dict(style="site", tab="!!! YOU WON !!!", url="free-prize-winner.biz/claim?id=1", title="!!! CONGRATULATIONS !!!", head=(255, 176, 0), icon="star", big=("VISITOR #{n}", "VISITOR #{n}"),
+                     lines=("YOU WON A FREE IPHONE 47!", "CLICK HERE FOR YOUR PRIZE", "YOU ARE OUR LUCKY VISITOR"),
+                     bar=((255, 176, 0), (255, 240, 120))),
+    "ram":      dict(style="site", tab="Download More RAM - FREE", url="downloadmoreram.com", head=(40, 180, 90), icon="chip", big=("+{n} GB RAM", "+{n} GB RAM"),
+                     lines=("DOWNLOADING FREE RAM...", "100% LEGIT. TRUST ME."),
+                     bar=((40, 180, 90), (170, 240, 120))),
+    "cleaner":  dict(style="tower", title="PC CLEANER PRO 2027", head=(40, 110, 230), icon="warn", big=("{n} PROBLEM", "{n} PROBLEMS"),
+                     lines=("YOUR PC IS 99% SLOWER!", "WE FOUND YOUR HOMEWORK"),
+                     bar=((40, 110, 230), (120, 200, 255))),
+    "cats":     dict(style="banner", title="SINGLE CATS NEAR YOU", head=(250, 130, 30), icon="cat", big=("{n} CAT", "{n} CATS"),
+                     lines=("WANT TO SIT ON YOUR KEYBOARD", "WANT TO KNOCK OVER YOUR MUG"),
+                     bar=((250, 130, 30), (255, 214, 120))),
+    "warranty": dict(style="toast", title="URGENT CALL: UNKNOWN NUMBER", head=(30, 160, 110), icon="phone", big=("{n} MISSED CALL", "{n} MISSED CALLS"),
+                     lines=("ABOUT YOUR MOUSE'S WARRANTY", "YOUR KEYBOARD WARRANTY ENDS"),
+                     bar=((30, 160, 110), (150, 240, 200))),
+}
+
+
+def _icon(d, kind: str, p, s: float, k: int, edge: int) -> None:
+    """The picture on the left of a pop-up, in a 64 by 54 box: p(x, y) places it."""
+    def at(points):
+        return [p(x, y) for x, y in points]
+    line = dict(outline=INK, width=edge * k)
+    if kind == "warn":
+        d.polygon(at(((48, 52), (80, 106), (16, 106))), fill=(255, 206, 0, 255), **line)
+        d.text(p(48, 88), "!", font=_comic(30 * s * k), fill=INK, anchor="mm")
+    elif kind == "heart":
+        d.ellipse([*p(18, 56), *p(48, 86)], fill=(240, 50, 110, 255), **line)
+        d.ellipse([*p(48, 56), *p(78, 86)], fill=(240, 50, 110, 255), **line)
+        d.polygon(at(((20, 78), (76, 78), (48, 108))), fill=(240, 50, 110, 255))
+        d.line(at(((20, 78), (48, 108), (76, 78))), fill=INK, width=edge * k)
+    elif kind == "star":
+        pts = [(48 + math.cos(math.radians(-90 + 36 * i)) * (28 if i % 2 == 0 else 12),
+                81 + math.sin(math.radians(-90 + 36 * i)) * (28 if i % 2 == 0 else 12)) for i in range(10)]
+        d.polygon(at(pts), fill=(255, 214, 0, 255), **line)
+    elif kind == "lock":
+        d.arc([*p(32, 50), *p(64, 84)], 180, 360, fill=INK, width=round(5 * s * k))
+        d.rounded_rectangle([*p(24, 68), *p(72, 106)], radius=round(5 * s * k), fill=(132, 64, 230, 255), **line)
+        d.ellipse([*p(43, 80), *p(53, 90)], fill=INK)
+    elif kind == "chip":
+        for i in range(4):
+            for x0, x1 in ((14, 22), (74, 82)):
+                d.line(at(((x0, 64 + i * 11), (x1, 64 + i * 11))), fill=INK, width=round(3 * s * k))
+        d.rounded_rectangle([*p(22, 56), *p(74, 106)], radius=round(4 * s * k), fill=(40, 180, 90, 255), **line)
+        d.text(p(48, 81), "RAM", font=_comic(13 * s * k), fill=(255, 255, 255, 255), anchor="mm")
+    elif kind == "cat":
+        d.polygon(at(((22, 70), (26, 48), (42, 62))), fill=(250, 130, 30, 255), **line)
+        d.polygon(at(((74, 70), (70, 48), (54, 62))), fill=(250, 130, 30, 255), **line)
+        d.ellipse([*p(18, 56), *p(78, 106)], fill=(250, 130, 30, 255), **line)
+        for x in (36, 60):
+            d.ellipse([*p(x - 4, 74), *p(x + 4, 84)], fill=INK)
+        d.polygon(at(((44, 88), (52, 88), (48, 93))), fill=(240, 80, 120, 255))
+    elif kind == "phone":
+        d.rounded_rectangle([*p(30, 50), *p(66, 108)], radius=round(6 * s * k), fill=(60, 60, 70, 255), **line)
+        d.rectangle([*p(35, 58), *p(61, 96)], fill=(150, 240, 200, 255))
+        d.text(p(48, 77), "!", font=_comic(22 * s * k), fill=INK, anchor="mm")
+
+
+def _fit(text: str, size: float, room: float, smallest: float, s: float, k: int):
+    while size > smallest and _comic(size * s * k).getlength(text) > room * k:
+        size -= 1
+    return _comic(size * s * k)
+
+
+def _error_box(s: float, number: int, line: str, kind: str = "virus") -> tuple[Image.Image, tuple]:
     """An obviously fake error window, in comic style. Gives the picture and
     where its progress bar goes."""
+    spec = POPUPS[kind]
     w, h, pad = round(330 * s), round(170 * s), round(14 * s)
     k, edge = 2, max(2, round(3 * s))
     big = Image.new("RGBA", ((w + 2 * pad) * k, (h + 2 * pad) * k))
@@ -167,42 +247,361 @@ def _popup(s: float, number: int, line: str) -> tuple[Image.Image, tuple]:
 
     def box(x0, y0, x1, y1):
         return [round(v * k) for v in (x0 + pad, y0 + pad, x1 + pad, y1 + pad)]
+
+    def p(x, y):
+        return box(x * s, y * s, 0, 0)[:2]
+    white = (255, 255, 255, 255)
+    head = (*spec.get("head", (214, 216, 224)), 255)
     d.rounded_rectangle(box(5 * s, 7 * s, w + 5 * s, h + 7 * s), radius=round(12 * s * k), fill=(0, 0, 0, 90))   # shadow
     d.rounded_rectangle(box(0, 0, w, h), radius=round(12 * s * k), fill=(240, 240, 244, 255), outline=INK, width=edge * k)
-    d.rounded_rectangle(box(0, 0, w, 36 * s), radius=round(12 * s * k), fill=(228, 40, 58, 255), outline=INK, width=edge * k)
-    d.rectangle(box(edge, 22 * s, w - edge, 36 * s - edge), fill=(228, 40, 58, 255))
+    d.rounded_rectangle(box(0, 0, w, 36 * s), radius=round(12 * s * k), fill=head, outline=INK, width=edge * k)
+    d.rectangle(box(edge, 22 * s, w - edge, 36 * s - edge), fill=head)
     d.line(box(0, 36 * s, w, 36 * s), fill=INK, width=edge * k)
-    d.text(box(14 * s, 18 * s, 0, 0)[:2], "VIRUS.EXE", font=_comic(17 * s * k), fill=(255, 255, 255, 255), anchor="lm")
     x0 = w - 34 * s
-    d.rectangle(box(x0, 8 * s, x0 + 22 * s, 30 * s), fill=(255, 255, 255, 255), outline=INK, width=edge * k)
+    if "url" in spec:                       # a browser: the dots, and an address bar
+        for i, colour in enumerate(((255, 95, 86), (255, 189, 46), (39, 201, 63))):
+            cx = (16 + 14 * i) * s
+            d.ellipse(box(cx - 5 * s, 13 * s, cx + 5 * s, 23 * s), fill=(*colour, 255), outline=INK, width=k)
+        d.rounded_rectangle(box(62 * s, 8 * s, x0 - 8 * s, 29 * s), radius=round(10 * s * k), fill=white,
+                            outline=INK, width=max(1, edge - 1) * k)
+        url = "https://" + spec["url"]
+        d.text(box(72 * s, 18.5 * s, 0, 0)[:2], url, font=_fit(url, 12, x0 - 90 * s, 8, s, k), fill=INK, anchor="lm")
+    else:
+        title = spec["title"]
+        d.text(box(14 * s, 18 * s, 0, 0)[:2], title, font=_fit(title, 17, x0 - 26 * s, 11, s, k), fill=white,
+               anchor="lm", stroke_width=k, stroke_fill=INK)
+    d.rectangle(box(x0, 8 * s, x0 + 22 * s, 30 * s), fill=white, outline=INK, width=edge * k)
     d.text(box(x0 + 11 * s, 19 * s, 0, 0)[:2], "X", font=_comic(15 * s * k), fill=INK, anchor="mm")
-    d.polygon([tuple(box(x, y, 0, 0)[:2]) for x, y in ((48 * s, 52 * s), (80 * s, 106 * s), (16 * s, 106 * s))],
-              fill=(255, 206, 0, 255), outline=INK, width=edge * k)
-    d.text(box(48 * s, 88 * s, 0, 0)[:2], "!", font=_comic(30 * s * k), fill=INK, anchor="mm")
-    size = 15
-    while size > 9 and _comic(size * s * k).getlength(line) > (w - 108 * s) * k:
-        size -= 1
-    d.text(box(96 * s, 58 * s, 0, 0)[:2], line, font=_comic(size * s * k), fill=INK, anchor="lm")
-    unit = "VIRUS" if number == 1 else "VIRUSES"
-    d.text(box(96 * s, 90 * s, 0, 0)[:2], f"{_number(number)} {unit}", font=_comic(25 * s * k), fill=(200, 20, 40, 255), anchor="lm")
+    _icon(d, spec["icon"], p, s, k, edge)
+    d.text(box(96 * s, 58 * s, 0, 0)[:2], line, font=_fit(line, 15, w - 108 * s, 9, s, k), fill=INK, anchor="lm")
+    one, many = spec["big"]
+    count = (one if number == 1 else many).format(n=_number(number))
+    colour = tuple(max(0, c - 30) for c in spec["bar"][0]) + (255,)
+    d.text(box(96 * s, 90 * s, 0, 0)[:2], count, font=_fit(count, 25, w - 108 * s, 12, s, k), fill=colour, anchor="lm")
     bar = box(16 * s, 124 * s, w - 16 * s, 150 * s)
-    d.rectangle(bar, fill=(255, 255, 255, 255), outline=INK, width=edge * k)
+    d.rectangle(bar, fill=white, outline=INK, width=edge * k)
     image = big.reduce(k)
     inner = tuple(round(v / k) for v in bar)
     return image, (inner[0] + edge + 1, inner[1] + edge + 1, inner[2] - edge - 1, inner[3] - edge - 1)
 
 
-def _fill_bar(image: Image.Image, bar: tuple, part: float, t: float) -> bytes:
+def _ui(size: float):
+    return _font("segoeui.ttf", size)
+
+
+def _ui_bold(size: float):
+    return _font("segoeuib.ttf", size)
+
+
+class _Canvas:
+    """A pop-up drawn twice as big and made smaller, for smooth edges. Places
+    are in points of a pop-up at scale 1; s makes them bigger."""
+    PAD = 14
+
+    def __init__(self, s: float, w: float, h: float):
+        self.s, self.k, self.w, self.h = s, 2, w, h
+        size = (round((w + 2 * self.PAD) * s) * self.k, round((h + 2 * self.PAD) * s) * self.k)
+        self.image = Image.new("RGBA", size)
+        self.d = ImageDraw.Draw(self.image)
+        self.edge = max(2, round(3 * s))
+
+    def p(self, x, y):
+        return round((x + self.PAD) * self.s * self.k), round((y + self.PAD) * self.s * self.k)
+
+    def b(self, x0, y0, x1, y1):
+        return [*self.p(x0, y0), *self.p(x1, y1)]
+
+    def px(self, v):
+        return max(1, round(v * self.s * self.k))
+
+    def box(self, x0, y0, x1, y1, fill, r=0, line=True, width=None):
+        width = self.px(width) if width else self.edge * self.k
+        kw = dict(fill=fill, outline=INK if line else None, width=width if line else 0)
+        if r:
+            self.d.rounded_rectangle(self.b(x0, y0, x1, y1), radius=self.px(r), **kw)
+        else:
+            self.d.rectangle(self.b(x0, y0, x1, y1), **kw)
+
+    def text(self, x, y, text, size, fill=INK, anchor="lm", font=_comic, room=None, stroke=0, smallest=8):
+        while room and size > smallest and font(size * self.s * self.k).getlength(text) > room * self.s * self.k:
+            size -= 0.5
+        self.d.text(self.p(x, y), text, font=font(size * self.s * self.k), fill=fill, anchor=anchor,
+                    stroke_width=self.px(stroke) if stroke else 0, stroke_fill=INK)
+
+    def icon(self, kind, cx, cy, size=1.0):
+        _icon(self.d, kind, lambda x, y: self.p(cx + (x - 48) * size, cy + (y - 80) * size), self.s, self.k, self.edge)
+
+    def frame(self, fill, r=12):
+        """The shadow and the window."""
+        self.box(5, 7, self.w + 5, self.h + 7, (0, 0, 0, 90), r=r, line=False)
+        self.box(0, 0, self.w, self.h, fill, r=r)
+
+    def outline(self, r=12):
+        self.d.rounded_rectangle(self.b(0, 0, self.w, self.h), radius=self.px(r), outline=INK, width=self.edge * self.k)
+
+    def close(self, x, y, colour=INK):
+        self.text(x, y, "X", 12, colour, "mm", _ui_bold)
+
+    def ad(self):
+        self.box(8, 6, 28, 20, (255, 255, 255, 230), r=3, width=1)
+        self.text(18, 13, "Ad", 9, INK, "mm", _ui_bold)
+        self.close(self.w - 14, 13)
+
+    def finish(self, bar, inset=True) -> tuple:
+        """The picture, and where in it the bar fills (in pixels)."""
+        image = self.image.reduce(self.k)
+        x0, y0 = (round((v + self.PAD) * self.s) for v in bar[:2])
+        x1, y1 = (round((v + self.PAD) * self.s) for v in bar[2:])
+        gap = self.edge + 1 if inset else 0
+        return image, (x0 + gap, y0 + gap, x1 - gap, y1 - gap)
+
+
+def _star(c: _Canvas, cx, cy, r, fill=(255, 196, 0, 255)) -> None:
+    pts = [c.p(cx + math.cos(math.radians(-90 + 36 * i)) * (r if i % 2 == 0 else r * 0.45),
+               cy + math.sin(math.radians(-90 + 36 * i)) * (r if i % 2 == 0 else r * 0.45)) for i in range(10)]
+    c.d.polygon(pts, fill=fill, outline=INK, width=max(1, c.k))
+
+
+def _face(c: _Canvas, cx, cy, r, skin, hair, glasses=False) -> None:
+    """A little profile picture."""
+    c.d.ellipse(c.b(cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255, 255), outline=INK, width=c.edge * c.k)
+    c.d.chord(c.b(cx - r * 0.62, cy - r * 0.78, cx + r * 0.62, cy + r * 0.2), 180, 360, fill=hair)
+    c.d.ellipse(c.b(cx - r * 0.5, cy - r * 0.6, cx + r * 0.5, cy + r * 0.45), fill=skin, outline=INK, width=c.k)
+    c.d.chord(c.b(cx - r * 0.85, cy + r * 0.45, cx + r * 0.85, cy + r * 1.6), 180, 360, fill=hair, outline=INK, width=c.k)
+    for dx in (-0.2, 0.2):
+        c.d.ellipse(c.b(cx + (dx - 0.05) * r, cy - 0.15 * r, cx + (dx + 0.05) * r, cy - 0.03 * r), fill=INK)
+    if glasses:
+        for dx in (-0.22, 0.22):
+            c.d.ellipse(c.b(cx + (dx - 0.16) * r, cy - 0.25 * r, cx + (dx + 0.16) * r, cy + 0.05 * r), outline=INK, width=c.k)
+
+
+def _avatar(c: _Canvas, cx, cy, r) -> None:
+    """The hacker himself, in a round picture."""
+    try:
+        head = _photo("hackerman.png").crop((0, 85, 195, 280)).convert("RGBA")
+    except Exception:
+        _face(c, cx, cy, r, (150, 100, 70, 255), (30, 30, 30, 255), glasses=True)
+        return
+    x0, y0, x1, y1 = c.b(cx - r, cy - r, cx + r, cy + r)
+    head = head.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
+    mask = Image.new("L", head.size)
+    ImageDraw.Draw(mask).ellipse((0, 0, head.width - 1, head.height - 1), fill=255)
+    back = Image.new("RGBA", head.size, (255, 255, 255, 255))
+    back.alpha_composite(head)
+    c.image.paste(back, (x0, y0), mask)
+    c.d.ellipse((x0, y0, x1, y1), outline=(132, 64, 230, 255), width=c.px(3))
+
+
+def _browser(c: _Canvas, spec: dict, page) -> tuple:
+    """A browser window: a tab, the address bar, a bar that loads the page."""
+    w = c.w
+    c.frame(page)
+    c.box(0, 0, w, 34, (206, 209, 218, 255), r=12)
+    c.box(c.edge / c.s, 20, w - c.edge / c.s, 33, (206, 209, 218, 255), line=False)
+    c.box(10, 7, 200, 36, (255, 255, 255, 255), r=8, width=2)
+    c.box(11, 30, 199, 37, (255, 255, 255, 255), line=False)
+    c.d.ellipse(c.b(18, 15, 28, 25), fill=(*spec["head"], 255))
+    c.text(34, 21, spec["tab"], 10.5, INK, font=_ui, room=150)
+    c.text(186, 21, "x", 10, (90, 90, 100, 255), "mm", _ui_bold)
+    c.text(w - 50, 18, "-", 13, INK, "mm", _ui_bold)
+    c.close(w - 20, 18)
+    c.box(0, 34, w, 64, (255, 255, 255, 255), line=False)
+    c.text(14, 48, "<", 13, (120, 120, 130, 255), "mm", _ui_bold)
+    c.text(30, 48, ">", 13, (190, 190, 196, 255), "mm", _ui_bold)
+    c.box(46, 39, w - 14, 58, (240, 242, 246, 255), r=9, width=1.5)
+    c.box(56, 45, 63, 52, (110, 110, 120, 255), r=1, line=False)
+    c.d.arc(c.b(57, 41, 62, 48), 180, 360, fill=(110, 110, 120, 255), width=c.px(1.3))
+    c.text(70, 48.5, "https://" + spec["url"], 10.5, INK, font=_ui, room=w - 100)
+    c.d.line([c.p(0, 64), c.p(w, 64)], fill=(200, 202, 210, 255), width=c.px(1))
+    return 0, 64, w, 69
+
+
+def _site(s: float, number: int, line: str, kind: str) -> tuple:
+    spec = POPUPS[kind]
+    one, many = spec["big"]
+    count = (one if number == 1 else many).format(n=_number(number))
+    w, h = 400, 272
+    white = (255, 255, 255, 255)
+    page = {"onlyhacks": (22, 22, 30, 255), "coders": (255, 238, 246, 255), "ram": white,
+            "visitor": (255, 214, 0, 255)}[kind]
+    c = _Canvas(s, w, h)
+    bar = _browser(c, spec, page)
+    if kind == "onlyhacks":
+        purple = (132, 64, 230, 255)
+        c.text(16, 88, "Only", 18, white, font=_ui_bold)
+        c.text(16 + _ui_bold(18).getlength("Only"), 88, "Hacks", 18, (170, 120, 255, 255), font=_ui_bold)
+        c.box(w - 92, 78, w - 16, 98, page, r=10, line=False)
+        c.d.rounded_rectangle(c.b(w - 92, 78, w - 16, 98), radius=c.px(10), outline=purple, width=c.px(1.5))
+        c.text(w - 54, 88, "LOG IN", 10, white, "mm", _ui_bold)
+        _avatar(c, 50, 140, 30)
+        c.text(92, 126, "@hackerman", 16, white, font=_ui_bold)
+        c.text(92, 147, line, 11, (200, 200, 214, 255), font=_ui, room=w - 108)
+        c.text(92, 166, count, 11.5, (170, 120, 255, 255), font=_ui_bold, room=w - 108)
+        for x0 in (16, 142, 268):
+            c.box(x0, 182, x0 + 116, 228, (58, 38, 98, 255), r=8, line=False)
+            c.icon("lock", x0 + 58, 205, 0.42)
+        c.box(16, 238, w - 16, 262, purple, r=12, line=False)
+        c.text(w / 2, 250, "SUBSCRIBE  -  $9.99 / MONTH", 12, white, "mm", _ui_bold)
+    elif kind == "coders":
+        pink = (240, 70, 150, 255)
+        c.icon("heart", 26, 89, 0.3)
+        c.text(42, 88, "CodeMatch", 18, pink, font=_ui_bold)
+        c.text(w - 16, 88, count, 10.5, pink, "rm", _ui_bold, room=150)
+        c.text(w / 2, 114, spec["title"], 19, INK, "mm", room=w - 30)
+        c.text(w / 2, 134, line, 11, (110, 80, 100, 255), "mm", _ui, room=w - 30)
+        people = (("KEVIN, 34", "0.3 KM", (240, 200, 170, 255), (90, 60, 30, 255), True),
+                  ("PRIYA, 29", "1.2 KM", (200, 150, 110, 255), (30, 20, 20, 255), False),
+                  ("DAVE, 41", "0.8 KM", (250, 215, 190, 255), (230, 170, 60, 255), True))
+        for i, (name, far, skin, hair, specs) in enumerate(people):
+            x0 = 16 + i * 125
+            c.box(x0, 146, x0 + 118, 228, (255, 255, 255, 255), r=10, width=2)
+            _face(c, x0 + 59, 172, 18, skin, hair, specs)
+            c.text(x0 + 59, 202, name, 11, INK, "mm", _ui_bold)
+            c.text(x0 + 59, 217, far + " AWAY", 9.5, (140, 110, 130, 255), "mm", _ui)
+            c.d.ellipse(c.b(x0 + 98, 152, x0 + 108, 162), fill=(40, 200, 90, 255), outline=INK, width=c.k)
+        c.box(16, 238, w - 16, 262, pink, r=12, line=False)
+        c.text(w / 2, 250, "CHAT NOW", 13, white, "mm", _ui_bold)
+    elif kind == "ram":
+        green = (40, 180, 90, 255)
+        c.box(0, 69, w, 104, green, line=False)
+        c.text(16, 86, "DownloadMoreRAM.com", 17, white, font=_ui_bold)
+        c.text(w - 16, 86, "No. 1 RAM SITE", 10, white, "rm", _ui_bold)
+        c.icon("chip", 70, 166, 1.2)
+        c.text(136, 126, "FREE RAM!!!", 24, INK, room=w - 150)
+        c.text(136, 150, line, 11, (90, 90, 100, 255), font=_ui, room=w - 150)
+        for i in range(5):
+            _star(c, 144 + i * 17, 172, 7.5)
+        c.text(232, 172, "4.9 (99 999 reviews)", 10, (90, 90, 100, 255), font=_ui, room=w - 245)
+        c.text(136, 194, count, 14, (30, 150, 70, 255), font=_ui_bold, room=w - 150)
+        c.box(136, 210, w - 16, 248, green, r=10)
+        c.text((136 + w - 16) / 2, 229, "DOWNLOAD NOW", 17, white, "mm", stroke=1)
+        c.text(16, 260, "* 100% not a virus", 8.5, (150, 150, 156, 255), font=_ui)
+    else:                                   # visitor: a page that won't stop shouting
+        rays = Image.new("RGBA", c.image.size)
+        rd = ImageDraw.Draw(rays)
+        cx, cy = c.p(w / 2, 175)
+        far = c.px(400)
+        for i in range(0, 24, 2):
+            a0, a1 = math.radians(i * 15), math.radians((i + 1) * 15)
+            rd.polygon([(cx, cy), (cx + far * math.cos(a0), cy + far * math.sin(a0)),
+                        (cx + far * math.cos(a1), cy + far * math.sin(a1))], fill=(255, 186, 0, 255))
+        keep = Image.new("L", c.image.size)
+        ImageDraw.Draw(keep).rounded_rectangle(c.b(0, 69, w, h), radius=c.px(12), fill=255)
+        ImageDraw.Draw(keep).rectangle(c.b(0, 69, w, 90), fill=255)
+        from PIL import ImageChops
+        rays.putalpha(ImageChops.multiply(rays.getchannel("A"), keep))
+        c.image.alpha_composite(rays)
+        c.text(w / 2, 98, spec["title"].strip("! "), 26, (225, 30, 40, 255), "mm", room=w - 30, stroke=1.5)
+        c.text(w / 2, 128, count.replace("VISITOR", "YOU ARE VISITOR"), 15, INK, "mm", room=w - 30)
+        gx, gy = w / 2, 188
+        c.d.ellipse(c.b(gx - 19, gy - 36, gx - 2, gy - 20), outline=INK, width=c.edge * c.k, fill=(255, 230, 80, 255))
+        c.d.ellipse(c.b(gx + 2, gy - 36, gx + 19, gy - 20), outline=INK, width=c.edge * c.k, fill=(255, 230, 80, 255))
+        c.box(gx - 30, gy - 10, gx + 30, gy + 20, (225, 30, 40, 255), r=4)
+        c.box(gx - 36, gy - 22, gx + 36, gy - 9, (240, 50, 60, 255), r=3)
+        c.box(gx - 6, gy - 21, gx + 6, gy + 19, (255, 230, 80, 255), line=False)
+        for x, y in ((60, 160), (340, 170), (90, 215), (310, 212)):
+            _star(c, x, y, 10, (255, 255, 255, 255))
+        c.text(w / 2, 221, line, 11, INK, "mm", _ui_bold, room=w - 40)
+        c.box(110, 234, w - 110, 262, (225, 30, 40, 255), r=8)
+        c.text(w / 2, 248, "CLAIM PRIZE", 16, white, "mm", stroke=1)
+    c.outline()
+    return c.finish(bar, inset=False)
+
+
+def _banner(s: float, number: int, line: str, kind: str) -> tuple:
+    """A wide advert."""
+    spec = POPUPS[kind]
+    one, many = spec["big"]
+    count = (one if number == 1 else many).format(n=_number(number))
+    w, h = 470, 104
+    c = _Canvas(s, w, h)
+    c.frame((*spec["head"], 255), r=10)
+    c.ad()
+    c.icon(spec["icon"], 62, 54, 0.95)
+    c.text(110, 34, spec["title"], 20, (255, 255, 255, 255), room=225, stroke=1.5)
+    c.text(110, 60, line, 12, INK, font=_ui_bold, room=225)
+    c.text(110, 80, count + " ONLINE NOW", 11, (120, 40, 0, 255), font=_ui_bold, room=225)
+    c.box(345, 30, w - 18, 74, (225, 40, 90, 255), r=22)
+    c.text((345 + w - 18) / 2, 52, "CHAT NOW", 15, (255, 255, 255, 255), "mm", stroke=1)
+    c.box(110, 90, 335, 97, (255, 255, 255, 160), r=3, line=False)
+    c.outline(10)
+    return c.finish((110, 90, 335, 97), inset=False)
+
+
+def _tower(s: float, number: int, line: str, kind: str) -> tuple:
+    """A tall advert down the side of a page."""
+    spec = POPUPS[kind]
+    one, many = spec["big"]
+    count = (one if number == 1 else many).format(n=_number(number))
+    w, h = 180, 330
+    white, yellow = (255, 255, 255, 255), (255, 220, 60, 255)
+    c = _Canvas(s, w, h)
+    c.frame((*spec["head"], 255))
+    c.ad()
+    words = spec["title"].split()
+    c.text(w / 2, 46, " ".join(words[:2]), 21, white, "mm", room=w - 20, stroke=1.5)
+    c.text(w / 2, 72, " ".join(words[2:]), 17, yellow, "mm", room=w - 20, stroke=1.5)
+    c.icon("warn", w / 2, 126, 1.0)
+    half = line.split()
+    split = max(1, len(half) // 2)
+    c.text(w / 2, 172, " ".join(half[:split]), 12, white, "mm", _ui_bold, room=w - 20)
+    c.text(w / 2, 189, " ".join(half[split:]), 12, white, "mm", _ui_bold, room=w - 20)
+    c.text(w / 2, 216, count, 18, yellow, "mm", room=w - 20, stroke=1)
+    c.text(w / 2, 240, "SCANNING...", 10, white, "mm", _ui_bold)
+    c.box(16, 250, w - 16, 268, white)
+    c.box(16, 280, w - 16, 312, (40, 190, 90, 255), r=10)
+    c.text(w / 2, 296, "FIX NOW", 16, white, "mm", stroke=1)
+    c.outline()
+    return c.finish((16, 250, w - 16, 268))
+
+
+def _toast(s: float, number: int, line: str, kind: str) -> tuple:
+    """A notification in the corner, like a phone call."""
+    spec = POPUPS[kind]
+    one, many = spec["big"]
+    count = (one if number == 1 else many).format(n=_number(number))
+    w, h = 360, 112
+    c = _Canvas(s, w, h)
+    c.frame((36, 36, 42, 255), r=10)
+    c.d.ellipse(c.b(14, 11, 22, 19), fill=(40, 200, 120, 255))
+    c.text(28, 15, "Phone  -  now", 9.5, (170, 170, 180, 255), font=_ui)
+    c.close(w - 14, 15, (200, 200, 210, 255))
+    c.d.ellipse(c.b(18, 34, 66, 82), fill=(40, 200, 120, 255), outline=INK, width=c.edge * c.k)
+    c.icon("phone", 42, 58, 0.55)
+    c.text(80, 43, spec["title"], 12.5, (255, 255, 255, 255), font=_ui_bold, room=w - 96)
+    c.text(80, 62, line, 11, (210, 210, 220, 255), font=_ui, room=w - 96)
+    c.text(80, 80, count, 10.5, (255, 110, 110, 255), font=_ui_bold, room=w - 96)
+    c.box(14, 96, w - 14, 101, (70, 70, 80, 255), r=2, line=False)
+    c.outline(10)
+    return c.finish((14, 96, w - 14, 101), inset=False)
+
+
+def _popup(s: float, number: int, line: str, kind: str = "virus") -> tuple[Image.Image, tuple]:
+    """A pop-up of this kind: the picture and where its bar fills."""
+    style = POPUPS[kind].get("style", "box")
+    if style == "site":
+        return _site(s, number, line, kind)
+    if style == "banner":
+        return _banner(s, number, line, kind)
+    if style == "tower":
+        return _tower(s, number, line, kind)
+    if style == "toast":
+        return _toast(s, number, line, kind)
+    return _error_box(s, number, line, kind)
+
+
+def _fill_bar(image: Image.Image, bar: tuple, part: float, t: float,
+              colours: tuple = POPUPS["virus"]["bar"]) -> bytes:
     """The bar filled this far, with stripes that move."""
     out = image.copy()
     x0, y0, x1, y1 = bar
     end = x0 + round((x1 - x0) * max(0.0, min(1.0, part)))
     if end > x0:
-        strip = Image.new("RGBA", (end - x0 + 1, y1 - y0 + 1), (228, 40, 58, 255))
+        strip = Image.new("RGBA", (end - x0 + 1, y1 - y0 + 1), (*colours[0], 255))
         d, high = ImageDraw.Draw(strip), y1 - y0 + 1
         step = max(6, high)
         for x in range(-2 * step + int(t * 40) % (2 * step), strip.width, 2 * step):
-            d.polygon([(x, high), (x + step, 0), (x + 2 * step, 0), (x + step, high)], fill=(255, 196, 0, 255))
+            d.polygon([(x, high), (x + step, 0), (x + 2 * step, 0), (x + step, high)], fill=(*colours[1], 255))
         out.paste(strip, (x0, y0))
     return _ready(out)
 
@@ -422,16 +821,25 @@ class Prank:
         self._file = [self._window(0, 0, *picture.size, through=True), _ready(picture), picture.size, self.t, False]
         return 0.9
 
+    def _kinds(self) -> list:
+        """Which pop-up comes when: the virus three times to start with, then
+        all sorts of junk, with the virus every fourth time or so."""
+        others = [k for k in POPUPS if k != "virus"]
+        self.rnd.shuffle(others)
+        order = ["virus"] * 3
+        for i, kind in enumerate(others * 3):
+            order += [kind, "virus"] if i % 3 == 2 else [kind]
+        return order
+
     def _flood(self):
         """Pop-ups until the screen is full: faster and faster, every one counts higher."""
-        first, bar = _popup(self.s, 1, "DOWNLOADING VIRUS...")
+        first, first_bar = _popup(self.s, 1, "DOWNLOADING VIRUS...")
         pw, ph = first.size
         cell = max(40, round(min(pw, ph) * 0.45))
         cols, rows = math.ceil(self.w / cell), math.ceil(self.h / cell)
         empty = {(c, r) for c in range(cols) for r in range(rows)}
         number, shown = 1, 0
-        lines = ("DOWNLOADING VIRUS...", "DOWNLOADING VIRUS...", "DOWNLOADING VIRUS...", "INSTALLING VIRUS...",
-                 "DOWNLOADING MORE VIRUS...", "UPLOADING YOUR WIDGETS...")
+        kinds = self._kinds()
         fx, fy = (self._file_spot() if self._file else (self.w / 2, self.h / 2))
         while empty and shown < MOST_POPUPS:
             if shown == 0:
@@ -439,13 +847,17 @@ class Prank:
             else:
                 c, r = self.rnd.choice(sorted(empty))
                 cx, cy = (c + 0.5) * cell + self.rnd.uniform(-0.3, 0.3) * cell, (r + 0.5) * cell + self.rnd.uniform(-0.3, 0.3) * cell
+            number = COUNTS[shown] if shown < len(COUNTS) else number * self.rnd.randint(3, 9)
+            kind = kinds[shown % len(kinds)]
+            line = self.rnd.choice(POPUPS[kind]["lines"])
+            picture, bar = (first, first_bar) if shown == 0 else _popup(self.s, number, line, kind)
+            pw, ph = picture.size
             x = max(-pw * 0.1, min(self.w - pw * 0.9, cx - pw / 2))
             y = max(-ph * 0.1, min(self.h - ph * 0.9, cy - ph / 2))
-            number = COUNTS[shown] if shown < len(COUNTS) else number * self.rnd.randint(3, 9)
-            picture, bar = (first, bar) if shown == 0 else _popup(self.s, number, lines[shown % len(lines)])
+            colours = POPUPS[kind]["bar"]
             window = self._window(x, y, *picture.size)
-            window.show_bytes(_fill_bar(picture, bar, 0, self.t), *picture.size, 255)
-            self._popups.append([window, picture, bar, self.t])
+            window.show_bytes(_fill_bar(picture, bar, 0, self.t, colours), *picture.size, 255)
+            self._popups.append([window, picture, bar, self.t, colours])
             empty -= {(c, r) for c in range(cols) for r in range(rows)
                       if x + 8 * self.s <= (c + 0.5) * cell <= x + pw - 22 * self.s
                       and y + 8 * self.s <= (r + 0.5) * cell <= y + ph - 22 * self.s}
@@ -535,9 +947,9 @@ class Prank:
         if self._file:
             self._throw(t)
         for popup in self._popups[-5:]:
-            window, picture, bar, born = popup
+            window, picture, bar, born, colours = popup
             if t - born < 1.6:
-                window.show_bytes(_fill_bar(picture, bar, (t - born) / 1.3, t), *picture.size, 255)
+                window.show_bytes(_fill_bar(picture, bar, (t - born) / 1.3, t, colours), *picture.size, 255)
         if self._black and self._cat_out is not None:
             opacity = round(255 * (1 - _soft((t - self._cat_out) / 0.7)))
             if opacity != self._black[1]:
@@ -715,6 +1127,7 @@ class Thanks:
                 self._windows.remove(item[0])
                 item[0].destroy()
         self.buttons = []
+        self._note(thanks=answer)
         if self.ask and answer in ("no", "esc"):
             from desktop_widgets.services import telemetry
             telemetry.mark_asked(self.mgr.data)
@@ -729,9 +1142,19 @@ class Thanks:
             except Exception as exc:
                 print(f"[thanks] {exc}")
 
+    def _note(self, **events) -> None:
+        """For the dashboard: how people answered (a real show only)."""
+        try:
+            from desktop_widgets.services import telemetry
+            telemetry.note_show(getattr(self.mgr, "data", None), getattr(self.greeting, "year", None), **events)
+        except Exception as exc:
+            print(f"[thanks] {exc}")
+
     def _after_feedback(self, rating) -> None:
         """Feedback sent: the hacker has something to say about that score."""
         self._feedback_open = False
+        if rating is not None:
+            self._note(rating=rating)
         if rating is not None and self._motion.enabled():
             try:
                 from desktop_widgets.ui.battle import Battle
