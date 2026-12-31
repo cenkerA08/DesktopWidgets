@@ -44,9 +44,9 @@ class CardTests(unittest.TestCase):
     def setUp(self):
         self.root = tk.Tk()
         self.root.withdraw()
-        self.bar = SimpleNamespace(rect=lambda: (1756, 972, 140, 44), corner='bottom_right', mark_update=Mock(),
-                                   image=Image.new('RGBA', (140, 44)))
-        self.mgr = SimpleNamespace(root=self.root, data=config._default(), tray_bar=self.bar, popup=Mock(),
+        self.bar = SimpleNamespace(rect=lambda: (896, 0, 128, 30), mark_update=Mock(),
+                                   image=Image.new('RGBA', (128, 30)))
+        self.mgr = SimpleNamespace(root=self.root, data=config._default(), notch=self.bar, popup=Mock(),
                                    all_widgets=lambda: [], show_add_picker=Mock(), open_arranger=Mock(),
                                    settings_screen=None)
         self.up = self.mgr.updates = Updates(self.mgr)
@@ -114,20 +114,18 @@ class CardTests(unittest.TestCase):
             again.start()
         self.assertEqual(again.state, '')
 
-    def test_the_card_stands_in_the_corner_of_the_buttons(self):
-        right, bottom = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        for corner in ('top_left', 'top_right', 'bottom_left', 'bottom_right'):
-            x = 24 if corner.endswith('left') else right - 164
-            y = 60 if corner.startswith('top') else bottom - 160
-            self.bar.corner, self.bar.rect = corner, lambda: (x, y, 140, 44)
-            self.up.release, self.up.state = RELEASE, 'ready'
-            self.up.show_card()
-            self.root.update_idletasks()
-            win = self.up.card.win
-            left, top = win.winfo_x(), win.winfo_y()
-            self.assertEqual(left if corner.endswith('left') else left + W, x if corner.endswith('left') else x + 140)
-            self.assertEqual(top if corner.startswith('top') else top + H, y if corner.startswith('top') else y + 44)
-            self.up.card.close()
+    def test_the_card_stands_under_the_notch(self):
+        right = self.root.winfo_screenwidth()
+        x = right // 2 - 64
+        self.bar.rect = lambda: (x, 0, 128, 30)
+        self.up.release, self.up.state = RELEASE, 'ready'
+        self.up.show_card()
+        self.root.update_idletasks()
+        win = self.up.card.win
+        self.assertAlmostEqual(win.winfo_x() + win.winfo_width() / 2, x + 64, delta=2)
+        self.assertGreater(win.winfo_y(), 30)
+        self.bar.mark_update.assert_called()
+        self.up.card.close()
 
     def install(self, future):
         with patch('desktop_widgets.services.updates.ThreadPoolExecutor') as pool:

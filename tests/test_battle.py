@@ -197,6 +197,7 @@ class BattleTests(unittest.TestCase):
         self.assertEqual(fight.hp['me'], 100)
         self.assertEqual(fight.used, {'COFFEE', 'MORE RAM', 'USB STICK'})
         self.assertIn('slurp', fight.sounds.played)
+        self.assertLessEqual(set(n for n in fight.sounds.played if isinstance(n, str)), set(battle._Player.VOICES))
         self.assertNotIn('VPN', battle.MOVES)
         self.assertNotIn('ANTIVIRUS', battle.MOVES)
 

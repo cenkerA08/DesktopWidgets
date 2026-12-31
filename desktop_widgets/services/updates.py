@@ -118,7 +118,8 @@ class Updates:
         if self.card is None:
             from desktop_widgets.ui.update_card import UpdateCard
             self.card = UpdateCard(self.mgr, self)
-            self.mgr.tray_bar.mark_update()
+            if self.mgr.notch:
+                self.mgr.notch.mark_update()
 
     # ── Installing ─────────────────────────────────────────
 

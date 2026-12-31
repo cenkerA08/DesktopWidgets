@@ -1,7 +1,8 @@
 """
 today_widget.py — The Today widget: the time, the date and the weather.
 
-Clock is one row; Forecast has the coming days below it. Time and date are
+Clock is one row; Forecast has the coming days below it; Dots writes the time
+in large digits made of dots, with only the date under it. Time and date are
 written the way Windows is set. The weather only appears for a city someone
 typed in (services/weather.py).
 """
@@ -24,7 +25,7 @@ from desktop_widgets.widgets.base_widget import BaseWidget
 if TYPE_CHECKING:
     from desktop_widgets.manager import Manager
 
-TOP_H, DAYS_H = 124, 82
+TOP_H, DAYS_H, DOTS_H = 124, 82, 146
 DAYS = 5
 
 
@@ -144,13 +145,47 @@ def weather_icon(kind: str, size: int, light: bool, day: bool = True) -> Image.I
     return out
 
 
+# ── Digits made of dots ────────────────────────────────────
+
+# Five dots wide, seven high; the colon is one wide.
+GLYPHS = {
+    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
+    "2": ("01110", "10001", "00001", "00010", "00100", "01000", "11111"),
+    "3": ("11110", "00001", "00001", "01110", "00001", "00001", "11110"),
+    "4": ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
+    "5": ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
+    "6": ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
+    "7": ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
+    "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
+    "9": ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
+    ":": ("0", "0", "1", "0", "1", "0", "0"),
+}
+
+
+def dot_digits(value: str, room: float, most: float = 11.0) -> tuple[list, float]:
+    """([(column, row, lit)], pitch): every dot of `value`, the dark ones too, and
+    the distance between dots so that it fits in `room`."""
+    chars = [c for c in value if c in GLYPHS]
+    cols = sum(len(GLYPHS[c][0]) for c in chars) + max(0, len(chars) - 1)
+    pitch = min(most, room / max(1, cols))
+    dots, x = [], 0
+    for c in chars:
+        rows = GLYPHS[c]
+        for row, line in enumerate(rows):
+            for col, on in enumerate(line):
+                dots.append((x + col, row, on == "1"))
+        x += len(rows[0]) + 1
+    return dots, pitch
+
+
 # ── The whole picture ──────────────────────────────────────
 
 def picture(look: str, w: int, k: float, t, when, forecast, city: str, hint: str, fahrenheit: bool) -> Image.Image:
     """The contents at k times w wide. forecast: from weather.now(), or None;
     hint: what the weather's place says without one."""
     from desktop_widgets.widgets.media_widget import _best_font, _truncate
-    h, light = TOP_H + (DAYS_H if look == "days" else 0), is_light(t)
+    h, light = DOTS_H if look == "dots" else TOP_H + (DAYS_H if look == "days" else 0), is_light(t)
     im = Image.new("RGBA", (round(w * k), round(h * k)))
     d = ImageDraw.Draw(im)
 
@@ -166,6 +201,20 @@ def picture(look: str, w: int, k: float, t, when, forecast, city: str, hint: str
         im.alpha_composite(art, (round((cx - size / 2) * k), round((cy - size / 2) * k)))
 
     left, right = PAD + 4, w - PAD - 4
+    if look == "dots":
+        clock = time_text(when)
+        part = "".join(c for c in clock if not (c.isdigit() or c in ": "))
+        dots, pitch = dot_digits(clock, right - left - (34 if part.strip() else 0))
+        r = pitch * 0.34
+        faint = (*(int(t.txt[i:i + 2], 16) for i in (1, 3, 5)), 22)
+        for col, row, on in dots:
+            cx, cy = (left + (col + 0.5) * pitch) * k, (18 + (row + 0.5) * pitch) * k
+            d.ellipse((cx - r * k, cy - r * k, cx + r * k, cy + r * k), fill=t.txt if on else faint)
+        if part.strip():                                    # AM, PM: small, after the digits
+            cols = max(col for col, _row, _on in dots) + 1
+            text(left + cols * pitch + 6, 18 + 7 * pitch - 6, part.strip(), 13, t.txt2, semi=True)
+        text(left, 18 + 7 * pitch + 24, date_text(when), 14, t.txt3, room=right - left)
+        return im
     clock = time_text(when)
     used = text(left, 50, clock, 46 if len(clock) < 6 else 36, semi=True)
     if forecast:
@@ -230,7 +279,7 @@ class TodayWidget(BaseWidget):
 
     @property
     def _natural_h(self) -> int:
-        return TOP_H + (DAYS_H if self.style == "days" else 0)
+        return DOTS_H if self.style == "dots" else TOP_H + (DAYS_H if self.style == "days" else 0)
 
     # ── Time goes on ───────────────────────────────────────
 
@@ -263,6 +312,8 @@ class TodayWidget(BaseWidget):
     def _draw(self) -> None:
         self._show(datetime.datetime.now())
         if self._home_block().get("place") is None:         # nothing chosen yet
+            if self.style == "dots":                         # no weather in this one
+                return
             top = 74 if self.style == "clock" else TOP_H
             self._spots.append({"x1": self.W * 0.6, "y1": 74, "x2": self.W, "y2": 110, "click": self.choose_city})
             if top == TOP_H:
@@ -285,6 +336,8 @@ class TodayWidget(BaseWidget):
         self._tick()
 
     def menu_items(self) -> list:
+        if self.style == "dots":
+            return []
         return [("Change city" if self.city else "Add your city", "pin", self.choose_city)]
 
     def destroy(self) -> None:

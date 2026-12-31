@@ -15,7 +15,6 @@ from PIL import Image, ImageColor, ImageDraw, ImageTk
 
 import desktop_widgets.config as config
 from desktop_widgets import theme as th
-from desktop_widgets.services.screens import CORNERS
 from desktop_widgets.theme import R_PANEL, TYPE
 from desktop_widgets.ui import glass, motion, scaled as tk, snapshot
 from desktop_widgets.ui.components import RoundedButton, ToggleSwitch, close_button, open_window
@@ -33,7 +32,7 @@ COL_X = SIDE + PIC_W + 28       # the choices next to it
 COL_W = W - SIDE - COL_X
 CARD_Y, ROW_H = TOP + PIC_H + 50, 46
 LIVE_MS = 250                   # the picture of the desktop: the next widget is looked at again
-HINT = "Click a widget to edit it, or a corner to have the buttons there"
+HINT = "Click a widget to edit it"
 MODES = [("auto", "Auto"), ("light", "Light"), ("dark", "Dark"), ("clear", "Clear")]
 WIDGET_SIZES = [(0.85, "Small"), (1.0, "Normal"), (1.2, "Large")]
 ICON_SIZES = [(36, "Small"), (48, "Medium"), (64, "Large")]
@@ -63,7 +62,6 @@ class SettingsScreen:
         self.autostart = None           # None: still asking Windows
         self.note = ""
         self._hover = None              # pointed at: ("widget", it), ("bar", ) or ("corner", which)
-        self._moving_bar = False        # the buttons are being dragged in the picture
         self.t = config.get_theme(mgr.data)
         self.win, self.cv = open_window(mgr, W, H, self.t)
         self.k = tk.scale_of(self.win)
@@ -199,16 +197,10 @@ class SettingsScreen:
                 self.refresh(only=widgets[self._turn].win)
             self.win.after(LIVE_MS, self._live)
 
-    def _corner_box(self, corner) -> tuple:
-        """Where the buttons would be in the picture, in picture units."""
-        return self._small(self.mgr.tray_bar.rect_in(corner))
-
     def _show_picture(self) -> None:
         image, k = self._shot.convert("RGBA"), self.k
         what, which = self._hover or ("", None)
-        if what == "corner" and which != self.mgr.data.get("tray_corner", "bottom_right"):
-            image.alpha_composite(_marked(image.size, self._corner_box(which), 6, k, self.t.accent + "88", "#ffffff"))
-        elif what == "widget" and which in self.mgr.all_widgets():
+        if what == "widget" and which in self.mgr.all_widgets():
             self._mark_widget(image, which)
         big = Image.new("L", (image.width * 3, image.height * 3))
         ImageDraw.Draw(big).rounded_rectangle((0, 0, big.width - 1, big.height - 1), radius=R_PANEL * k * 3, fill=255)
@@ -237,52 +229,29 @@ class SettingsScreen:
             y = min(image.height - name.height, round(box[3] * k - 4 * k))
         image.alpha_composite(name, (x, y))
 
-    def _corner_at(self, x, y):
-        if self.pw / 3 < x < self.pw * 2 / 3 or self.ph / 3 < y < self.ph * 2 / 3:
-            return None
-        return self._quarter(x, y)
-
-    def _quarter(self, x, y) -> str:
-        return ("top" if y < self.ph / 2 else "bottom") + ("_left" if x < self.pw / 2 else "_right")
-
     def _at(self, e) -> tuple | None:
-        """What is pointed at. The buttons and widgets come before the corner they are in."""
+        """The widget pointed at in the picture, if any."""
         x, y = e.x - self.px, e.y - self.py
-        if self._moving_bar:
-            return "corner", self._quarter(x, y)
         def on(rect, room=0):
             x1, y1, x2, y2 = self._small(rect)
             return x1 - room <= x <= x2 + room and y1 - room <= y <= y2 + room
-        if self.mgr.tray_bar and on(self.mgr.tray_bar.rect(), 3):
-            return "bar", None
         widget = next((w for w in self.mgr.all_widgets() if on(w.rect())), None)
-        if widget is not None:
-            return "widget", widget
-        corner = self._corner_at(x, y)
-        return ("corner", corner) if corner else None
+        return ("widget", widget) if widget is not None else None
 
     def _over(self, e) -> None:
         spot = self._at(e) if e is not None else None
         if spot != self._hover:
             self._hover = spot
-            self.cv.configure(cursor="" if spot is None else "fleur" if self._moving_bar or spot[0] == "bar" else "hand2")
+            self.cv.configure(cursor="" if spot is None else "hand2")
             self._show_picture()
 
     def _press(self, e) -> None:
-        spot = self._at(e)
-        self._moving_bar = spot is not None and spot[0] == "bar"
+        pass
 
     def _release(self, e) -> None:
         what, which = self._at(e) or ("", None)
-        self._moving_bar = False
         if what == "widget":
             self._leave(lambda: self.mgr.edit_widget(which, front=True))
-        elif what == "corner" and which in CORNERS:
-            self.mgr.data["tray_corner"] = which
-            config.save(self.mgr.data)
-            self.mgr.tray_bar.reposition()
-            self._hover = None
-            self.refresh((80, 300))
 
     # ── Look ───────────────────────────────────────────────
 

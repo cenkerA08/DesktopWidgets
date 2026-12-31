@@ -26,7 +26,7 @@ class WidgetUiTests(unittest.TestCase):
         self.data = config._default()
         self.mgr = SimpleNamespace(root=self.root, data=self.data, wins={}, focus=None,
                                    all_rects=lambda **kw: [], after_resize=Mock(), make_room=Mock(),
-                                   stack_wins={}, docs_wins={}, all_widgets=lambda: [], tray_bar=None,
+                                   stack_wins={}, docs_wins={}, all_widgets=lambda: [], notch=None,
                                    apply_theme=Mock(), show_add_picker=Mock(), open_arranger=Mock(), updates=Mock(state='source', version=''))
         self.saver = patch('desktop_widgets.config.save')
         self.saver.start()
@@ -64,22 +64,14 @@ class WidgetUiTests(unittest.TestCase):
             screen._press(at)
             screen._over(to or at)
             screen._release(to or at)
-        bar = (right - 200, bottom - 80, 140, 44)
-        self.mgr.tray_bar = Mock(rect=lambda: bar, rect_in=lambda corner: bar, image=Image.new('RGBA', (140, 44)))
-        click(spot(.02, .02))
-        self.assertEqual(self.data['tray_corner'], 'top_left')
-        click(spot(.5, .02))
-        self.assertEqual(self.data['tray_corner'], 'top_left')      # the middle is not a corner
+        self.mgr.notch = Mock(rect=lambda: ((left + right) // 2 - 64, top, 128, 30), image=Image.new('RGBA', (128, 30)))
+        click(spot(.02, .02))                                       # nothing there: nothing happens
+        self.assertFalse(screen.closed)
         group = {'id': 1, 'name': 'Programs', 'apps': [], 'x': left + 24, 'y': bottom - 400, 'units': 2, 'layout': 'icons'}
         widget = GroupWidget(self.mgr, group)
         self.mgr.all_widgets = lambda: [widget]
         x, y, w, h = widget.rect()
         on_it = spot((x + w / 2 - left) / (right - left), (y + h / 2 - top) / (bottom - top))
-        on_bar = spot((bar[0] + 70 - left) / (right - left), (bar[1] + 22 - top) / (bottom - top))
-        click(on_bar, on_it)                                        # dragging the bar over a widget
-        self.assertEqual(self.data['tray_corner'], 'bottom_left')
-        self.assertFalse(screen.closed)
-        click(on_bar)                                               # a click on the bar where it is
         self.assertEqual(widget_name(widget), 'Programs')
         screen._set_mode('light')
         self.assertEqual((self.data['mode'], screen.t.bg), ('light', config.get_theme(self.data).bg))

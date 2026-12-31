@@ -3,7 +3,8 @@
 Type part of a name, initials ("rdr") or a few letters in order, then press
 Enter. Searches the apps in your folders and stacks, files in Files widgets,
 every installed app and a couple of commands. With nothing typed it shows what
-you opened most recently. It is glass, like the search in the corner.
+you opened most recently. It is glass, like the widgets. The search button
+at the end of the dock opens it too.
 """
 from __future__ import annotations
 

@@ -24,7 +24,8 @@ KINDS = {
         ("piles", "Collections", "Games in piles of covers")]),
     "today": ("Today", "calendar", "Choose what today looks like", [
         ("clock", "Clock", "The time, the date and the weather"),
-        ("days", "Forecast", "With the weather of the coming days")]),
+        ("days", "Forecast", "With the weather of the coming days"),
+        ("dots", "Dots", "Large digits made of dots")]),
     "media": ("Media", "music", "Choose a media player", [
         ("player", "Player", "Large cover with a spinning record"),
         ("record", "Record", "One large record that keeps turning"),

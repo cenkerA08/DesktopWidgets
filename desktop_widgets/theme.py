@@ -83,6 +83,8 @@ ICON = {
     "heart": "\uEB51", "emoji": "\uE76E", "game": "\uE7FC", "link": "\uE71B",
     "focus": "\uE740", "grip": "\uE784", "copy": "\uE8C8", "stack": "\uE8F1", "sparkle": "\uE945", "more": "\uE712",
     "up": "\uE74A", "down": "\uE74B", "pin": "\uE718", "calendar": "\uE787", "checklist": "\uE9D5", "split": "\uE8E3",
+    "phone": "\uE717", "volume": "\uE767",
+    "timer": "\uE916", "camera": "\uE722", "record": "\uE7C8", "lock": "\uE72E", "stop": "\uE71A", "grid": "\uF0E2",
 }
 
 

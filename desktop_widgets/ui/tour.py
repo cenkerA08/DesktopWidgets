@@ -41,20 +41,29 @@ class Page:
 
 
 TOURS = {
-    "1.1.17": [
-        Page("Buttons in the corner", "Move your mouse into the corner and three buttons come out. The rest of the time nothing is there.",
-             "corner", 1.3,
-             (("bar:none", "Go into the corner"), ("bar:add", "Add a widget, or open Settings"),
-              ("line", "Search opens right there"))),
+    "1.1.27": [
+        Page("The notch", "A black pill at the top of your screen. Point at it for your music, app volumes and more.",
+             "notch", 1.0,
+             (("bar:none", "Point at the top of your screen"), ("notch:music", "Your music, with its cover"),
+              ("notch:mixer", "A volume for every app"), ("bar:add", "Add a widget, or open Settings")), big=True),
+        Page("Focus and to-dos", "Count down 15 to 60 minutes, and keep a short list of what you want to get done.",
+             "notch:timer", 1.0,
+             (("notch:timer", "Pick the minutes and press play"), ("notch:todo", "Type a task, tick it off when done"))),
+        Page("A shelf and quick actions", "Drop files on the notch to keep them close, or take a screenshot in one click.",
+             "notch:shelf", 1.0,
+             (("notch:shelf", "Drag files onto it, click one to open it"),
+              ("notch:actions", "Screenshot, record, lock and more"))),
+        Page("A clock made of dots", "A new look for Today: big digits made of dots, with the date below.",
+             "today/dots", 0.62, (), ("Add the Dots clock", "today/dots")),
     ],
     "1.1.16": [
         Page("Three new music players", "A record that spins, a small square cover, or bars that move while your music plays.",
              "new_players", 0.85,
-             (("bar:add", "Click + in the corner"), ("nav:media", "Choose Media"),
+             (("bar:add", "Click + at the top"), ("nav:media", "Choose Media"),
               ("looks", "Pick the one you like")), ("Choose a player", "media/record")),
         Page("Tell us what you think", "Something not working, or an idea for a new widget? You can send it from the app now.",
              "feedback", 1.1,
-             (("bar:settings", "Click the gear in the corner"), ("send", "Click Send feedback"),
+             (("bar:settings", "Click the gear at the top"), ("send", "Click Send feedback"),
               ("write", "Write it down and press Send")), ("Open Settings", "settings")),
     ],
     "1.1.14": [
@@ -72,7 +81,7 @@ TOURS = {
     "1.1.12": [
         Page("Clear glass", "See your wallpaper right through your widgets. The text stays easy to read, whatever is behind it.",
              "clear", 1.0,
-             (("bar:settings", "Click the gear in the corner"), ("colours", "Choose Clear at Colours"),
+             (("bar:settings", "Click the gear at the top"), ("colours", "Choose Clear at Colours"),
               ("see", "Your wallpaper shines through")), ("Open Settings", "settings"), big=True),
     ],
     "1.1.11": [
@@ -82,7 +91,7 @@ TOURS = {
               ("place", "Choose its place")), changed="1.1.5"),
         Page("Edit from Settings", "The picture of your desktop in Settings does more now. Click a widget there to change it.",
              "edit", 1.04,
-             (("bar:settings", "Click the gear in the corner"), ("pick", "Click a widget in the picture"),
+             (("bar:settings", "Click the gear at the top"), ("pick", "Click a widget in the picture"),
               ("width", "Changes show right away")), ("Open Settings", "settings")),
     ],
     "1.1.10": [
@@ -102,7 +111,7 @@ TOURS = {
               ("back", "Not better? Put it back")), ("Choose my widgets", "ready")),
         Page("Today", "The time, the date and the weather in one widget. The weather shows after you type your city.",
              "today/days", 1.05,
-             (("bar:add", "Click + in the corner"), ("nav:today", "Choose Today"),
+             (("bar:add", "Click + at the top"), ("nav:today", "Choose Today"),
               ("city", "Type your city")), ("Add Today", "today/days"), big=True),
         Page("Tick it off", "Notes can be a to-do list now. Click a box when something is done.",
              "notes/large", 1.1,
@@ -125,7 +134,7 @@ TOURS = {
         Page("The dock", "Your favourite apps in one slim bar, at any edge of your screen. "
              "Click to open or show one, right-click to close it.",
              "apps/dock", 1.85,
-             (("bar:add", "Click + in the corner"), ("cards:0", "Choose Apps, then Dock"),
+             (("bar:add", "Click + at the top"), ("cards:0", "Choose Apps, then Dock"),
               ("picker", "Pick your apps")), ("Add a dock", "apps/dock"), big=True),
         Page("Tiles", "The app you use most gets the biggest tile, and every tile has its app's colour.",
              "apps/tiles", 0.94,
@@ -133,7 +142,7 @@ TOURS = {
               ("types", "Choose Tiles")), ("Add tiles", "apps/tiles")),
         Page("Music in colour", "The player takes on the colours of the album cover. There is a slim one too.",
              "media/player", 1.0,
-             (("bar:add", "Click + in the corner"), ("nav:media", "Choose Media"),
+             (("bar:add", "Click + at the top"), ("nav:media", "Choose Media"),
               ("players", "Player or Compact")), ("Choose a player", "media/player")),
         Page("Make it yours", "Type, name, width: everything about a widget is in one small panel next to it.",
              "edit", 1.04,
@@ -141,7 +150,7 @@ TOURS = {
               ("width", "Changes show right away"))),
         Page("The right size", "Widgets grow with your screen now. Too small or too large? Change them all at once.",
              "sizes", 1.06,
-             (("bar:settings", "Click the gear in the corner"), ("size", "Pick a widget size"),
+             (("bar:settings", "Click the gear at the top"), ("size", "Pick a widget size"),
               ("layout", "Your layout moves along")), ("Open Settings", "settings")),
     ],
 }
@@ -217,53 +226,135 @@ class Scene(previews.Stage):
         return x + 3 + (on + 0.5) * step
 
 
-def _corner_buttons(s, right, bottom, size, gap, on=None):
-    """The three buttons in the corner, one of them lit. Returns the middle of that one."""
-    t, at = s.t, None
-    for i, name in enumerate(("settings", "add", "search")):
-        x, y = right - size, bottom - size - i * (size + gap)
-        s.card(x, y, size, size, size / 2, t.accent if name == on else None)
-        s.icon(name, x + size / 2, y + size / 2, size * 0.36, th.on_color(t.accent) if name == on else t.txt)
-        if name == on:
-            at = x + size / 2, y + size / 2
+NOTCH_INK = {"night": "#08080a", "lit": "#2c2c31", "faint": "#3c3c42", "soft": "#b9bbc2", "white": "#ffffff"}
+NOTCH_TABS = (("music", "music"), ("mixer", "volume"), ("timer", "timer"), ("todo", "checklist"),
+              ("shelf", "folder"), ("actions", "grid"))
+_DIGITS = {"2": ("111", "001", "111", "100", "111"), "5": ("111", "100", "111", "001", "111"),
+           "0": ("111", "101", "101", "101", "111"), ":": ("0", "1", "0", "1", "0")}
+
+
+def _notch(s, cx, w, h, on=None, tab=None):
+    """The notch, open, hanging from the top: black, like the real one, whatever the
+    colours. Its tabs as icons, + and the gear, and below them what the tab holds.
+    Returns the middle of the button that is lit."""
+    t, ink, at, tab = s.t, NOTCH_INK, None, tab or "mixer"
+    s.rect(cx - w / 2, -20, w, h + 20, 14, ink["night"])
+    size, y = 15, 13
+    for i, name in enumerate(("settings", "add")):
+        x = cx + w / 2 - 10 - size / 2 - i * (size + 4)
+        lit = name == on
+        if lit:
+            s.rect(x - size / 2, y - size / 2, size, size, size / 2, t.accent)
+            at = x, y
+        s.icon(name, x, y, 6.5, th.on_color(t.accent) if lit else ink["soft"])
+    left = cx - w / 2 + 8
+    for name, glyph in NOTCH_TABS:
+        if name == tab:
+            s.rect(left, y - 7, 18, 14, 7, ink["lit"])
+        s.icon(glyph, left + 9, y, 6.5, ink["white"] if name == tab else ink["soft"])
+        left += 20
+    x0, x1, top = cx - w / 2 + 10, cx + w / 2 - 10, y + 12
+    {"music": _notch_music, "mixer": _notch_mixer, "timer": _notch_timer, "todo": _notch_todo,
+     "shelf": _notch_shelf, "actions": _notch_actions}[tab](s, x0, x1, top, h)
     return at
 
 
+def _notch_mixer(s, x0, x1, top, h):
+    ink, step = NOTCH_INK, (h - top - 4) / 3
+    for i in range(3):                                      # a few apps and their volumes
+        ry = top + step * (i + 0.5)
+        s.rect(x0, ry - 4, 8, 8, 2, (s.t.accent, "#1db954", "#e8743b")[i])
+        s.rect(x0 + 14, ry - 1, x1 - x0 - 14, 2, 1, ink["faint"])
+        s.rect(x0 + 14, ry - 1, (x1 - x0 - 14) * (0.8, 0.5, 0.65)[i], 2, 1, ink["white"])
+        s.rect(x0 + 14 + (x1 - x0 - 14) * (0.8, 0.5, 0.65)[i] - 3, ry - 3, 6, 6, 3, ink["white"])
+
+
+def _notch_music(s, x0, x1, top, h):
+    ink, side = NOTCH_INK, min(30, h - top - 16)
+    s.rect(x0, top + 2, side, side, 5, "#c2385a")
+    s.rect(x0 + side * 0.3, top + 2 + side * 0.3, side * 0.4, side * 0.4, side * 0.2, "#ffd25e")
+    s.text(x0 + side + 7, top + 2 + side * 0.36, "Midnight City", 7, ink["white"], semi=True)
+    s.text(x0 + side + 7, top + 2 + side * 0.72, "M83", 6, ink["soft"])
+    for i, name in enumerate(("next", "pause", "prev")):
+        s.icon(name, x1 - 6 - i * 15, top + 2 + side / 2, 6.5, ink["white"])
+    y = top + side + 9
+    s.rect(x0, y - 1, x1 - x0, 2, 1, ink["faint"])
+    s.rect(x0, y - 1, (x1 - x0) * 0.4, 2, 1, ink["white"])
+
+
+def _notch_timer(s, x0, x1, top, h):
+    ink, pitch, x = NOTCH_INK, 3.0, x0
+    for ch in "25:00":
+        rows = _DIGITS[ch]
+        for r, line in enumerate(rows):
+            for c, on in enumerate(line):
+                s.rect(x + c * pitch, top + 3 + r * pitch, pitch * 0.72, pitch * 0.72, pitch * 0.36,
+                       ink["white"] if on == "1" else ink["lit"])
+        x += (len(rows[0]) + 1) * pitch
+    s.text(x0, top + 24, "25 minute focus", 5.5, ink["soft"])
+    cy = top + 9
+    for i, minutes in enumerate((15, 25, 45)):
+        mx = x + 12 + i * 15
+        if minutes == 25:
+            s.rect(mx - 6, cy - 6, 12, 12, 6, ink["faint"])
+        s.text(mx, cy, str(minutes), 5.5, ink["white"] if minutes == 25 else ink["soft"], semi=True, anchor="mm")
+    s.rect(x1 - 16, cy - 8, 16, 16, 8, ink["white"])
+    s.icon("play", x1 - 8, cy, 6, "#111114")
+
+
+def _notch_todo(s, x0, x1, top, h):
+    ink = NOTCH_INK
+    for i, (text, done) in enumerate((("Gym at six", False), ("Reply to Sam", True), ("Add a task", None))):
+        ry = top + 5 + i * 11
+        if done is None:
+            s.icon("add", x0 + 4, ry, 5.5, ink["soft"])
+        elif done:
+            s.rect(x0, ry - 4, 8, 8, 4, ink["white"])
+        else:
+            s.rect(x0, ry - 4, 8, 8, 4, ink["soft"])
+            s.rect(x0 + 1, ry - 3, 6, 6, 3, ink["night"])
+        s.text(x0 + 13, ry, text, 6, ink["white"] if done is False else ink["soft"])
+        if done:
+            s.rect(x0 + 13, ry - 0.4, 40, 0.8, 0.4, ink["soft"])
+
+
+def _notch_shelf(s, x0, x1, top, h):
+    ink = NOTCH_INK
+    for i, (glyph, name, colour) in enumerate((("document", "Notes", "#ffffff"), ("picture", "Photo", "#7fc4ff"),
+                                               ("folder", "Work", "#ffc83d"))):
+        x = x0 + i * 30
+        s.icon(glyph, x + 12, top + 9, 10, colour)
+        s.text(x + 12, top + 23, name, 5, ink["white"], anchor="mm")
+
+
+def _notch_actions(s, x0, x1, top, h):
+    ink = NOTCH_INK
+    names = (("camera", "Shot"), ("record", "Record"), ("desktop", "Desktop"), ("lock", "Lock"))
+    gap = 4
+    bw = (x1 - x0 - gap * (len(names) - 1)) / len(names)
+    for i, (glyph, label) in enumerate(names):
+        x = x0 + i * (bw + gap)
+        s.rect(x, top + 1, bw, 26, 7, ink["lit"])
+        s.icon(glyph, x + bw / 2, top + 10, 7, ink["white"])
+        s.text(x + bw / 2, top + 21, label, 4.8, ink["white"], anchor="mm")
+
+
 def _bar(s, _data, which):
-    """The corner of the screen, with one of its buttons lit."""
-    right, bottom, t = s.w - 62, s.h - 24, s.t
-    s.rect(-30, -30, right + 42, bottom + 40, 14, th.mix(t.bg, t.txt, 0.3))     # the edge of the screen
-    s.rect(-30, -30, right + 40, bottom + 38, 12, th.mix(t.btn, "#3a6ea5", 0.35))
+    """The top of the screen, with the notch: closed, or open with a button lit."""
     if which == "none":
-        return s.cursor(right - 5, bottom - 11)
-    x, y = _corner_buttons(s, right, bottom, 28, 5, which)
-    s.cursor(x + 5, y + 4)
+        s.rect(s.w / 2 - 30, -14, 60, 26, 9, NOTCH_INK["night"])
+        return s.cursor(s.w / 2 + 4, 6)
+    x, y = _notch(s, s.w / 2, 196, 66, which)
+    s.cursor(x + 3, y + 3)
 
 
-def _line(s, data, size=32, wide=184, count=3):
-    """Search in the corner: one line with what it finds."""
-    t, x, y = s.t, (s.w - wide) / 2, (s.h - size) / 2 + size * 0.35
-    s.card(x, y, wide, size, size / 2)
-    s.icon("search", x + size / 2, y + size / 2, size * 0.36, t.txt2)
-    apps, cell = previews.sample_apps(data)[:count], size * 0.94
-    s.text(x + size, y + size / 2, apps[0]["name"][:2].lower(), size * 0.34)
-    for i, app in enumerate(apps):
-        cx = x + wide - size / 2 - 2 - (count - 1 - i) * cell
-        if i == 0:
-            s.rect(cx - size * 0.42, y + size * 0.08, size * 0.84, size * 0.84, size * 0.28, th.mix(t.bg, t.txt, 0.18))
-        s.app(app, cx, y + size / 2, size * 0.62)
-    first = x + wide - size / 2 - 2 - (count - 1) * cell
-    s.card(first - 38, y - size * 0.86, 76, size * 0.64, 7)
-    s.text(first, y - size * 0.54, apps[0]["name"], size * 0.32, semi=True, anchor="mm", room=66)
-
-
-def _corner(s, data):
-    """The buttons next to a widget."""
-    t, right, bottom = s.t, s.w / 2 + 214, s.h / 2 + 78
-    s.glass(right - 428, bottom - 100, 360, 100, 20)
-    s.icons(right - 428, bottom - 86, 360, previews.sample_apps(data)[:5], 5)
-    x, y = _corner_buttons(s, right, bottom, 46, 8, "add")
-    s.cursor(x + 7, y + 6)
+def _notch_scene(s, _data, tab=None):
+    """The notch open, on a tab or (the page's picture) on the volumes."""
+    if tab:
+        _notch(s, s.w / 2, 196, 66, tab=tab)
+        s.cursor(s.w / 2 + 52, 52)
+    else:
+        _notch(s, s.w / 2, 196, 66, tab="mixer")
 
 
 def _feedback(s, _data):
@@ -886,7 +977,7 @@ def _sizes(s, data):
 
 _SCENES = {"new_players": _new_players, "looks": _looks, "feedback": _feedback, "send": _send, "write": _write,
            "used": _used, "strip": _strip, "open_app": _open_app, "open": _open, "clear": _clear, "colours": _colours, "see": _see, "pick": _pick, "dock_side": _dock_side, "move": _move, "city": _city, "desktop": _desktop, "switches": _switches,
-           "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "line": _line, "corner": _corner, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
+           "neat": _neat, "back": _back, "todo": _todo, "adding": _adding, "find": _find, "place": _place, "bar": _bar, "notch": _notch_scene, "cards": _cards, "nav": _nav, "picker": _picker, "menu": _menu, "types": _types,
            "kinds": _kinds, "piles_pair": _piles_pair, "pile": _pile, "award": _award, "week": _week, "steam_pair": _steam_pair, "size": _size,
            "width": _width, "players": _players, "layout": _layout, "edit": _edit, "sizes": _sizes}
 

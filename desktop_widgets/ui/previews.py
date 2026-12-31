@@ -504,6 +504,7 @@ _PAINTERS = {
     ("apps", "tiles"): (_tiles, .56), ("apps", "tabs"): (_tabs, .7),
     ("apps", "piles"): (_piles, .6),
     ("today", "clock"): (_today("clock"), .72), ("today", "days"): (_today("days"), .7),
+    ("today", "dots"): (_today("dots"), .72),
     ("media", "player"): (_media("player"), .6), ("media", "compact"): (_media("compact"), .72),
     ("media", "record"): (_media("record"), .72), ("media", "album"): (_media("album"), .8),
     ("media", "wave"): (_media("wave"), .72),

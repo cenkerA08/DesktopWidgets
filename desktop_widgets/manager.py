@@ -28,7 +28,7 @@ from desktop_widgets.ui import glass, motion
 from desktop_widgets.ui.context_menu import ContextMenu
 from desktop_widgets.services.updates import Updates
 from desktop_widgets.ui.settings_screen import SettingsScreen
-from desktop_widgets.ui.tray_bar import TrayBar
+from desktop_widgets.ui.notch import Notch
 
 try:
     from tkinterdnd2 import TkinterDnD
@@ -77,7 +77,7 @@ class Manager:
         self._made_way: dict = {}               # widget -> [where it was, where it went for the dock]
         self._size_spots: dict = {}             # the arrangement at each widget size tried
         self.tray = None
-        self.tray_bar: TrayBar | None = None
+        self.notch: Notch | None = None             # at the top: music, mixer, messages, add and settings
         self._add_picker: tk.Toplevel | None = None
         self._editor = None
         self.write_screen = None                # Send feedback, while it is open
@@ -97,8 +97,8 @@ class Manager:
 
         self._create_all()
         self.updates = Updates(self)
-        self.tray_bar = TrayBar(self)
-        self.updates.watch(self.tray_bar.mark_update)
+        self.notch = Notch(self)
+        self.updates.watch(self.notch.mark_update)
         self.root.update_idletasks()            # windows exist now, still invisible
         self._tidy_after_update()
 
@@ -148,8 +148,8 @@ class Manager:
             put_back(start)
         self._size_spots["last"] = spots()
         config.save(self.data)
-        if self.tray_bar:
-            self.tray_bar.reposition()
+        if self.notch:
+            self.notch.reposition()
         return fits
 
     def _regrow(self, ratios: dict) -> None:
@@ -184,8 +184,8 @@ class Manager:
             # its saved spot; never save the squeezed positions.
             self._screen_areas = areas
             self._read_wallpaper()
-            if self.tray_bar:
-                self.tray_bar.reposition()
+            if self.notch:
+                self.notch.reposition()
             for widget in widgets:
                 widget.restore_home()
             self._tidy_after_update()
@@ -243,8 +243,8 @@ class Manager:
         self._shown_theme = config.get_theme(self.data).bg
         for w in self.all_widgets():
             w.redraw()
-        if self.tray_bar:
-            self.tray_bar.redraw()
+        if self.notch:
+            self.notch.redraw()
 
     # ── Widgets ────────────────────────────────────────────
 

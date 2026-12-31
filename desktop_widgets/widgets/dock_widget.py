@@ -122,12 +122,16 @@ class DockWidget(GroupWidget):
     def _row_h(self) -> int:
         return self._icon + 20
 
+    @property
+    def _slots(self) -> int:
+        """The apps, and search after them."""
+        return len(self.group["apps"]) + 1
+
     def _per_row(self, room: int) -> int:
-        n = max(1, len(self.group["apps"]))
-        return max(1, min(n, (room - 2 * SIDE) // self._pitch))
+        return max(1, min(self._slots, (room - 2 * SIDE) // self._pitch))
 
     def _rows(self, per: int) -> int:
-        return max(1, -(-len(self.group["apps"]) // per))
+        return max(1, -(-self._slots // per))
 
     def _natural(self) -> tuple[int, int]:
         """(length, depth)"""
@@ -150,7 +154,7 @@ class DockWidget(GroupWidget):
 
     def _spot(self, i: int, per: int, rows: int):
         """Resting centre and baseline of icon i, as (a, b)."""
-        n = len(self.group["apps"])
+        n = self._slots
         row = i // per
         count = per if row < rows - 1 else n - per * (rows - 1)
         a = self._long / 2 + (i % per - (count - 1) / 2) * ((self._long - 2 * SIDE) / per)
@@ -186,11 +190,15 @@ class DockWidget(GroupWidget):
         running.watch(a["path"] for a in apps)
         per = self._per_row(self._long)
         rows = self._rows(per)
-        self._centres = [self._spot(i, per, rows) for i in range(len(apps))]
+        *self._centres, self._search = [self._spot(i, per, rows) for i in range(self._slots)]
         half = self._pitch / 2
-        for i, (a, b) in enumerate(self._centres):
+        for i, (a, b) in enumerate(self._centres + [self._search]):
             (x1, y1), (x2, y2) = self._to(a - half, b - self._icon - 4), self._to(a + half - 1, b + FOOT - 4)
-            self._app_spot(i, (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)))
+            box = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+            if i == len(apps):                      # search, at the end
+                self._spots.append(dict(zip(("x1", "y1", "x2", "y2"), box), click=lambda: self.mgr.toggle_launcher()))
+                continue
+            self._app_spot(i, box)
             self._spots[-1].pop("dbl")              # one click already opened it
         self._item = self.cv.create_image(0, 0, anchor="nw")
         self._paint()
@@ -213,19 +221,27 @@ class DockWidget(GroupWidget):
             self._sprites[key] = (sprite, size)
         return self._sprites[key]
 
+    def _search_glyph(self, t, size: int) -> Image.Image:
+        from desktop_widgets.ui.drawing import icon_glyph_image
+        key = ("search", size, t.txt)
+        if key not in self._sprites:
+            self._sprites[key] = icon_glyph_image("search", t.txt, max(6, size))
+        return self._sprites[key]
+
     def _layout_now(self):
         """[(centre, baseline, size)] of every icon at this moment, as (a, b)."""
         near = max(0.0, min(1.0, self._near.value))
         (px, py), base = self._from(self._px_at.value, self._py_at.value), self._icon
+        centres = self._centres + [self._search]
         if near < 0.004 or self._drag_idx is not None:
-            return [(x, y, float(base)) for x, y in self._centres]
+            return [(x, y, float(base)) for x, y in centres]
         reach = self._pitch * 2.4
         rows: dict = {}
-        for i, (x, y) in enumerate(self._centres):
+        for i, (x, y) in enumerate(centres):
             away = math.hypot(px - x, max(0.0, abs(py - (y - base / 2)) - base) * 1.6) / reach
             k = max(0.0, 1 - away)
             rows.setdefault(y, []).append((i, x, base * (1 + (GROW - 1) * near * k * k * (3 - 2 * k))))
-        out = [None] * len(self._centres)
+        out = [None] * len(centres)
         for y, row in rows.items():
             total = sum(size for _i, _x, size in row)
             if len(row) == 1 or total <= len(row) * base + 0.5:
@@ -290,8 +306,14 @@ class DockWidget(GroupWidget):
                 out.alpha_composite(icon, at)
             else:
                 out.alpha_composite(icon, (max(0, at[0]), max(0, at[1])), (max(0, -at[0]), max(0, -at[1])))
+        x, y, size = places[-1]                 # search
+        r = size * 0.42
+        cx, cy = turn(x, y - size / 2)          # where an icon this size has its middle
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=_rgb(_th.mix(t.bg, t.txt, 0.12)) + (255,))
+        mark = self._search_glyph(t, round(size * 0.36))
+        out.alpha_composite(mark, (round(cx - mark.width / 2), round(cy - mark.height / 2)))
         if self._drag_over is not None and self._drag_idx is not None and self._drag_over != self._drag_idx \
-                and self._drag_over < len(places):
+                and self._drag_over < len(apps):
             x, y, _s = places[self._drag_over]
             side = -1 if self._drag_over < self._drag_idx else 1
             x += side * self._pitch * s / 2

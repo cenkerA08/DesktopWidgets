@@ -39,13 +39,11 @@ class UpdateCard:
         self.show()
 
     def _place(self) -> tuple[int, int]:
-        """In the corner of the buttons."""
+        """Under the notch, where Settings is."""
         from desktop_widgets.services.screens import area_for, area_scale
-        bar = self.mgr.tray_bar
-        x, y, w, h = bar.rect()
+        x, y, w, h = self.mgr.notch.rect()
         k = area_scale(area_for(self.mgr.root, x + w // 2, y + h // 2))
-        return (x if bar.corner.endswith("left") else x + w - tk.px(W * k),
-                y if bar.corner.startswith("top") else y + h - tk.px(H * k))
+        return x + w // 2 - tk.px(W * k) // 2, y + h + tk.px(10 * k)
 
     def _icon(self):
         from desktop_widgets.ui.tray import icon_path
@@ -129,5 +127,5 @@ class UpdateCard:
             self.updates.unwatch(self.show)
             self.updates.card = None
             motion.vanish(self.win)
-            if self.mgr.tray_bar:
-                self.mgr.tray_bar.mark_update()
+            if self.mgr.notch:
+                self.mgr.notch.mark_update()

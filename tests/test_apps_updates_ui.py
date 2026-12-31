@@ -11,7 +11,6 @@ from desktop_widgets import config
 from desktop_widgets.services.apps import app_entry, cache_store_icon
 from desktop_widgets.services import updater
 from desktop_widgets.utils import launch_app
-from desktop_widgets.ui.tray_bar import TrayBar
 from desktop_widgets.widgets.group_widget import GroupWidget
 import os
 os.environ.setdefault('DESKTOPWIDGETS_REDUCED_MOTION', '1')   # layout tests: no animations
@@ -189,17 +188,6 @@ class NewUiTests(unittest.TestCase):
         picker.poll()
         self.assertIn('No installed apps found', picker.message)
         picker.win.destroy()
-
-    def test_bar_sits_above_hidden_taskbar(self):
-        with patch('desktop_widgets.ui.tray_bar.area_for', return_value=(0, 0, 1900, 1000)):
-            bar = TrayBar(self.mgr)
-            self.root.update_idletasks()
-            self.assertEqual(bar.win.geometry(), '360x154+1516+822')
-            self.mgr.data['tray_corner'] = 'top_left'
-            bar.reposition()
-            self.root.update_idletasks()
-            self.assertEqual(bar.win.geometry(), '360x154+24+24')
-            bar.destroy()
 
     def test_large_folder_stays_in_work_area_and_scrolls_to_last_app(self):
         group = {'id': 1, 'name': 'Programs',

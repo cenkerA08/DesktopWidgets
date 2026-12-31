@@ -612,7 +612,7 @@ class _Player:
     thread of their own. silent: for the tests, which only note what would sound."""
 
     VOICES = {"type": 3, "pop": 2, "dread": 1, "blip": 3, "select": 2, "hit": 4, "hurt": 2,
-              "start": 1, "powerup": 1, "boom": 2, "battle": 1, "off": 1}
+              "start": 1, "powerup": 1, "boom": 2, "battle": 1, "off": 1, "slurp": 1}
 
     def __init__(self, silent: bool = False):
         self.played: list = []
@@ -674,6 +674,8 @@ class _Player:
                 if not what:
                     continue
                 if what[0] == "play":
+                    if what[1] not in self.VOICES:      # never let one unknown sound stop them all
+                        continue
                     i = turn.get(what[1], 0)
                     turn[what[1]] = (i + 1) % self.VOICES[what[1]]
                     send(f"play {self._name}_{what[1]}{i} from 0", None, 0, None)

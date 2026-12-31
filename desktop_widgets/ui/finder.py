@@ -1,5 +1,5 @@
-"""finder.py — What is typed and what is found, for the search in the corner
-(tray_bar.py) and the quick launcher (launcher.py). They only draw it.
+"""finder.py — What is typed and what is found, for the quick launcher
+(launcher.py). It only draws it.
 
 Their windows show a picture with see-through edges (layered.py), and such a
 window shows no Tk widgets. So the text field is there, out of sight, for

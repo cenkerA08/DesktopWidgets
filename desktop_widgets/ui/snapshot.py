@@ -100,8 +100,8 @@ def desktop(mgr, screen: tuple, width: int, height: int, t, seen: dict | None = 
             mask = ImageChops.multiply(mask, there.resize(size, Image.Resampling.BOX))
         seen[win] = small, mask
         picture.paste(small, at, mask)
-    if mgr.tray_bar:
-        (x, y, w, h), bar = mgr.tray_bar.rect(), mgr.tray_bar.image
+    if mgr.notch:
+        (x, y, w, h), bar = mgr.notch.rect(), mgr.notch.image
         if left <= x < right and top <= y < bottom:
             small = bar.resize((max(1, round(w * f)), max(1, round(h * f))), Image.Resampling.BOX)
             picture.paste(small, (round((x - left) * f), round((y - top) * f)), small)

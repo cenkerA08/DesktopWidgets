@@ -69,8 +69,7 @@ def _default() -> dict:
             "x": 180, "y": 180,
         },
         "design_revision": 10,
-        "tray_corner": "bottom_right",
-        "corner_found": False,                  # the mouse has been in it, so the buttons need not show themselves
+        "notch": {"todos": [], "shelf": []},   # the notch at the top: its to-dos and the files on its shelf
     }
 
 
@@ -198,9 +197,13 @@ def _migrate(d: dict) -> dict:
     if d.get("mode") not in MODES:
         d["mode"] = "auto"
     d.setdefault("next_id", 3)
-    from desktop_widgets.services.screens import CORNERS
-    if d.get("tray_corner") not in CORNERS:
-        d["tray_corner"] = "bottom_right"
+    d.pop("tray_corner", None)                  # the corner buttons are the notch now
+    d.pop("corner_found", None)
+    if not isinstance(d.get("notch"), dict):
+        d["notch"] = {}
+    d["notch"].pop("message_text", None)        # the notch no longer shows messages
+    d["notch"].setdefault("todos", [])
+    d["notch"].setdefault("shelf", [])
     for key in ("steam", "steam_awards", "steam_time", "today"):
         if key not in d:
             d[key] = _default()[key]
