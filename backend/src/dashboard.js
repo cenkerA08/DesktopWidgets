@@ -265,6 +265,10 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     <div class="card" style="margin-bottom:16px">
       <div class="card-head"><h2>New Year show</h2><span class="sub" id="show-sub"></span></div>
       <div class="rows" id="show-list"></div>
+      <h3 class="faint" style="font-size:12px;font-weight:600;margin:18px 0 4px">Who saw it</h3>
+      <div class="table-wrap"><table id="show-who" style="min-width:560px">
+        <thead><tr><th>Who</th><th>Country</th><th>Version</th><th>Show</th><th>Thanks cat</th><th>Battle</th><th>Last seen</th></tr></thead>
+        <tbody></tbody></table></div>
     </div>
 
     <div class="card" style="margin-bottom:16px">
@@ -556,6 +560,25 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
       { label: 'Won the battle', value: n(function (s) { return s.battle === 'won'; }) },
       { label: 'Left the battle', value: n(function (s) { return s.battle === 'left'; }) },
     ] : [], { total: seen.length, unit: 'people', empty: 'Nobody has seen the show yet.' });
+
+    // and who: each install by its anonymous id, with how it went for them
+    var body = document.querySelector('#show-who tbody'); body.textContent = '';
+    var who = people.filter(function (p) { var sh = p.widgets && p.widgets.show; return sh && sh.new_year === year; })
+                    .sort(function (a, b) { return (b.last_online || b.last_seen || '') < (a.last_online || a.last_seen || '') ? -1 : 1; });
+    if (!who.length) {
+      var tr0 = body.insertRow(); var td0 = tr0.insertCell(); td0.colSpan = 7; td0.className = 'empty'; td0.textContent = 'Nobody yet.';
+    }
+    who.forEach(function (p) {
+      var sh = p.widgets.show, tr = body.insertRow();
+      tr.insertCell().appendChild(make('span', 'id', p.who));
+      tr.insertCell().textContent = countryName(p.country);
+      tr.insertCell().appendChild(make('span', 'ver', p.version ? 'v' + p.version : '?'));
+      tr.insertCell().textContent = { whole: 'To the end', stopped: 'Stopped (Esc)' }[sh.show] || '-';
+      tr.insertCell().textContent = ({ yes: 'Feedback', no: 'No thanks', esc: 'Closed (Esc)' }[sh.thanks] || '-') +
+                                    (sh.rating ? ' ' + sh.rating + '\u2605' : '');
+      tr.insertCell().textContent = { won: 'Won', left: 'Left' }[sh.battle] || '-';
+      tr.insertCell().appendChild(p.online ? make('span', 'on-text', 'Online') : make('span', 'muted', ago(p.last_online || p.last_seen)));
+    });
   }
   function peopleFiltered() {
     var q = el('search').value.trim().toLowerCase();

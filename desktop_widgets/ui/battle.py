@@ -5,15 +5,16 @@ dark, and he is cross about it. A low score hurts his feelings; a high one he
 doesn't believe. He talks to you in his comic bubble. You answer him with
 buttons, and then it's a battle with big pixels, a box at the bottom where the
 text is typed, and moves to pick with the arrow keys or the mouse. It looks like the handheld games of the
-early 2000s: bright colours, round boxes, HP bars that go from green to red. He throws viruses at you; your VPN,
-firewall, antivirus and kung fu cat hardly scratch him. With 1 HP left your PC
+early 2000s: bright colours, round boxes, HP bars that go from green to red. Each turn: fight, the bag, your widgets
+or run (you can't: he hacked it). He throws viruses at you; your brick cat,
+kung fu cat, chair and dog hardly scratch him. With 1 HP left your PC
 learns one more move: a black cat that spins round and round to the song and
 blows up on him at its drop. The hacker changes, his face comes close... and he
 explodes. You win.
 
-Three of the moves play real GIFs from Tenor: the kung fu cat, the spinning
-cat of the last move (it blows up on the drop) and the cat that explodes when
-he does. They are not in the app: they are fetched from Tenor when the battle
+Some of it plays real GIFs from Tenor: the kung fu cat, the spinning
+cat of the last move (it blows up on the drop), the cat that explodes when
+he does, and him lying in his crater after. They are not in the app: they are fetched from Tenor when the battle
 starts, kept only while it runs, and if they can't be had (offline, gone) our
 own drawings take their place. All the rest is our own: the tune, the sounds,
 the pixel letters and pictures.
@@ -54,15 +55,26 @@ IDLE = 120.0                                    # nobody picks anything: it ends
 RISER, DROP = 30.2, 33.885                      # in the song: the build-up, and the drop
 BEAT = 60 / 150
 
-MOVES = ("VPN", "BRICK CAT", "ANTIVIRUS", "KUNG FU CAT", "CHAIR SPIN", "HAYMAKER")    # pick four of six
+# Each turn: what will your PC do? Fight is the moves; the bag and your widgets
+# are jokes that cost no turn; and you can't run: he hacked it.
+TOP = ("FIGHT", "BAG", "WIDGETS", "RUN")
+MOVES = ("BRICK CAT", "KUNG FU CAT", "CHAIR SPIN", "HAYMAKER")    # one each turn, each once
+BAG = ("COFFEE", "MORE RAM", "USB STICK", "BACK")          # each once; back to what you do
+ITEMS = {"COFFEE": ("slurp", ("YOUR PC DRANK A HOT COFFEE!", "ITS FANS ARE SPINNING AT 9000 RPM!")),
+         "MORE RAM": ("powerup", ("YOU DOWNLOADED MORE RAM!", "...NOTHING HAPPENED.")),
+         "USB STICK": ("select", ("YOU PLUGGED IN THE USB STICK.", "IT WAS UPSIDE DOWN. AGAIN."))}
+WIDGETS_SAY = ("YOUR WIDGETS ARE TOO SCARED TO COME OUT!", "THEY ARE HIDING ON THE DESKTOP.")
+RUNS = (("YOU TRIED TO RUN AWAY...", "HACKERMAN HACKED YOUR PC! YOU CAN'T RUN!"),
+        ("YOU TRIED TO RUN AGAIN...", "HACKERMAN: I DELETED YOUR RUN BUTTON. LOL."),
+        ("HACKERMAN: THERE IS NO RUNNING FROM HACKERMAN.",))
 TURNS = 4
-KINDS = {"VPN": ("NET", "HIDE YOU"), "BRICK CAT": ("BRICK", "THROW IT"), "FIREWALL": ("FIRE", "BLOCK HIM"), "ANTIVIRUS": ("SCAN", "FIND BUGS"),
+KINDS = {"BRICK CAT": ("BRICK", "THROW IT"), "FIREWALL": ("FIRE", "BLOCK HIM"),
+         "FIGHT": ("", "ATTACK!"), "BAG": ("", "ITEMS"), "WIDGETS": ("", "YOUR TEAM"), "RUN": ("", "GET AWAY"),
+         "COFFEE": ("", "WAKE UP"), "MORE RAM": ("", "GO FASTER"), "USB STICK": ("", "PLUG IN"), "BACK": ("", ""),
          "KUNG FU CAT": ("FIST", "PUNCH HIM"), "CHAIR SPIN": ("SPIN", "DIZZY HIM"), "HAYMAKER": ("DOG", "FISTS!!!"),
          "OIIA OIIA": ("CAT", "???!!!"), "-": ("", "")}
-HITS = {"VPN": (6, "HACKERMAN LOST YOUR IP... FOR A SECOND."),
-        "BRICK CAT": (12, "BONK! RIGHT ON THE HEAD!"),
+HITS = {"BRICK CAT": (12, "BONK! RIGHT ON THE HEAD!"),
         "FIREWALL": (11, "HE GOT A LITTLE TOASTY!"),
-        "ANTIVIRUS": (14, "SCAN DONE. 1 THREAT FOUND: HIM!"),
         "KUNG FU CAT": (9, "WA-TAAA! A FLURRY OF PAWS!"),
         "CHAIR SPIN": (8, "HACKERMAN GOT SO DIZZY!"),
         "HAYMAKER": (13, "THE DOG THREW HAYMAKERS! OOF!")}
@@ -87,7 +99,10 @@ GIFS = {"kung_fu": "https://media.tenor.com/uzCw1a_IdXgAAAAM/cat-ai.gif",       
         "spin": "https://media.tenor.com/OQ8a2F1KMzwAAAAj/maxwell-cat.gif",        # tenor.com/view/...-4111534501392954172
         "boom": "https://media.tenor.com/u2V-6uqJTaoAAAAd/cat-explode.gif",        # tenor.com/view/...-13503338605162614186
         "chair": "https://media.tenor.com/BuzOisM4vwkAAAAj/cat-chair.gif",         # tenor.com/view/...-499000754107367177
-        "dog": "https://media.tenor.com/IybTwovgJQIAAAAM/dog-dawg.gif"}            # tenor.com/view/...-2532944672966321410
+        "dog": "https://media.tenor.com/IybTwovgJQIAAAAM/dog-dawg.gif",            # tenor.com/view/...-2532944672966321410
+        "yamcha": "https://media.tenor.com/81qX_d9U9GQAAAAM/yamcha-yamcha-death-pose.gif"}     # tenor.com/view/...-15816799
+KO_AFTER = 1.2                                  # the smoke of him clears: there he lies
+KO_SIZE = (104, 76)                             # a hole in the ground where he stood, not over all of it
 MOST_BYTES = 6_000_000
 TAUNTS = {1: "HACKERMAN: HAHA! IS THAT ALL YOU'VE GOT?", 2: "HACKERMAN: I AM UNHACKABLE!"}
 # What he says about the score you gave: hurt by a low one, and a high one is a lie.
@@ -495,6 +510,80 @@ def _black_cat(back: bool) -> Image.Image:
     return image
 
 
+CRATER_AT = (188, 66)                           # where he lies when it's over
+SKIN, SHIRT, STRIPE, PANTS, SHOE = (112, 68, 44), (236, 236, 240), (72, 136, 208), (52, 60, 84), (36, 36, 44)
+
+
+def _knocked_out() -> Image.Image:
+    """Him, out cold on his side: knees up, one arm under him, his white
+    glasses still on. In big pixels."""
+    body = Image.new("RGBA", (72, 52))
+    d = ImageDraw.Draw(body)
+    d.line((42, 30, 56, 36), fill=PANTS, width=8)           # the leg at the back: thigh, shin
+    d.line((56, 36, 50, 47), fill=PANTS, width=7)
+    d.rectangle((46, 45, 53, 49), fill=SHOE)
+    d.line((40, 24, 58, 22), fill=PANTS, width=9)           # the leg in front, knee up
+    d.line((58, 22, 66, 38), fill=PANTS, width=7)
+    d.rectangle((63, 36, 70, 41), fill=SHOE)
+    d.polygon(((18, 18), (38, 14), (46, 30), (24, 36)), fill=SHIRT)         # his shirt
+    for i in range(3):
+        d.line((22 + 7 * i, 16 - i, 28 + 7 * i, 34 - i), fill=STRIPE, width=2)
+    d.line((22, 22, 12, 34), fill=SHIRT, width=6)           # the arm, bent under him
+    d.line((12, 34, 24, 42), fill=SKIN, width=5)
+    d.ellipse((22, 39, 28, 45), fill=SKIN)
+    d.ellipse((3, 5, 23, 25), fill=SKIN)                    # his head, the top of it to the left
+    d.chord((3, 5, 23, 25), 125, 235, fill=(24, 22, 26))     # short black hair
+    d.rectangle((12, 7, 16, 23), fill=(244, 244, 248))       # the white glasses, across his face
+    d.rectangle((13, 9, 15, 13), fill=(28, 28, 36))
+    d.rectangle((13, 17, 15, 21), fill=(28, 28, 36))
+    d.line((17, 14, 22, 14), fill=(84, 48, 32))              # his nose
+    pad = Image.new("RGBA", (body.width + 2, body.height + 2))
+    pad.paste(body, (1, 1))
+    alpha = pad.getchannel("A").point(lambda v: 255 if v >= 110 else 0)
+    edge = ImageChops.subtract(alpha.filter(ImageFilter.MaxFilter(3)), alpha)
+    rgb = pad.convert("RGB")
+    rgb.paste(INK, mask=edge)
+    return Image.merge("RGBA", (*rgb.split(), ImageChops.lighter(alpha, edge)))
+
+
+def _crater(him: Image.Image) -> Image.Image:
+    """Where he stood, after: a crater blown into the ground, seen from above,
+    with him in it. Our own drawing of it."""
+    rnd = random.Random(11)
+    image = Image.new("RGBA", (W, H))
+    d = ImageDraw.Draw(image)
+    cx, cy = CRATER_AT
+    for rx, ry, colour, rough in ((56, 36, (248, 214, 150), 0.12), (48, 31, (240, 176, 96), 0.08),
+                                  (40, 26, (208, 124, 56), 0.06), (30, 19, (160, 84, 36), 0.05),
+                                  (19, 12, (112, 56, 28), 0.04)):
+        points = []
+        for i in range(40):                     # rough at its edge
+            a = i / 40 * 2 * math.pi
+            reach = 1 + rnd.uniform(-rough, rough) + (rough * 1.5 if i % 5 == 0 else 0)
+            points.append((cx + math.cos(a) * rx * reach, cy + math.sin(a) * ry * reach))
+        d.polygon(points, fill=colour)
+    for _ in range(40):                         # streaks blown out of it, all round
+        a = rnd.uniform(0, 2 * math.pi)
+        r0, r1 = rnd.uniform(0.62, 0.85), rnd.uniform(0.98, 1.18)
+        d.line((cx + math.cos(a) * 56 * r0, cy + math.sin(a) * 36 * r0,
+                cx + math.cos(a) * 56 * r1, cy + math.sin(a) * 36 * r1),
+               fill=rnd.choice(((208, 124, 56), (248, 232, 184))), width=1)
+    for _ in range(30):                         # bits of rock
+        a, r = rnd.uniform(0, 2 * math.pi), rnd.uniform(0.3, 1.1)
+        x, y = round(cx + math.cos(a) * 54 * r), round(cy + math.sin(a) * 34 * r)
+        size = rnd.choice((1, 1, 2))
+        d.rectangle((x, y, x + size, y + size), fill=rnd.choice(((72, 40, 24), (48, 32, 24), (120, 72, 36))))
+    shadow = Image.new("RGBA", him.size, (64, 28, 12, 0))
+    shadow.putalpha(him.getchannel("A").point(lambda v: 120 if v else 0))
+    x, y = cx - him.width // 2, cy - him.height // 2 - 2
+    image.alpha_composite(shadow, (x + 3, y + 3))
+    image.alpha_composite(him, (x, y))
+    lx, ly = cx - 18, cy + 22                   # and his laptop, out of his hands
+    d.polygon(((lx, ly), (lx + 10, ly - 3), (lx + 13, ly + 4), (lx + 3, ly + 7)), fill=(56, 128, 216), outline=INK)
+    d.rectangle((lx + 5, ly, lx + 7, ly + 2), fill=(240, 240, 240))
+    return image
+
+
 def _backdrop() -> Image.Image:
     """Sky that fades down, with faint lines across like an old screen."""
     image = Image.new("RGBA", (W, H))
@@ -627,6 +716,54 @@ class _Clip:
         return self.frames[i]
 
 
+def _round_hole() -> tuple:
+    """The shape of the hole the crater GIF is seen through: an oval lying on
+    the ground, rough at its edge. Gives (the hole, its rim, the dust round it,
+    the shade on its far side)."""
+    rnd = random.Random(5)
+    w, h = KO_SIZE
+
+    def oval(grow: float) -> Image.Image:
+        mask = Image.new("L", KO_SIZE, 0)
+        cx, cy, points = w / 2, h / 2, []
+        for i in range(44):
+            a = i / 44 * 2 * math.pi
+            r = grow * (1 + rnd.uniform(-0.05, 0.05))
+            points.append((cx + math.cos(a) * (w / 2 - 6) * r, cy + math.sin(a) * (h / 2 - 5) * r))
+        ImageDraw.Draw(mask).polygon(points, fill=255)
+        return mask
+    hole = oval(0.86)
+    rim = ImageChops.subtract(hole.filter(ImageFilter.MaxFilter(3)), hole)
+    dust = ImageChops.subtract(oval(1.0), hole)
+    shade = ImageChops.multiply(ImageChops.subtract(hole, ImageChops.offset(hole, 0, 4)), Image.new("L", KO_SIZE, 110))   # its far wall
+    far = Image.new("L", KO_SIZE, 0)
+    return hole, rim, dust, ImageChops.lighter(shade, ImageChops.multiply(far, hole))
+
+
+def _ko_frames(frames: list) -> list:
+    """The crater GIF made part of the game: in its big pixels and few colours
+    (the same few in every frame), flat on the ground in a rough hole, with a
+    dark rim, its far side in shade and blown out dust round it."""
+    from PIL import ImageEnhance
+    hole, rim, dust, shade = _round_hole()
+    def ready(picture: Image.Image) -> Image.Image:
+        w, h = picture.size
+        part = picture.convert("RGB").crop((round(w * 0.22), round(h * 0.16), round(w * 0.8), round(h * 0.9)))
+        part = part.resize(KO_SIZE, Image.Resampling.LANCZOS)
+        return ImageEnhance.Contrast(ImageEnhance.Color(part).enhance(1.25)).enhance(1.05)
+    palette = ready(frames[-1]).quantize(32, method=Image.Quantize.MEDIANCUT)      # from the end: him, clear
+    out = []
+    for picture in frames:
+        part = ready(picture).quantize(palette=palette, dither=Image.Dither.NONE).convert("RGB")
+        part.paste((72, 36, 16), mask=shade)
+        frame = Image.new("RGBA", KO_SIZE)
+        frame.paste((236, 196, 128, 255), mask=dust)            # dust thrown out round it
+        frame.paste(part, mask=hole)
+        frame.paste((88, 44, 20, 255), mask=rim)
+        out.append(frame)
+    return out
+
+
 def _clip(data: bytes, name: str) -> _Clip:
     """A GIF in the sizes the battle wants: the kung fu cat in its box (only
     its punching), the spinning cat, and the explosion as wide as the screen."""
@@ -651,10 +788,12 @@ def _clip(data: bytes, name: str) -> _Clip:
                 picture = picture.resize((96, 96), Image.Resampling.LANCZOS)
             elif name == "spin":
                 picture = picture.resize((104, 104), Image.Resampling.LANCZOS)
+            elif name == "yamcha":              # made part of the game below, all its frames at once
+                pass
             else:
                 w, h = picture.size
                 tall = min(h, round(w * 112 / W))
-                top = min(h - tall, round(h * 0.3))      # its face
+                top = (h - tall) // 2 if name == "yamcha" else min(h - tall, round(h * 0.3))    # its face; him in the middle
                 picture = picture.crop((0, top, w, top + tall)).resize((W, 112), Image.Resampling.LANCZOS)
             first = t if first is None else first
             frames.append(picture)
@@ -663,6 +802,8 @@ def _clip(data: bytes, name: str) -> _Clip:
             end = t - first
     if not frames:
         raise ValueError("no frames")
+    if name == "yamcha":
+        frames = _ko_frames(frames)
     clip = _Clip(frames, times, end)
     if name == "spin":                          # where it blows up: light, after it spun
         sizes = []
@@ -724,11 +865,11 @@ class Battle:
         self._window_class = layered.LayeredWindow
         self.sounds = player or _Player(silent=not threaded)
         self.gifs = gifs or _Gifs(fetch=threaded)      # from now on: they have till the moves to come
-        self.spin = self.boom_clip = None
+        self.spin = self.boom_clip = self.ko = None
         self.rnd = random.Random(8)
         self._windows: list = []
         self.t, self.done, self.won = 0.0, False, False
-        self.turn, self.results_at = 0, None
+        self.turn, self.results_at, self.runs = 0, None, 0
         self.picked = None                      # what was chosen last
         self._wait = None                       # what the story waits for: a number, or ("line"/"menu"/"choice", ...)
         self._pressed = False
@@ -777,6 +918,7 @@ class Battle:
         self.minis = [_mini_popup(i) for i in range(10)]
         self.fu = [_kung_fu(pose) for pose in ("guard", "left", "right", "guard")]
         self.backdrop = _backdrop()
+        self.crater = _crater(_knocked_out())
         self.debris = [(self.rnd.uniform(0, 2 * math.pi), self.rnd.uniform(50, 160),
                         self.rnd.choice(((248, 144, 32), (248, 224, 64), (120, 120, 128), (232, 56, 40))))
                        for _ in range(70)]
@@ -845,10 +987,9 @@ class Battle:
         yield ("line", "GO, YOUR PC! YOU CAN DO IT!")
         for turn, (name, after_hp, thing, what) in enumerate(ATTACKS):
             self.turn = turn
-            yield ("menu", MOVES)
+            move = yield from self._what_will_you_do()
             if turn == 0:
                 self.react = ("fine", -1.0)
-            move = MOVES[self.picked]
             self.used.add(move)                 # each move once: four turns, four moves
             yield ("line", f"YOUR PC USED {move}!")
             yield from self._your_move(move)
@@ -871,8 +1012,44 @@ class Battle:
         self.react = ("locked_in", math.inf)
         yield 1.5
         yield ("line", "YOUR PC LEARNED OIIA OIIA!")
-        yield ("menu", ("OIIA OIIA", "-", "-", "-", "-", "-"))
+        yield ("menu", ("OIIA OIIA", "-", "-", "-"))
         yield from self._finale()
+
+    def _what_will_you_do(self):
+        """The first menu, until you fight: then the move you picked. The bag,
+        your widgets and running cost no turn."""
+        while True:
+            yield ("menu", TOP)
+            choice = TOP[self.picked]
+            if choice == "FIGHT":
+                yield ("menu", MOVES)
+                return MOVES[self.picked]
+            if choice == "BAG":
+                yield ("menu", BAG)
+                item = BAG[self.picked]
+                if item == "BACK":
+                    continue
+                self.used.add(item)
+                sound, lines = ITEMS[item]
+                yield ("line", f"YOU USED {item}!")
+                self.sounds.play(sound)
+                if item == "COFFEE":
+                    self.shake = (self.t, 1.5, 0.6)
+                for line in lines:
+                    yield ("line", line)
+            elif choice == "WIDGETS":
+                for line in WIDGETS_SAY:
+                    yield ("line", line)
+            else:                               # run: he won't let you
+                lines = RUNS[min(self.runs, len(RUNS) - 1)]
+                self.runs += 1
+                yield ("line", lines[0])
+                self.sounds.play("type")
+                self.fx.append(["HACKED", self.t])
+                self.shake = (self.t, 2.5, 0.5)
+                yield 0.9
+                for line in lines[1:]:
+                    yield ("line", line)
 
     def _your_move(self, move: str):
         name, timing, punches, _speed = CLIP_MOVES.get(move, (None, None, 0, 1))
@@ -957,6 +1134,7 @@ class Battle:
             self.boom_clip = (boom, self.t)
             yield boom.burst
         self.boom_at = self.t
+        self.ko = self.gifs.get("yamcha")       # how he ends up: the GIF, else our own drawing of it
         self.sounds.play("boom")
         self.flash = (self.t, 0.9)
         self.shake = (self.t, 8.0, 1.4)
@@ -1327,7 +1505,7 @@ class Battle:
         self._draw_him(scene, t, slide)
         if not close:
             self._draw_you(scene, t, slide)
-        if slide >= 1 and not close and (self.boom_at is None or t - self.boom_at > 2.4):
+        if slide >= 1 and not close and self.boom_at is None:      # not over him in his crater
             self._draw_boxes(d)
         for item in self.fx[:]:
             if not self._draw_fx(scene, d, item, t):
@@ -1386,6 +1564,12 @@ class Battle:
 
     def _draw_him(self, scene: Image.Image, t: float, slide: float) -> None:
         if self.boom_at is not None:
+            if t - self.boom_at > KO_AFTER:     # what's left of him, where he stood: in a crater, out cold
+                if self.ko is not None:         # the GIF, in its round hole
+                    frame = self.ko.at(t - self.boom_at - KO_AFTER)
+                    scene.alpha_composite(frame, (CRATER_AT[0] - frame.width // 2, CRATER_AT[1] - frame.height // 2))
+                else:
+                    scene.alpha_composite(self.crater)
             return
         if self.close_at is not None:           # his face, close: about to blow
             p = _soft((t - self.close_at) / 0.5)
@@ -1431,8 +1615,6 @@ class Battle:
     def _draw_you(self, scene: Image.Image, t: float, slide: float) -> None:
         if self._blinking("me", t):
             return
-        if any(item[0] == "VPN" and t - item[1] < 1.0 and int((t - item[1]) * 12) % 2 for item in self.fx):
-            return                              # gone into the VPN for a moment
         x = round(PC_AT[0] - 110 * (1 - slide))
         top = PC_AT[1]
         if self.glow_at is not None:            # powered up: it glows
@@ -1601,13 +1783,14 @@ class Battle:
                     y = 44 + (86 - 44) * p - math.sin(math.pi * p) * 34 + (i - 2) * 6
                     scene.alpha_composite(sprite, (round(x - sprite.width / 2), round(y - sprite.height / 2)))
             return age < 1.2
-        if kind == "VPN":                       # a tunnel round you
-            for i in range(4):
-                p = (age * 1.6 + i * 0.25) % 1
-                r = round(46 * (1 - p)) + 2
-                d.rounded_rectangle((YOU[0] - r, YOU[1] - r * 0.8, YOU[0] + r, YOU[1] + r * 0.8), radius=3,
-                                    outline=(64, 152, 240) if i % 2 else (136, 200, 248), width=2)
-            return age < 1.0
+        if kind == "HACKED":                    # you try to run: his code all over your PC
+            for i in range(9):
+                y = 40 + (i * 11 + round(age * 90)) % 62           # over your PC only
+                x = YOU[0] - 44 + (i * 23) % 60
+                _text(d, x, y, ("0101", "ERROR", "1100", "NO", "HACK", "0110", "LOL", "1001", "RUN?")[i], (48, 200, 96), INK)
+            if age > 0.3 and int(age * 6) % 2:
+                _text(d, YOU[0] - 39, YOU[1] - 26, "ACCESS DENIED", (232, 56, 40), WHITE)
+            return age < 1.4
         if kind == "FIREWALL":                  # a wall of bricks comes up before him, and burns
             up = round(34 * _soft(age / 0.4))
             top = 80 - up
@@ -1621,13 +1804,6 @@ class Battle:
                 cx = 152 + i * 8
                 d.polygon([(cx - 4, top), (cx, top - flame), (cx + 4, top)], fill=(248, 144, 32), outline=(232, 56, 40))
                 d.polygon([(cx - 2, top), (cx, top - flame // 2), (cx + 2, top)], fill=(248, 224, 64))
-            return age < 1.0
-        if kind == "ANTIVIRUS":                 # a scan line goes over him, twice
-            y = round(6 + 72 * ((age / 0.5) % 1))
-            for dy, colour in ((-4, (168, 240, 184)), (4, (168, 240, 184)), (0, (48, 200, 96))):
-                d.line((146, y + dy, 234, y + dy), fill=colour, width=1 if dy else 3)
-            if age > 0.6:
-                _text(d, 168, 2, "THREAT FOUND!", (232, 56, 40), WHITE)
             return age < 1.0
         if kind == "BRICK CAT":                 # up it comes, and the brick goes at his head
             if age < 0.35:
@@ -1827,7 +2003,7 @@ class Battle:
             x, y = cx + math.cos(a) * r, cy + math.sin(a) * r * 0.8 + 40 * age * age
             if -4 < x < W + 4 and -4 < y < 112:
                 d.rectangle((round(x) - 1, round(y) - 1, round(x) + 1, round(y) + 1), fill=colour)
-        if age > 1.0:                           # smoke that drifts up and goes, where he stood
+        if age > 1.0 and self.ko is None:       # smoke that drifts up and goes, where he stood (the GIF has its own)
             fade = max(0.0, 1 - (age - 1.0) / 2.5)
             for i in range(7):
                 r = round((10 + 3 * i) * fade + 2)
@@ -1850,7 +2026,12 @@ class Battle:
             kind, about = KINDS.get(self.menu[self.cursor], ("", ""))
             if self.menu[self.cursor] in self.used:
                 about = "USED UP"
-            _text(d, 174, 124, f"TYPE/{kind}", MENU_TEXT, MENU_SHADOW)
+            if kind:
+                _text(d, 174, 124, f"TYPE/{kind}", MENU_TEXT, MENU_SHADOW)
+            elif tuple(self.menu) == TOP:       # the first menu: the question
+                for i, line in enumerate(("WHAT WILL", "YOUR PC", "DO?")):
+                    _text(d, 174, 118 + 12 * i, line, MENU_TEXT, MENU_SHADOW)
+                return
             _text(d, 174, 142, about, MENU_TEXT, MENU_SHADOW)
             return
         _box(d, (0, 112, W - 1, H - 1), SAY, SAY_EDGE, SAY_FRAME, radius=4)
