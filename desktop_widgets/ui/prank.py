@@ -27,6 +27,7 @@ from desktop_widgets.ui.celebration import _asset, _font, _photo, _ready, _soft
 CPS = 24                        # letters typed per second
 BOB = 0.15                      # seconds a step of the bobbing lasts: two steps, like an old game
 FLY = 0.85                      # seconds a widget takes to be sucked up
+LATE = 0.1                      # seconds a step may run behind before the next waits from now
 COUNTS = (1, 2, 3, 10, 40, 400, 1000, 9999, 99999)      # then bigger and bigger
 MOST_POPUPS = 140
 MOST_FLYING = 30                # more widgets go along with the last ones
@@ -901,9 +902,12 @@ class Prank:
             self.t = began - self._start if self.threaded else self.t + 1 / 30
             while not self.done and self.t >= self._wake:
                 try:
-                    self._wake += next(self._script)
+                    wait = next(self._script)
                 except StopIteration:
                     return self._destroy()
+                # Late (a slow PC, all those pop-ups)? Start the wait from now, or the
+                # lateness piles up and the ending runs all at once, unseen.
+                self._wake = max(self._wake, self.t - LATE) + wait
             if self.done:
                 return
             self._draw()

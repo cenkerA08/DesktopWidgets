@@ -109,6 +109,20 @@ class HackerJokeTests(unittest.TestCase):
         self.assertEqual(said[-2:], ["JUST KIDDING!", "YOUR WIDGETS ARE SAFE. HAPPY NEW YEAR!"])
         self.assertTrue(greeting.started)
 
+    def test_a_slow_pc_still_sees_the_cat_say_it_was_a_joke(self):
+        joke, greeting, _cards, _windows = self.play()
+        said, late = [], False
+        while not joke.done:
+            if joke._popups and not late:
+                joke.t += 30                                        # a long hiccup in the pop-ups
+                late = True
+            joke._tick()
+            if joke._talk and joke._talk[0].text not in said:
+                said.append(joke._talk[0].text)
+        self.assertTrue(late)
+        self.assertEqual(said[-2:], ["JUST KIDDING!", "YOUR WIDGETS ARE SAFE. HAPPY NEW YEAR!"])
+        self.assertTrue(greeting.started)
+
     def test_he_bobs_in_steps_while_he_talks(self):
         joke, _greeting, _cards, windows = self.play()
         hacker = windows[1]                                         # after the dark
